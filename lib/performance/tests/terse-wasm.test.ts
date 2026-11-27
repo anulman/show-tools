@@ -695,6 +695,41 @@ test('a written bar-end tail repeats eight bars with a silent final beat', async
   } finally { native.dispose(); }
 });
 
+test('Tribulations hands the pad to its repeat on bar 9 while the drum keeps looping', () => {
+  assert(tribulations.compiled);
+  const song = tribulations.compiled;
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'tribulations-pad-handoff', bpm: 120, countInBars: 1, startBar: 1, endBar: 15 });
+    render(native, 4001, .0625);
+    assert.equal(native.state().phase, 'count-in');
+    native.control({ id: 'L2' });
+    for (let step = 0; step < 80 && native.state().bar !== 4; step++) render(native, 1000, .0625);
+    until(native, 4, 4);
+    native.control({ id: 'R1' });
+
+    const advance = (frames: number, input: number) => {
+      for (let remaining = frames; remaining > 0; remaining -= 512) render(native, Math.min(remaining, 512), input);
+    };
+    const count = 4000;
+    advance(count / 2, .0625);
+    advance(count / 2, .125);
+    advance(15.5 * count, .25);
+    advance(count / 2, .375);
+    assert.equal(native.state().bar, 9);
+    const pad = song.takes.findIndex(take => take.sourceName === 'pad');
+    const drum = song.takes.findIndex(take => take.sourceName === 'drum');
+    assert.equal(native.compiledTake(pad).frames, 16.5 * count);
+    assert.equal(native.state().compiledTakes?.[pad].playback, 'playing');
+    assert.equal(native.state().compiledTakes?.[drum].playback, 'playing');
+    assert.equal(render(native, 1, 0)[0], .25 + .0625, 'first frame of the repeat is already past the live eighth');
+    advance(15.5 * count - 1, 0);
+    assert.equal(render(native, 1, 0)[0], .125 + .375 + .0625, 'next 4& still plays both eighths over the drum');
+  } finally { native.dispose(); }
+});
+
 test('Drunk Girls layers the recorded final eighth only at four-bar repeat seams', async () => {
   const { source, mapping } = await readMusicXmlSong(await readFile(new URL('../../../songs/drunk-girls.musicxml', import.meta.url), 'utf8'));
   assert(source && mapping);
@@ -749,13 +784,12 @@ test('Drunk Girls layers the recorded final eighth only at four-bar repeat seams
     start(144, 1, 15);
     renderUntil(21, elapsed => elapsed < 5 ? .125 : elapsed < 20.5 ? .25 : .375);
     assert.equal(native.compiledTake(song.takes.indexOf(guitar)).frames, framesPerCount * 16.5);
-    check(24.25, 0);
-    check(24.65, .125);
-    check(25.25, .25);
-    check(40.4, .25);
-    check(40.65, .5);
-    check(41.25, .25);
-    check(56.65, .5);
+    check(21 + 1 / framesPerCount, .25);
+    check(24.65, .25);
+    check(36.4, .25);
+    check(36.65, .5);
+    check(37.25, .25);
+    check(52.65, .5);
     native.stop();
 
     start(180, 41, 51);

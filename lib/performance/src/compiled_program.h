@@ -204,8 +204,6 @@ class Program {
   std::unique_ptr<Member[]> members_;
   std::unique_ptr<PlaybackCue[]> playback_;
   std::unique_ptr<Pending[]> pending_;
-  struct OverlapLaunch { int selection = -1; double position = 0; };
-  OverlapLaunch overlap_launch_[PF_CHANNELS]{};
   std::unique_ptr<Due[]> due_;
   std::unique_ptr<patches::Rack> voices_[PF_VOICE_PROFILES], tails_[PF_VOICE_PROFILES];
   bool detached_tail_[PF_VOICE_PROFILES]{};

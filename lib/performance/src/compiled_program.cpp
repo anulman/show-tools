@@ -813,7 +813,6 @@ void Program::stop(bool finish_printed) noexcept {
     } else take.cache[active_capture_.bank]->reset_for_capture();
   }
   for (auto& voice : external_playback_) voice = {};
-  for (auto& launch : overlap_launch_) launch = {};
   active_capture_ = {}; live_route_ = -1; monitor_route_ = default_route; rotation_deadline_frame_ = -1; clear_gesture(); phase_ = PF_IDLE;
   std::fill(std::begin(follow_active_), std::end(follow_active_), -1);
 
@@ -1328,7 +1327,6 @@ void Program::release_owner(uint64_t owner) noexcept {
   for (int button = 0; button < PF_CHANNELS; ++button) if (input_owner_[button] == owner) release(button);
 }
 void Program::stop_selection(int selection, bool hard) noexcept {
-  for (auto& launch : overlap_launch_) if (launch.selection == selection) launch = {};
   for (int member = 0; member < member_count_; ++member) if (members_[member].selection == selection) {
     for (auto& playback : takes_[members_[member].take].playback) {
       playback->set_semitones(0);
@@ -1489,7 +1487,6 @@ bool Program::play_take(int id, double gain) noexcept {
   return true;
 }
 void Program::stop_voice(int voice, bool hard) noexcept {
-  overlap_launch_[voice] = {};
   for (int id = 0; id < take_count_; ++id) if (takes_[id].voice == voice) for (auto& playback : takes_[id].playback) {
     if (hard) playback->reset(); else playback->stop();
   }
@@ -1509,7 +1506,6 @@ bool Program::start_intro_loop(Take& take, const SelectionWindow& window, bool c
 }
 bool Program::select(int voice, int selection, bool automatic, int mode, bool retrigger, bool additive, bool resume_intro, bool layer_window_handoff) noexcept {
   if (!selection_ready(selection, voice)) return false;
-  if (!automatic) overlap_launch_[voice] = {};
   if (automatic) for (int profile = 0; profile < PF_VOICE_PROFILES; ++profile) if (selection_profile(selection, profile) && suppressed_[profile]) return false;
   bool playing = false;
   for (int id = 0; id < take_count_; ++id) if (takes_[id].voice == voice && selection_profile(selection, takes_[id].profile)) for (const auto& playback : takes_[id].playback) if (playback->state() == patches::PlaybackState::playing) playing = true;
@@ -1679,9 +1675,7 @@ int Program::finish_capture(const Cue& cue, const CommitPlan& plan, bool starts_
   uint64_t completed_generation = active_capture_.generation;
   take.latest = active_capture_.bank; take.clock[take.latest] = {}; active_capture_ = {};
   const auto* committed_view = view_for(cue.selection, cue.commit);
-  const bool delayed_launch = cue.launch == PF_AUTOPLAY && committed_view && committed_view->overlap_final_eighth;
-  const bool play_now = cue.launch == PF_AUTOPLAY && !delayed_launch;
-  if (delayed_launch) overlap_launch_[cue.voice] = {cue.selection, take.end + beats_ - .5};
+  const bool play_now = cue.launch == PF_AUTOPLAY;
   if (play_now && !take.ready_layers && committed_view && committed_view->repeat_begin >= 0) {
     if (!start_intro_loop(take, *committed_view, true)) return error_ = PF_ACTION_FAILED;
     take.active_selection = cue.selection;
@@ -1706,18 +1700,21 @@ int Program::finish_capture(const Cue& cue, const CommitPlan& plan, bool starts_
     const int bank = take.latest;
     take.clock[bank] = {take.begin, take.loop_end - take.begin, 0, 0, take.cache[bank]->period(), false};
   }
-  // Immediate playback takes over the capture rack tail. A delayed launch keeps the monitor tail audible.
-  if (!delayed_launch && tail_generation_[take.profile] == completed_generation) { drain_[take.profile] = 0; tail_generation_[take.profile] = 0; }
+  if (tail_generation_[take.profile] == completed_generation) { drain_[take.profile] = 0; tail_generation_[take.profile] = 0; }
   voices_[take.profile]->reset();
   if (play_now && cue.selection >= 0) {
     if (!select(cue.voice, cue.selection, false, cue.mode, false, false, false, take.ready_layers)) return error_ = PF_ACTION_FAILED;
+    if (!take.ready_layers && committed_view && committed_view->overlap_final_eighth) {
+      auto& clock = take.clock[take.latest];
+      clock.phase = committed_view->repeat_begin + .5;
+      clock.warped = follows_changed_tempo(take, take.latest, bpm_);
+    }
   } else if (play_now && !play_take(cue.commit)) return error_ = PF_ACTION_FAILED;
   if (!starts_next && live_route_ == take.profile && !has_capture()) switch_route(-1, true);
   return PF_OK;
 }
 int Program::begin_capture(const Cue& cue, int bank, double frame) noexcept {
   Take& take = takes_[cue.take];
-  if (cue.replacement_capture) overlap_launch_[take.voice] = {};
   if (cue.replacement_capture) for (int previous = 0; previous < take_count_; ++previous)
     if (takes_[previous].profile == take.profile && previous != cue.commit) for (auto& playback : takes_[previous].playback) playback->stop();
   if (!take.cache[bank]->reset_for_capture() || !take.cache[bank]->begin(*voices_[take.profile])) return error_ = PF_ACTION_FAILED;
@@ -1972,13 +1969,6 @@ void Program::apply_pending(double frame, double bpm, bool live) noexcept {
         if (outcome_ && automatic.cue != action.cue) outcome_(outcome_context_, frame, cue.button, action.cue, result);
       } else if (observer_) observer_(observer_context_, frame);
     }
-  }
-  if (phase_ == PF_PLAYING) for (int voice = 0; voice < PF_CHANNELS; ++voice) {
-    const auto launch = overlap_launch_[voice];
-    if (launch.selection < 0 || launch.position >= run_end_ * beats_ || frame < boundary_frame(frame_at(launch.position))) continue;
-    overlap_launch_[voice] = {};
-    if (!select(voice, launch.selection, false)) { stop(); error_ = PF_ACTION_FAILED; return; }
-    if (observer_) observer_(observer_context_, frame);
   }
   apply_follow(frame, now);
 }

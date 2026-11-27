@@ -338,7 +338,14 @@ bool Playback::start_intro_loop(uint32_t repeat_frame, uint32_t end_frame, bool 
       capture_handoff ? *take_.end_ : *take_.initial_)) return false;
   repeat_phase_ = repeat_frame;
   pickup_end_frame_ = pickup_end_frame;
-  if (capture_handoff) printed_history_valid_ = false;
+  if (capture_handoff) {
+    printed_history_valid_ = false;
+    if (pickup_end_frame_) {
+      // The last eighth played live before commit. Join the repeat at its downbeat.
+      phase_ = pickup_end_frame_;
+      iteration_ = 1;
+    }
+  }
   return true;
 }
 void Playback::set_semitones(double semitones) noexcept {
