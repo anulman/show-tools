@@ -200,7 +200,11 @@ function capturePhraseWindow(take: CompiledTake, range: NonNullable<SheetCue['pl
   if (take.begin.beat !== 0 || take.captureEnd?.beat !== 0) return;
   const labels = take.phrase.split('|').slice(0, take.captureEnd.bar - take.begin.bar)
     .map(phrase => Number(/^\/([1-9]\d*)\//.exec(phrase)?.[1]));
-  const selected = labels.flatMap((label, index) => label >= range.first && label <= range.last ? [{ label, index }] : []);
+  const restart = labels.findIndex((label, index) => index > 0 && label < labels[index - 1]);
+  const repeated = restart > 0 && labels.length % restart === 0
+    && labels.every((label, index) => label === labels[index % restart]);
+  const sourceLabels = repeated ? labels.slice(0, restart) : labels;
+  const selected = sourceLabels.flatMap((label, index) => label >= range.first && label <= range.last ? [{ label, index }] : []);
   const first = selected[0], last = selected.at(-1);
   if (first?.label !== range.first || last?.label !== range.last
     || selected.some(({ label, index }, i) => i > 0 && (index !== selected[i - 1].index + 1

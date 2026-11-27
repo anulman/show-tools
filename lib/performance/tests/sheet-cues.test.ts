@@ -53,8 +53,21 @@ test('playback phrase ranges use only labels from the selected take', async () =
   ]);
   assert.deepEqual(play[1].execution, { kind: 'next-bar' });
 
-  values[11][4] = '/1/-';
-  values[11][5] = '/3/-';
+  values[11].splice(2, 4, '/1/-', '/2/-', '/1/-', '/2/-');
+  values[19][5] = 'cb~1..2';
+  const repeated = await importSheetMusicXml({ source: { ...source, values }, mapping });
+  const { song: cycle } = await readMusicXmlSong(repeated.xml);
+  assert(cycle.executable, JSON.stringify(cycle.diagnostics));
+  assert.deepEqual(cycle.takes[0].captureEnd, { bar: 5, beat: 0 });
+  const cycleWindows = cycle.cues.filter(cue => cue.kind === 'commit' || cue.kind === 'play')
+    .map(cue => cycle.selections.find(selection => selection.id === cue.selectionId)?.window);
+  assert.deepEqual(cycleWindows, [
+    { kind: 'intro-loop', repeatBeginCount: 0, endCount: 8 },
+    { kind: 'slice', beginCount: 4, endCount: 8, loopCounts: 4 },
+    { kind: 'slice', beginCount: 0, endCount: 8, loopCounts: 8 },
+  ]);
+
+  values[11].splice(2, 4, '/1/-', '/2/-', '/3/-', '/2/-');
   const missing = await compileSheetsSong({ ...source, values }, mapping);
   assert.equal(missing.executable, false);
   assert(missing.diagnostics.some(issue => issue.code === 'playback-phrases' && issue.source.a1 === 'H20'));
