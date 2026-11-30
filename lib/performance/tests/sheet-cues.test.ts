@@ -35,6 +35,14 @@ test('bar-end padding requires an explicit in-bar commit beat', () => {
   }
 });
 
+test('a single recorded bar can retain its pickup overlap', () => {
+  const cue = parseSheetCues('c(base)b~1^&');
+  assert.equal(cue.kind, 'parsed');
+  assert.deepEqual(cue, parseSheetCues('c(base)b~1..1^&'));
+  assert.equal(parseSheetCues('p~1^&').kind, 'invalid');
+  assert.equal(parseSheetCues('cb~1').kind, 'invalid');
+});
+
 test('playback phrase ranges use only labels from the selected take', async () => {
   const { source, mapping } = terseCaptureInput();
   const values = source.values.map(row => [...row]);
