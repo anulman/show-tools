@@ -9,6 +9,9 @@ namespace {
 constexpr int default_route = PF_VOICE_PROFILES, backup_route = PF_VOICE_PROFILES + 1, route_count = PF_VOICE_PROFILES + 2;
 constexpr double epsilon = 1e-8;
 constexpr double minimum_bpm = 40, maximum_bpm = 240;
+constexpr uint64_t mib = 1024 * 1024;
+constexpr uint64_t capture_pcm_budget = 320 * mib;
+constexpr uint64_t capture_preparation_budget = 444 * mib;
 constexpr double edge_arm_early = PF_COMPILED_EDGE_ARM_EARLY_TICKS / 960.;
 constexpr double edge_arm_late = PF_COMPILED_EDGE_ARM_LATE_TICKS / 960.;
 constexpr double edge_capture_grace = PF_COMPILED_EDGE_CAPTURE_GRACE_TICKS / 960.;
@@ -448,7 +451,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     }
     arm_a.edge_capture = arm_b.edge_capture = cut_a.edge_capture = cut_b.edge_capture = true;
   }
-  if (pcm_bytes > (follow_count ? 224ULL : 180ULL) * 1024 * 1024) return nullptr;
+  if (pcm_bytes > capture_pcm_budget) return nullptr;
   for (int id = 0; id < program->member_count_; ++id, offset += PF_COMPILED_MEMBER_FIELDS) {
     const double* row = data + offset;
     if (!whole(row[0], PF_MAX_EVENTS - 1) || !index(row[1], program->take_count_) || !std::isfinite(row[2]) || row[2] < 0 || row[2] > 4) return nullptr;
@@ -702,8 +705,9 @@ bool Program::prepare_effects(const patches::Rack* const* definitions, const uin
   auto scans = std::unique_ptr<std::unique_ptr<patches::Rack>[]>(new (std::nothrow) std::unique_ptr<patches::Rack>[window_count_ * 2]);
   auto checkpoints = std::unique_ptr<std::unique_ptr<patches::Rack>[]>(new (std::nothrow) std::unique_ptr<patches::Rack>[window_count_ * 2]);
   if (!checkpoints || !scans) return false;
-  const uint64_t budget = (follow_count_ ? 444ULL : 200ULL) * 1024 * 1024;
   uint64_t estimated = 0;
+  for (int id = 0; id < take_count_; ++id) for (const auto& grid : takes_[id].grid)
+    estimated += uint64_t(grid.capacity) * sizeof(CaptureGrid::Point);
   for (int id = 0; id < take_count_; ++id) for (int bank = 0; bank < 2; ++bank)
     if (takes_[id].cache[bank]) estimated += takes_[id].cache[bank]->memory_bytes() + takes_[id].playback[bank]->memory_bytes();
   for (int voice = 0; voice < PF_VOICE_PROFILES; ++voice) {
@@ -713,6 +717,7 @@ bool Program::prepare_effects(const patches::Rack* const* definitions, const uin
     voices[voice] = definitions[voice]->snapshot(); tails[voice] = definitions[voice]->snapshot();
     if (!voices[voice] || !tails[voice]) return false;
     estimated += voices[voice]->memory_bytes() + tails[voice]->memory_bytes();
+    if (estimated > capture_preparation_budget) return false;
   }
   for (int id = 0; id < take_count_; ++id) for (int bank = 0; bank < 2; ++bank) {
     uint32_t revision = revisions[takes_[id].profile];
@@ -722,7 +727,7 @@ bool Program::prepare_effects(const patches::Rack* const* definitions, const uin
     players[id][bank] = patches::Playback::create(*caches[id][bank], patches::PlaybackMode::evolving);
     if (!players[id][bank]) return false;
     estimated += caches[id][bank]->memory_bytes() + players[id][bank]->memory_bytes();
-    if (estimated > budget) return false;
+    if (estimated > capture_preparation_budget) return false;
   }
   for (int id = 0; id < window_count_; ++id) for (int bank = 0; bank < 2; ++bank) {
     auto& window = selection_windows_[id];
@@ -735,7 +740,7 @@ bool Program::prepare_effects(const patches::Rack* const* definitions, const uin
     if (!checkpoints[id * 2 + bank]) return false;
     estimated += checkpoints[id * 2 + bank]->memory_bytes();
     if (scans[id * 2 + bank]) estimated += scans[id * 2 + bank]->memory_bytes();
-    if (estimated > budget) return false;
+    if (estimated > capture_preparation_budget) return false;
   }
   for (int voice = 0; voice < PF_VOICE_PROFILES; ++voice) {
     if (voices[voice]) { voices_[voice] = std::move(voices[voice]); tails_[voice] = std::move(tails[voice]); }
