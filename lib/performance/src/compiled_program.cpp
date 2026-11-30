@@ -88,7 +88,7 @@ struct Program::Take {
   CaptureGrid grid[2];
   LoopClock clock[2];
   uint32_t capacity = 0;
-  bool edge_capture = false, preflight = false;
+  bool edge_capture = false, preflight = false, ready_layers = false;
   double playback_gain[2]{1, 1};
   std::unique_ptr<patches::ProcessedTake> cache[2];
   std::unique_ptr<patches::Playback> playback[2];
@@ -127,6 +127,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   uint64_t edge_offset = 0, knob_offset = 0;
   int knob_count = 0, tail_bar = 0, preflight_count = 0, preflight_midi = -1;
   uint64_t preflight_offset = 0;
+  int ready_layers_count = 0;
+  uint64_t ready_layers_offset = 0;
   int follow_count = 0;
   uint64_t follow_offset = 0;
   int edge_captures = 0, edge_playbacks = 0;
@@ -193,6 +195,11 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
         || data[cursor + 1] != 1 || data[cursor + 2] != data[3]) return nullptr;
       tail_bar = int(data[cursor + 2]);
       cursor += 3;
+    } else if (data[cursor] == PF_COMPILED_READY_LAYERS_MAGIC) {
+      if (data[1] != PF_COMPILED_VERSION || ready_layers_offset || fields - cursor < 2
+        || !whole(data[cursor + 1], data[8]) || data[cursor + 1] < 1) return nullptr;
+      ready_layers_offset = cursor; ready_layers_count = int(data[cursor + 1]);
+      cursor += 2 + uint64_t(ready_layers_count);
     } else if (data[cursor] == PF_INPUT_MAGIC) {
       if (data[1] != PF_COMPILED_VERSION || input_extension || fields - cursor < 2
         || !whole(data[cursor + 1], PF_INPUT_SWITCHES)) return nullptr;
@@ -309,6 +316,15 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       || period != std::llround(anchor.loop_end * 960) - std::llround(anchor.begin * 960) || (take.anchor != id && (take.anchor > id || anchor.end > take.begin))
       || (std::llround(take.begin * 960) - std::llround(anchor.begin * 960)) % period != 0) return nullptr;
   }
+  for (int id = 0; id < ready_layers_count; ++id) {
+    const double selected = data[ready_layers_offset + 2 + id];
+    if (!index(selected, program->take_count_)) return nullptr;
+    auto& anchor = program->takes_[int(selected)];
+    if (anchor.anchor != int(selected) || anchor.ready_layers) return nullptr;
+    anchor.ready_layers = true;
+  }
+  for (int id = 0; id < program->take_count_; ++id)
+    program->takes_[id].ready_layers = program->takes_[program->takes_[id].anchor].ready_layers;
   program->preflight_count_ = preflight_count;
   program->preflight_reference_midi_ = preflight_midi;
   for (int step = 0; step < preflight_count; ++step) {
@@ -316,7 +332,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (!index(index_value, program->take_count_)) return nullptr;
     const int id = int(index_value);
     auto& take = program->takes_[id];
-    if (take.preflight || take.anchor != id || take.begin < -1 || take.begin >= 0 || take.end != take.loop_end
+    if (take.ready_layers || take.preflight || take.anchor != id || take.begin < -1 || take.begin >= 0 || take.end != take.loop_end
       || take.end < program->beats_ || std::fmod(take.end, double(program->beats_)) != 0) return nullptr;
     take.preflight = true;
     program->preflight_takes_[step] = id;
@@ -442,8 +458,9 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   }
   const int overlap_start = window_count + intro_count;
   const int fixed_windows = overlap_start + overlap_count;
-  program->window_count_ = fixed_windows + sustain_count;
-  program->selection_windows_.reset(new (std::nothrow) SelectionWindow[program->window_count_]);
+  int next_window = fixed_windows;
+  const int extra_capacity = ready_layers_count ? program->member_count_ : 0;
+  program->selection_windows_.reset(new (std::nothrow) SelectionWindow[fixed_windows + sustain_count + extra_capacity]);
   if (!program->selection_windows_) return nullptr;
   for (int id = 0; id < fixed_windows; ++id) {
     const bool intro = id >= window_count;
@@ -462,12 +479,21 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     window.overlap_final_eighth = overlap;
     for (int previous = 0; previous < id; ++previous) if (program->selection_windows_[previous].selection == window.selection) return nullptr;
     for (int member = 0; member < program->member_count_; ++member) if (program->members_[member].selection == window.selection) {
-      if (window.take >= 0) return nullptr;
-      window.take = program->members_[member].take;
+      const int take_id = program->members_[member].take;
+      const Take& take = program->takes_[take_id];
+      if (end > take.end - take.begin || begin + period > take.loop_end - take.begin) return nullptr;
+      if (take.ready_layers && (intro || period != end - begin)) return nullptr;
+      if (window.take < 0) {
+        window.take = take_id;
+      } else {
+        if (!take.ready_layers || next_window >= fixed_windows + extra_capacity) return nullptr;
+        auto& view = program->selection_windows_[next_window++];
+        view.selection = window.selection; view.take = take_id;
+        view.begin = begin; view.end = end; view.period = period;
+      }
     }
     if (window.take < 0) return nullptr;
     const Take& take = program->takes_[window.take];
-    if (window.end > take.end - take.begin || window.begin + window.period > take.loop_end - take.begin) return nullptr;
     if (overlap && (take.end - take.begin != window.end + .5 || std::fmod(take.end, double(program->beats_)) != 0)) return nullptr;
     if (intro && !overlap && (std::fmod(take.end - take.begin, double(program->beats_)) != 0
       || !(std::fmod(take.end, double(program->beats_)) == 0 || std::fmod(take.end, double(program->beats_)) >= program->beats_ - 1))) return nullptr;
@@ -476,31 +502,35 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     for (int cue = 0; cue < program->cue_count_; ++cue) if (program->cues_[cue].selection == window.selection) {
       const auto& selected = program->cues_[cue];
       if (intro && selected.kind != PF_STOP && selected.mode != PF_LOOP_MODE) return nullptr;
-      if (!intro && (selected.kind == PF_COMMIT || selected.kind == PF_COMMIT_ARM)
+      if (!intro && !take.ready_layers && (selected.kind == PF_COMMIT || selected.kind == PF_COMMIT_ARM)
         && (window.end != take.end - take.begin || window.begin != window.end - program->beats_ || window.period != program->beats_)) return nullptr;
     }
   }
   for (int id = 0; id < sustain_count; ++id) {
     double selected = data[sustain_offset + 2 + id];
     if (!whole(selected, PF_MAX_EVENTS - 1)) return nullptr;
-    auto& window = program->selection_windows_[fixed_windows + id];
+    const int window_id = next_window + id;
+    auto& window = program->selection_windows_[window_id];
     window.selection = int(selected); window.automatic = true; window.begin = window.end = window.period = -1;
-    for (int previous = 0; previous < fixed_windows + id; ++previous) if (program->selection_windows_[previous].selection == window.selection) return nullptr;
+    for (int previous = 0; previous < window_id; ++previous) if (program->selection_windows_[previous].selection == window.selection) return nullptr;
     for (int member = 0; member < program->member_count_; ++member) if (program->members_[member].selection == window.selection) {
       if (window.take >= 0) return nullptr;
       window.take = program->members_[member].take;
     }
-    if (window.take < 0) return nullptr;
-    for (int previous = fixed_windows; previous < fixed_windows + id; ++previous)
+    if (window.take < 0 || program->takes_[window.take].ready_layers) return nullptr;
+    for (int previous = next_window; previous < window_id; ++previous)
       if (program->selection_windows_[previous].take == window.take) return nullptr;
     for (int cue = 0; cue < program->cue_count_; ++cue) if (program->cues_[cue].selection == window.selection
       && (program->cues_[cue].kind != PF_PLAY || (program->cues_[cue].mode != PF_HELD_MODE && program->cues_[cue].mode != PF_GATED_MODE))) return nullptr;
   }
+  program->window_count_ = next_window + sustain_count;
   for (int id = 0; id < program->playback_count_; ++id, offset += PF_COMPILED_PLAYBACK_FIELDS) {
     const double* row = data + offset;
     if (!whole(row[0], program->bars_) || row[0] < 1 || !index(row[1], PF_CHANNELS) || !whole(row[2], PF_MAX_EVENTS - 1)) return nullptr;
-    for (int window = window_count; window < program->window_count_; ++window)
-      if (program->selection_windows_[window].selection == int(row[2])) return nullptr;
+    for (int window = 0; window < program->window_count_; ++window) {
+      const auto& view = program->selection_windows_[window];
+      if (view.selection == int(row[2]) && (view.automatic || view.repeat_begin >= 0)) return nullptr;
+    }
     PlaybackCue& cue = program->playback_[id]; cue.bar = int(row[0]); cue.voice = int(row[1]); cue.selection = int(row[2]);
   }
   for (int id = 0; id < program->cue_count_; ++id) {
@@ -512,7 +542,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       for (int member = 0; member < program->member_count_; ++member) if (program->members_[member].selection == cue.selection) {
         const Take& take = program->takes_[program->members_[member].take];
         const bool launches_preflight = take.preflight && cue.mode == PF_QUANTIZED_ONESHOT_MODE;
-        if (take.voice != cue.voice || (take.preflight && !launches_preflight && cue.kind != PF_COMMIT)
+        if (take.voice != cue.voice || (take.ready_layers && cue.mode != PF_LOOP_MODE) || (take.preflight && !launches_preflight && cue.kind != PF_COMMIT)
           || (!launches_preflight && take.end > cue_boundary(cue.bar, cue.cue, cue.timing, cue.execute, program->beats_, cue.kind) + cue.bar_offset * program->beats_)) return nullptr;
         if (program->members_[member].take == cue.commit) committed = true;
         found = true;
@@ -557,7 +587,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (follow.window < 0) return nullptr;
     const auto& view = program->selection_windows_[follow.window];
     const auto& take = program->takes_[view.take];
-    if (take.preflight || take.anchor != view.take || take.voice != follow.voice || take.end > follow.at) return nullptr;
+    if (take.ready_layers || take.preflight || take.anchor != view.take || take.voice != follow.voice || take.end > follow.at) return nullptr;
     for (int member = 0; member < program->member_count_; ++member)
       if (program->members_[member].selection == int(row[3])) follow.member = member;
     if (follow.member < 0) return nullptr;
@@ -581,7 +611,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     const auto& pair = program->edge_capture_pairs_[id];
     for (int take : pair.takes) {
       const Take& captured = program->takes_[take];
-      if (full_take(program->cues_[captured.commit_cue].selection, captured.voice) != take) return nullptr;
+      if (captured.ready_layers || full_take(program->cues_[captured.commit_cue].selection, captured.voice) != take) return nullptr;
       for (int window = 0; window < program->window_count_; ++window)
         if (program->selection_windows_[window].take == take && !program->selection_windows_[window].automatic) return nullptr;
     }
@@ -856,7 +886,7 @@ bool Program::commit_period(int id, uint32_t& period) const noexcept {
     : std::ceil(counts * rate_ * 60 / grid.initial_bpm);
   if (expected < 1 || expected > std::numeric_limits<uint32_t>::max()) return false;
   period = uint32_t(expected);
-  if (take.anchor != id) {
+  if (take.anchor != id && !take.ready_layers) {
     const Take& anchor = takes_[take.anchor];
     if (anchor.latest < 0 || anchor.playback[anchor.latest]->state() != patches::PlaybackState::playing) return false;
     const auto& anchor_grid = anchor.grid[anchor.latest];
@@ -1061,6 +1091,7 @@ void Program::set_backing_voice(int voice, bool resume) noexcept {
   bool already_playing = true;
   for (int member = 0; member < member_count_; ++member) if (members_[member].selection == selection) {
     const auto& take = takes_[members_[member].take];
+    if (take.latest < 0) continue;
     if (take.active_selection != selection || take.playback[take.latest]->state() != patches::PlaybackState::playing) already_playing = false;
   }
   if (!already_playing) select(voice, selection, false, PF_LOOP_MODE, true, false, true);
@@ -1233,6 +1264,7 @@ int Program::press_buttons(uint32_t rows, uint64_t owner, double frame, double b
   query_position_ = position(frame, bpm); query_frame_ = frame;
   int selected[PF_CHANNELS]{-1, -1, -1, -1}, result = PF_OK;
   bool recovering[PF_CHANNELS]{};
+  int rejected_layer_anchor[PF_CHANNELS]{-1, -1, -1, -1};
   InstrumentNote* due_notes[PF_CHANNELS]{};
   auto admit = [&](int button, int cue = -1) {
     input_owner_[button] = owner; button_down_[button] = true;
@@ -1262,7 +1294,10 @@ int Program::press_buttons(uint32_t rows, uint64_t owner, double frame, double b
     bool commits = cue.kind == PF_COMMIT || cue.kind == PF_COMMIT_ARM;
     if (commits != (pass == 0)) continue;
     const bool fresh = !cue.used && pending_[id].cue != id;
-    int code = press_selected(id, frame, bpm, microphone, recovering[cue.button]);
+    const bool blocked_arm = cue.kind == PF_ARM && rejected_layer_anchor[cue.button] == takes_[cue.take].anchor;
+    int code = blocked_arm ? PF_CAPTURE_BUSY : press_selected(id, frame, bpm, microphone, recovering[cue.button]);
+    if (code != PF_OK && commits && cue.group >= 0 && takes_[cue.commit].ready_layers)
+      rejected_layer_anchor[cue.button] = takes_[cue.commit].anchor;
     if (fresh && code == PF_OK && cue.kind == PF_PLAY && (cue.mode == PF_HELD_MODE || cue.mode == PF_GATED_MODE)) admit(cue.button, id);
     report(cue.button, id, code);
   }
@@ -1341,7 +1376,7 @@ int Program::press_selected(int found, double frame, double bpm, bool microphone
     if (!reservation_available(cue.take, button, cue.kind == PF_COMMIT_ARM ? cue.commit : -1)) return PF_CAPTURE_BUSY;
     if (available_bank(cue.take) < 0) return PF_TAKE_UNAVAILABLE;
   }
-  if (cue.kind == PF_COMMIT && active_capture_.take != cue.commit) return PF_NO_RECORDING;
+  if (cue.kind == PF_COMMIT && active_capture_.take != cue.commit && !skips_missing_layer_commit(cue)) return PF_NO_RECORDING;
   if (cue.kind == PF_PLAY && cue.selection >= 0 && !selection_ready(cue.selection, cue.voice) && cue.group < 0) return PF_NO_SAMPLE;
   double target = now;
   if (cue.timing == 1) target = cue.bar * beats_;
@@ -1369,7 +1404,7 @@ int Program::press_selected(int found, double frame, double bpm, bool microphone
     const Take& take = takes_[cue.take]; const Take& anchor = takes_[take.anchor];
     double maximum_source_frames = std::ceil((take.end - target) * rate_ * 60 / minimum_bpm);
     if (maximum_source_frames <= 0 || maximum_source_frames > take.capacity) return PF_LOOP_MISMATCH;
-    if (take.anchor != cue.take && !(cue.kind == PF_COMMIT_ARM && cue.commit == take.anchor)) {
+    if (!take.ready_layers && take.anchor != cue.take && !(cue.kind == PF_COMMIT_ARM && cue.commit == take.anchor)) {
       if (anchor.latest < 0 || anchor.playback[anchor.latest]->state() != patches::PlaybackState::playing) return PF_LOOP_MISMATCH;
       double period = anchor.cache[anchor.latest]->period();
       double advance = std::max(0.0, boundary_frame(frame_at(target)) - frame);
@@ -1412,15 +1447,36 @@ bool Program::selection_profile(int selection, int profile) const noexcept {
     if (members_[member].selection == selection && takes_[members_[member].take].profile == profile) return true;
   return false;
 }
-bool Program::selection_ready(int selection, int voice) const noexcept {
-  for (int id = 0; id < window_count_; ++id) if (selection_windows_[id].selection == selection) {
-    const auto& window = selection_windows_[id]; int bank = takes_[window.take].latest;
-    if (bank < 0 || window.cut[bank] < 0 || (window.repeat_begin >= 0 && window.repeat_frame[bank] < 0)) return false;
+Program::SelectionWindow* Program::view_for(int selection, int take) const noexcept {
+  for (int id = 0; id < window_count_; ++id) {
+    auto& window = selection_windows_[id];
+    if (window.selection == selection && window.take == take) return &window;
   }
+  return nullptr;
+}
+
+bool Program::layer_view_ready(int selection, int take, int bank) const noexcept {
+  const auto* view = view_for(selection, take);
+  return !view || (view->start[bank] >= 0 && view->cut[bank] > view->start[bank] &&
+    view->finish[bank] >= view->cut[bank] && view->finish[bank] <= takes_[take].cache[bank]->length());
+}
+
+bool Program::selection_ready(int selection, int voice) const noexcept {
   bool found = false;
   for (int id = 0; id < member_count_; ++id) if (members_[id].selection == selection) {
-    const Take& take = takes_[members_[id].take];
-    if (take.voice != voice || take.latest < 0) return false;
+    const int take_id = members_[id].take;
+    const Take& take = takes_[take_id];
+    if (take.voice != voice) return false;
+    if (take.latest < 0) {
+      if (!take.ready_layers) return false;
+      continue;
+    }
+    if (take.ready_layers) {
+      if (take.cache[take.latest]->state() != patches::TakeState::committed || !layer_view_ready(selection, take_id, take.latest)) return false;
+    } else if (const auto* view = view_for(selection, take_id);
+      view && (view->cut[take.latest] < 0 || (view->repeat_begin >= 0 && view->repeat_frame[take.latest] < 0))) {
+      return false;
+    }
     found = true;
   }
   return found;
@@ -1451,7 +1507,7 @@ bool Program::start_intro_loop(Take& take, const SelectionWindow& window, bool c
   const uint32_t pickup_end = window.overlap_final_eighth ? uint32_t(window.finish[bank]) : 0;
   return take.playback[bank]->start_intro_loop(uint32_t(window.repeat_frame[bank]), uint32_t(window.cut[bank]), capture_handoff, pickup_end);
 }
-bool Program::select(int voice, int selection, bool automatic, int mode, bool retrigger, bool additive, bool resume_intro) noexcept {
+bool Program::select(int voice, int selection, bool automatic, int mode, bool retrigger, bool additive, bool resume_intro, bool layer_window_handoff) noexcept {
   if (!selection_ready(selection, voice)) return false;
   if (!automatic) overlap_launch_[voice] = {};
   if (automatic) for (int profile = 0; profile < PF_VOICE_PROFILES; ++profile) if (selection_profile(selection, profile) && suppressed_[profile]) return false;
@@ -1464,17 +1520,20 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
     if (!selected) for (auto& playback : takes_[id].playback) playback->stop();
   }
   for (int member = 0; member < member_count_; ++member) if (members_[member].selection == selection) {
-    Take& take = takes_[members_[member].take];
+    const int take_id = members_[member].take;
+    Take& take = takes_[take_id];
+    if (take.latest < 0) continue;
+    if (take.ready_layers) take.playback[1 - take.latest]->stop();
     auto& player = take.playback[take.latest];
     auto& clock = take.clock[take.latest];
-    const bool continuing = !retrigger && player->state() == patches::PlaybackState::playing;
+    const bool restart = retrigger || layer_window_handoff;
+    const bool continuing = !restart && player->state() == patches::PlaybackState::playing;
     const bool continue_warp = continuing && clock.warped;
     const double prior_phase = continue_warp ? clock.phase : 0;
     const bool follow_grid = mode == PF_LOOP_MODE && !(automatic && continuing && clock.counts == 0);
     double first_count = take.begin, duration = take.loop_end - take.begin;
     uint32_t first_frame = 0, period = take.cache[take.latest]->period();
-    SelectionWindow* view = nullptr;
-    for (int window = 0; window < window_count_; ++window) if (selection_windows_[window].selection == selection) view = &selection_windows_[window];
+    auto* view = view_for(selection, take_id);
     if (view && view->repeat_begin >= 0) {
       const int bank = take.latest;
       duration = view->end;
@@ -1492,11 +1551,11 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
       first_frame = uint32_t(view->start[bank]);
       period = parent_period ? take.cache[bank]->period()
         : uint32_t(view->finish[bank] - view->start[bank]);
-      if (!retrigger && player->state() == patches::PlaybackState::playing) {
+      if (continuing) {
         if (!player->set_window(uint32_t(view->start[bank]), uint32_t(view->cut[bank]), period)) return false;
       } else if (!player->start_window(mode != PF_ONESHOT_MODE, uint32_t(view->start[bank]), uint32_t(view->cut[bank]), period, *view->initial[bank])) return false;
     } else {
-      if ((retrigger || player->state() != patches::PlaybackState::playing) && !player->start(mode != PF_ONESHOT_MODE)) return false;
+      if (!continuing && !player->start(mode != PF_ONESHOT_MODE)) return false;
       player->set_window(0, take.cache[take.latest]->length(), take.cache[take.latest]->period());
       player->clear_source_end();
     }
@@ -1504,8 +1563,8 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
     if (view && view->repeat_begin >= 0) clock.repeat_begin = view->repeat_begin;
     if (continue_warp && follow_grid) clock.phase = clock.wrap(prior_phase);
     const bool intro = view && view->repeat_begin >= 0;
-    if (retrigger && follow_grid && (resume_intro || !intro)) {
-      const double counts = query_position_ - take.begin;
+    if (restart && follow_grid && (resume_intro || !intro)) {
+      const double counts = layer_window_handoff ? 0. : query_position_ - take.begin;
       const bool warped = follows_changed_tempo(take, take.latest, bpm_);
       if (warped || intro) {
         clock.phase = clock.wrap(counts);
@@ -1514,6 +1573,8 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
         const double source_phase = grid.interpolate(clock.first_count + clock.phase, false, rate_ * 60 / grid.initial_bpm)
           - clock.first_frame;
         player->seek_phase(uint32_t(std::clamp(source_phase + epsilon, 0.0, double(clock.frames - 1))));
+      } else if (take.ready_layers) {
+        player->seek_phase(uint32_t(std::floor(clock.wrap(counts) * clock.frames / clock.counts)));
       } else {
         double phase = std::fmod(counts * take.cache[take.latest]->period() / (take.loop_end - take.begin), double(take.cache[take.latest]->period()));
         if (phase < 0) phase += take.cache[take.latest]->period();
@@ -1525,6 +1586,17 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
   }
   selection_[voice] = selection; return true;
 }
+bool Program::skips_missing_layer_commit(const Cue& cue) const noexcept {
+  if (active_capture_.take >= 0 || cue.kind != PF_COMMIT || cue.group < 0) return false;
+  const auto& take = takes_[cue.commit];
+  if (!take.ready_layers) return false;
+  for (int id = 0; id < cue_count_; ++id) {
+    const auto& next = cues_[id];
+    if (next.group == cue.group && next.kind == PF_ARM && takes_[next.take].anchor == take.anchor) return true;
+  }
+  return false;
+}
+
 int Program::preflight_commit(const Cue& cue, CommitPlan& plan) const noexcept {
   if (active_capture_.take != cue.commit) return PF_NO_RECORDING;
   const Take& draft = takes_[cue.commit];
@@ -1535,9 +1607,19 @@ int Program::preflight_commit(const Cue& cue, CommitPlan& plan) const noexcept {
     return plan.invalid_draft ? PF_LOOP_MISMATCH : PF_OK;
   }
   if (!commit_period(cue.commit, plan.period)) { plan.invalid_draft = true; return PF_LOOP_MISMATCH; }
-  double joined_phase = draft.cache[active_capture_.bank]->length() % plan.period;
+  if (draft.ready_layers && !layer_view_ready(cue.selection, cue.commit, active_capture_.bank)) {
+    plan.invalid_draft = true;
+    return PF_LOOP_MISMATCH;
+  }
+  const double joined_phase = draft.cache[active_capture_.bank]->length() % plan.period;
   for (int id = 0; id < member_count_; ++id) if (members_[id].selection == cue.selection && members_[id].take != cue.commit) {
-    const Take& member = takes_[members_[id].take];
+    const int take_id = members_[id].take;
+    const Take& member = takes_[take_id];
+    if (draft.ready_layers) {
+      if (member.latest >= 0 && (member.cache[member.latest]->state() != patches::TakeState::committed
+        || !layer_view_ready(cue.selection, take_id, member.latest))) return PF_NO_SAMPLE;
+      continue;
+    }
     if (member.latest < 0 || member.cache[member.latest]->state() != patches::TakeState::committed) return PF_NO_SAMPLE;
     if (draft.grid[active_capture_.bank].tempo_changed ||
         std::abs(draft.grid[active_capture_.bank].initial_bpm - member.grid[member.latest].initial_bpm) > epsilon ||
@@ -1562,7 +1644,7 @@ int Program::preflight_start(const Cue& cue, const Cue* staged_commit, uint32_t 
   bank = available_bank(cue.take);
   if (bank < 0) return PF_TAKE_UNAVAILABLE;
   const Take& take = takes_[cue.take];
-  if (take.anchor == cue.take) return PF_OK;
+  if (take.anchor == cue.take || take.ready_layers) return PF_OK;
   const Take& anchor = takes_[take.anchor];
   uint32_t period;
   double phase;
@@ -1596,21 +1678,20 @@ int Program::finish_capture(const Cue& cue, const CommitPlan& plan, bool starts_
   if (cue.launch == PF_AUTOPLAY && take.latest >= 0) take.playback[take.latest]->stop();
   uint64_t completed_generation = active_capture_.generation;
   take.latest = active_capture_.bank; take.clock[take.latest] = {}; active_capture_ = {};
-  SelectionWindow* committed_view = nullptr;
-  for (int window = 0; window < window_count_; ++window) if (selection_windows_[window].selection == cue.selection) committed_view = &selection_windows_[window];
+  const auto* committed_view = view_for(cue.selection, cue.commit);
   const bool delayed_launch = cue.launch == PF_AUTOPLAY && committed_view && committed_view->overlap_final_eighth;
   const bool play_now = cue.launch == PF_AUTOPLAY && !delayed_launch;
   if (delayed_launch) overlap_launch_[cue.voice] = {cue.selection, take.end + beats_ - .5};
-  if (play_now && committed_view && committed_view->repeat_begin >= 0) {
+  if (play_now && !take.ready_layers && committed_view && committed_view->repeat_begin >= 0) {
     if (!start_intro_loop(take, *committed_view, true)) return error_ = PF_ACTION_FAILED;
     take.active_selection = cue.selection;
-  } else if (play_now && committed_view) {
+  } else if (play_now && !take.ready_layers && committed_view) {
     int bank = take.latest;
     if (committed_view->start[bank] < 0 || committed_view->cut[bank] <= committed_view->start[bank]
       || committed_view->finish[bank] <= committed_view->start[bank]
       || !take.playback[bank]->start_window_at_capture_end(true, uint32_t(committed_view->start[bank]), uint32_t(committed_view->cut[bank]),
         uint32_t(committed_view->finish[bank] - committed_view->start[bank]))) return error_ = PF_ACTION_FAILED;
-  } else if (play_now) {
+  } else if (play_now && !take.ready_layers) {
     auto& player = *take.playback[take.latest];
     const auto& recording = *take.cache[take.latest];
     bool started;
@@ -1621,7 +1702,7 @@ int Program::finish_capture(const Cue& cue, const CommitPlan& plan, bool starts_
     else started = player.start_at_capture_end(true);
     if (!started) return error_ = PF_ACTION_FAILED;
   }
-  if (play_now && cue.mode == PF_LOOP_MODE) {
+  if (play_now && !take.ready_layers && cue.mode == PF_LOOP_MODE) {
     const int bank = take.latest;
     take.clock[bank] = {take.begin, take.loop_end - take.begin, 0, 0, take.cache[bank]->period(), false};
   }
@@ -1629,7 +1710,7 @@ int Program::finish_capture(const Cue& cue, const CommitPlan& plan, bool starts_
   if (!delayed_launch && tail_generation_[take.profile] == completed_generation) { drain_[take.profile] = 0; tail_generation_[take.profile] = 0; }
   voices_[take.profile]->reset();
   if (play_now && cue.selection >= 0) {
-    if (!select(cue.voice, cue.selection, false, cue.mode)) return error_ = PF_ACTION_FAILED;
+    if (!select(cue.voice, cue.selection, false, cue.mode, false, false, false, take.ready_layers)) return error_ = PF_ACTION_FAILED;
   } else if (play_now && !play_take(cue.commit)) return error_ = PF_ACTION_FAILED;
   if (!starts_next && live_route_ == take.profile && !has_capture()) switch_route(-1, true);
   return PF_OK;
@@ -1642,7 +1723,7 @@ int Program::begin_capture(const Cue& cue, int bank, double frame) noexcept {
   if (!take.cache[bank]->reset_for_capture() || !take.cache[bank]->begin(*voices_[take.profile])) return error_ = PF_ACTION_FAILED;
   take.grid[bank].begin(position(frame, bpm_), bpm_);
   const Take& anchor = takes_[take.anchor];
-  take.capture_start_phase = take.anchor != cue.take && anchor.latest >= 0 ? anchor.playback[anchor.latest]->phase() % anchor.cache[anchor.latest]->period() : 0;
+  take.capture_start_phase = !take.ready_layers && take.anchor != cue.take && anchor.latest >= 0 ? anchor.playback[anchor.latest]->phase() % anchor.cache[anchor.latest]->period() : 0;
   uint64_t generation = ++capture_generation_;
   if (live_route_ != take.profile && drain_[take.profile] && !detached_tail_[take.profile]) {
     if (!tails_[take.profile]->copy_state(*voices_[take.profile])) return error_ = PF_ACTION_FAILED;
@@ -1661,6 +1742,7 @@ int Program::execute(int id, double frame) noexcept {
   observe_windows(frame);
   const Cue& cue = cues_[id];
   bool commits = cue.kind == PF_COMMIT || cue.kind == PF_COMMIT_ARM;
+  if (commits && skips_missing_layer_commit(cue)) return PF_OK;
   bool starts = cue.kind == PF_ARM || cue.kind == PF_COMMIT_ARM;
   CommitPlan plan; int bank = -1;
   int result = commits ? preflight_commit(cue, plan) : PF_OK;
@@ -1821,6 +1903,7 @@ void Program::apply_pending(double frame, double bpm, bool live) noexcept {
     Due& action = due[button]; action.cue = pending_[button].cue; action.owner = pending_[button].owner;
     const Cue& cue = cues_[action.cue];
     if (cue.kind != PF_COMMIT && cue.kind != PF_COMMIT_ARM) continue;
+    if (skips_missing_layer_commit(cue)) continue;
     action.result = preflight_commit(cue, action.commit);
     if (action.result == PF_OK && cue.kind == PF_COMMIT_ARM && takes_[cue.take].begin < run_end_ * beats_)
       action.result = preflight_start(cue, &cue, action.commit.period, action.bank);

@@ -150,6 +150,7 @@ class Program {
   int press_selected(int cue, double frame, double bpm, bool microphone, bool recovering) noexcept;
   bool reservation_available(int take, int button, int committing) const noexcept;
   int available_bank(int take) const noexcept;
+  bool skips_missing_layer_commit(const Cue& cue) const noexcept;
   int preflight_commit(const Cue& cue, CommitPlan& plan) const noexcept;
   int preflight_start(const Cue& cue, const Cue* staged_commit, uint32_t staged_period, int& bank) const noexcept;
   void discard_invalid_draft(const Cue& cue) noexcept;
@@ -159,11 +160,13 @@ class Program {
   bool selections_overlap(int first, int second) const noexcept;
   bool selection_profiles_overlap(int first, int second) const noexcept;
   bool selection_profile(int selection, int profile) const noexcept;
+  SelectionWindow* view_for(int selection, int take) const noexcept;
+  bool layer_view_ready(int selection, int take, int bank) const noexcept;
   bool selection_ready(int selection, int voice) const noexcept;
   bool start_intro_loop(Take& take, const SelectionWindow& window, bool capture_handoff) noexcept;
   void observe_sustain(SelectionWindow& window) noexcept;
   void observe_windows(double frame) noexcept;
-  bool select(int voice, int selection, bool automatic, int mode = PF_LOOP_MODE, bool retrigger = false, bool additive = false, bool resume_intro = false) noexcept;
+  bool select(int voice, int selection, bool automatic, int mode = PF_LOOP_MODE, bool retrigger = false, bool additive = false, bool resume_intro = false, bool layer_window_handoff = false) noexcept;
   int gate_press(int button, double frame, bool microphone) noexcept;
   void stop_selection(int selection, bool hard = false) noexcept;
   bool play_take(int take, double gain = 1) noexcept;

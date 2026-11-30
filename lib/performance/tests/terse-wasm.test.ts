@@ -281,6 +281,74 @@ test('two named source profiles on one bank preserve independent capture, effect
   } finally { native.dispose(); }
 });
 
+test('an opted-in layer stack records later passes and switches every available layer between two and four bars', async () => {
+  const { source, mapping } = terseCaptureInput();
+  const values = source.values.map(row => [...row.slice(0, 2), ...Array<string>(24).fill('')]);
+  values[1][5] = '120';
+  values[3][2] = 'Organ';
+  const set = (row: number, bar: number, value: string) => { values[row - 1][bar + 1] = value; };
+  for (let bar = 1; bar <= 24; bar++) set(5, bar, String(bar));
+  for (let bar = 1; bar <= 16; bar++) set(12, bar, `/${(bar - 1) % 4 + 1}/-`);
+  set(20, 1, '1r(one)');
+  set(20, 4, 'cb');
+  set(20, 5, '1r(two)');
+  set(20, 8, 'cb');
+  set(20, 9, '1r(three)');
+  set(20, 12, 'c(three)b+r(four)b');
+  set(20, 16, 'cx(four)b~1..4+pb~1..2');
+  set(20, 18, '1x');
+  set(20, 19, '1p~1..2');
+  set(20, 21, '1p');
+  const chart = await compileSheetsSong({ ...source, range: 'A1:Z24', values }, {
+    ...mapping, endBar: 24, sourceBindings: [], controls: [mapping.controls[2]],
+    capturePolicies: [{ voiceId: 'guitar', retention: 'layer', gain: 1 }],
+    layerGroups: [{ id: 'organ', voiceId: 'guitar', armCells: ['C20', 'G20', 'K20', 'N20'], availability: 'ready' }],
+  });
+  assert(chart.executable, JSON.stringify(chart.diagnostics));
+  const native = engine(Array.from(encodeCompiledProgram(chart)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'available-layer-stack', bpm: 120, countInBars: 0, startBar: 5, endBar: 24 });
+    until(native, 5);
+    const origin = native.processedFrames;
+    const to = (bar: number, input = 0) => {
+      const frame = origin + (bar - 5) * 16000;
+      while (native.processedFrames < frame) render(native, Math.min(512, frame - native.processedFrames), input);
+      assert.equal(native.state().bar, bar);
+    };
+    const hit = () => native.control({ id: 'L1' });
+    const sample = (expected: number) => {
+      const actual = render(native, 64, 0);
+      assert(actual.slice(-24).every(value => Math.abs(value - expected) < 1e-6), `expected output ${expected}, heard ${actual.at(-1)}`);
+    };
+
+    hit();
+    to(7, .125);
+    to(9, .25);
+    sample(.125);
+    to(12);
+    hit();
+    to(13);
+    to(15, .25);
+    to(16, .375);
+    hit();
+    to(17, .375);
+    assert.deepEqual(chart.takes.map((_, i) => native.compiledTake(i).frames > 0), [false, true, true, true]);
+    sample(.375);
+    to(18);
+    hit();
+    to(19);
+    hit();
+    sample(.375);
+    to(21);
+    hit();
+    sample(.375);
+    to(23);
+    sample(.625);
+  } finally { native.dispose(); }
+});
+
 test('stopped Tuning records the selected scale into note slots, locks on meaningful rightward motion and retains it across Start', () => {
   const program = [PF.COMPILED_MAGIC, PF.COMPILED_VERSION, 4, 3, 120, 3, 25, 25, 0, 0, 0, 0, 0, 1, 2, 3,
     PF.COMPILED_NOTES_MAGIC, 2, 0, 0, 1, 0, 25, 0, 1, 1, 1, 25];

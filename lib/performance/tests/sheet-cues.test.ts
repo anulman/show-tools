@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { encodeCompiledProgram } from '../compiled-native.js';
+import { PF } from '../wasm-abi.js';
 import { parseSheetCues } from '../sheet-cues.js';
 import { compileSheetsSong, decodeCompiledSong, inspectCompiledSong, type SongMapping } from '../compiled-song.js';
 import { importSheetMusicXml } from '../sheet-musicxml.js';
@@ -71,6 +73,47 @@ test('playback phrase ranges use only labels from the selected take', async () =
   const missing = await compileSheetsSong({ ...source, values }, mapping);
   assert.equal(missing.executable, false);
   assert(missing.diagnostics.some(issue => issue.code === 'playback-phrases' && issue.source.a1 === 'H20'));
+});
+
+test('ready layers share a pickup-aligned phrase window and keep a full playback view', async () => {
+  const { source, mapping } = terseCaptureInput();
+  const values = source.values.map(row => [...row]);
+  for (const control of mapping.controls) values[control.cueRow - 1].fill('');
+  values[19][1] = 'r(strum)4&';
+  values[19][5] = 'c(strum)4&+r(pick)4&';
+  values[19][9] = 'c(pick)4&~1..2';
+  values[19][10] = 'p';
+  values[19][11] = 'p~1..2';
+  values[11].splice(2, 8, '/1/--', '/2/--', '/3/--', '/4/--', '/1/-- -', '/2/-- -', '/3/-- -', '/4/-- -');
+  const group = { id: 'guitar-stack', voiceId: 'guitar', armCells: ['B20', 'F20'] };
+  const capturePolicies = [{ voiceId: 'guitar', retention: 'layer', gain: 1 }] as const;
+  const sourceBindings = mapping.sourceBindings?.filter(binding => binding.buttonId !== 'L1');
+  const layerMapping: SongMapping = { ...mapping, capturePolicies: [...capturePolicies], sourceBindings,
+    layerGroups: [{ ...group, availability: 'ready' }] };
+  const { xml } = await importSheetMusicXml({ source: { ...source, values }, mapping: layerMapping });
+  const { song } = await readMusicXmlSong(xml);
+  assert(song.executable, JSON.stringify(song.diagnostics));
+  const [base, extra] = song.takes.map(take => take.id);
+  const resources = new Map(song.selections.map(selection => [selection.id, selection]));
+  const window = { kind: 'slice', beginCount: 0, endCount: 8, loopCounts: 8 };
+  assert.deepEqual(song.readyLayerAnchorIds, [base]);
+  assert.deepEqual(song.cues.flatMap(cue => {
+    const selection = cue.selectionId === null ? undefined : resources.get(cue.selectionId);
+    return selection ? [{ a1: cue.source.a1, takeIds: selection.takeIds, window: selection.window }] : [];
+  }), [
+    { a1: 'F20', takeIds: [base], window: { kind: 'full' } },
+    { a1: 'J20', takeIds: [base, extra], window },
+    { a1: 'K20', takeIds: [base, extra], window: { kind: 'full' } },
+    { a1: 'L20', takeIds: [base, extra], window },
+  ]);
+  assert.deepEqual([...encodeCompiledProgram(song).slice(-3)], [PF.COMPILED_READY_LAYERS_MAGIC, 1, 0]);
+  assert.throws(() => decodeCompiledSong({ ...song, readyLayerAnchorIds: [base, extra] }), /Invalid ready layer group/);
+
+  const legacy = await compileSheetsSong({ ...source, values }, { ...layerMapping, layerGroups: [group] });
+  assert(!legacy.executable && legacy.diagnostics.some(issue => issue.code === 'doubling-invariant'));
+  values[11][7] = '/9/-- -';
+  const mismatched = await compileSheetsSong({ ...source, values }, layerMapping);
+  assert(!mismatched.executable && mismatched.diagnostics.some(issue => issue.code === 'doubling-invariant'));
 });
 
 test('complete terse language survives canonical MusicXML with capability blocks and no source archive', async () => {

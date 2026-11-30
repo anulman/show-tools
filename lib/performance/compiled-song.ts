@@ -94,7 +94,7 @@ export const SongMappingSchema = Schema.Struct({
   rotationRule: Schema.optionalKey(Schema.Struct({ row: Schema.Int, voiceId: Schema.String, inactivityBeats: Finite })),
   cueWindow: Schema.NullOr(CueWindowSchema),
   capturePolicies: list(Schema.Struct({ voiceId: Schema.String, retention: Schema.Literals(['layer', 'variant', 'replace']), gain: Finite })),
-  layerGroups: list(Schema.Struct({ id: Schema.String, voiceId: Schema.String, armCells: list(Schema.String) })),
+  layerGroups: list(Schema.Struct({ id: Schema.String, voiceId: Schema.String, armCells: list(Schema.String), availability: Schema.optionalKey(Schema.Literal('ready')) })),
   variantRules: list(Schema.Struct({ voiceId: Schema.String, row: Schema.Int, fromBar: Schema.Int, sampledOnly: Schema.Boolean })),
   variantReuses: list(Schema.Struct({ cell: Schema.String, notation: Schema.String, sourceArmCell: Schema.String, sourceBar: Schema.optionalKey(Schema.Int), endCount: Finite })),
   overrides: list(OverrideSchema),
@@ -167,6 +167,7 @@ export const CompiledSongSchema = Schema.Struct({
   releaseCapturePairs: Schema.optionalKey(list(ReleaseCapturePairSchema)),
   playbackPairs: Schema.optionalKey(list(PlaybackPairSchema)),
   cues: list(CueSchema), takes: list(TakeSchema),
+  readyLayerAnchorIds: Schema.optionalKey(list(Schema.String)),
   selections: list(Schema.Struct({ id: Schema.String, voiceId: Schema.String, groupId: Schema.String, takeIds: list(Schema.String), gains: list(Finite), window: SelectionWindowSchema })),
   playback: list(Schema.Struct({ bar: Schema.Int, voiceId: Schema.String, selectionId: Schema.String })),
   diagnostics: list(DiagnosticSchema), executable: Schema.Boolean,
@@ -196,9 +197,21 @@ function validRepeatCapture(take: CompiledTake, beats: number, endCount: number,
   if (overlapFinalEighth) return take.begin.beat === beats - .5 && take.captureEnd.beat === 0 && captured === endCount + .5;
   return take.begin.beat === take.captureEnd.beat && (take.begin.beat === 0 || take.begin.beat >= beats - 1) && endCount <= captured;
 }
-function capturePhraseWindow(take: CompiledTake, range: NonNullable<SheetCue['playbackPhrases']>, beats: number): Extract<typeof SelectionWindowSchema.Type, { kind: 'slice' }> | undefined {
-  if (take.begin.beat !== 0 || take.captureEnd?.beat !== 0) return;
-  const labels = take.phrase.split('|').slice(0, take.captureEnd.bar - take.begin.bar)
+function completeCapturedBars(take: CompiledTake, beats: number, allowPickup: boolean): number {
+  if (!take.captureEnd || take.captureEnd.beat !== take.begin.beat
+    || take.begin.beat !== 0 && (!allowPickup || take.begin.beat < beats - 1)) return 0;
+  return Math.max(0, take.captureEnd.bar - take.begin.bar);
+}
+type CaptureSlice = Extract<typeof SelectionWindowSchema.Type, { kind: 'slice' }>;
+function readyLayerRepeatWindow(take: CompiledTake, range: NonNullable<SheetCue['repeatBars']>, beats: number): CaptureSlice | undefined {
+  if (range.overlapFinalEighth || range.last > completeCapturedBars(take, beats, true)) return;
+  const beginCount = (range.first - 1) * beats, endCount = range.last * beats;
+  return { kind: 'slice', beginCount, endCount, loopCounts: endCount - beginCount };
+}
+function capturePhraseWindow(take: CompiledTake, range: NonNullable<SheetCue['playbackPhrases']>, beats: number, allowPickup = false): CaptureSlice | undefined {
+  const bars = completeCapturedBars(take, beats, allowPickup);
+  if (!bars) return;
+  const labels = take.phrase.split('|').slice(0, bars)
     .map(phrase => Number(/^\/([1-9]\d*)\//.exec(phrase)?.[1]));
   const restart = labels.findIndex((label, index) => index > 0 && label < labels[index - 1]);
   const repeated = restart > 0 && labels.length % restart === 0
@@ -360,6 +373,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     const legacy = Schema.decodeUnknownSync(LegacyCompiledSongSchema, { onExcessProperty: 'error' })(input);
     return { ...legacy, schemaVersion: 7, cues: legacy.cues.map(migrateCompiledCueV6) } satisfies CompiledSong;
   })() : Schema.decodeUnknownSync(CompiledSongSchema, { onExcessProperty: 'error' })(input);
+  const readyLayerAnchors = new Set(song.readyLayerAnchorIds ?? []);
   const preparation = song.preflight?.cues ?? [];
   const preparedTakeIds = new Set(preparation.map(cue => cue.takeId));
   const isPreparationCue = (cue: CompiledCue) => preparedTakeIds.has(cue.takeId ?? '') || preparedTakeIds.has(cue.commitTakeId ?? '');
@@ -380,12 +394,15 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
         if (native.length !== loweredActions.length || loweredActions.some(action => {
           const expected = lowerSheetCue(action);
           const matchesPhrase = (cue: CompiledCue) => {
-            if (!action.playbackPhrases) return true;
+            if (!action.playbackPhrases && !action.repeatBars) return true;
             const selection = song.selections.find(candidate => candidate.id === cue.selectionId);
-            const take = selection?.takeIds.length === 1 ? song.takes.find(take => take.id === selection.takeIds[0]) : undefined;
-            const window = take && capturePhraseWindow(take, action.playbackPhrases, song.meter.numerator);
-            return cue.playbackMode === 'loop' && window !== undefined
-              && canonicalSongJson(selection?.window) === canonicalSongJson(window);
+            const take = song.takes.find(take => take.id === (action.repeatBars ? cue.commitTakeId : selection?.takeIds[0]));
+            const ready = take !== undefined && readyLayerAnchors.has(take.phraseAnchorTakeId);
+            if (action.repeatBars && !ready) return true;
+            if (!selection || !take || cue.playbackMode !== 'loop' || !ready && selection.takeIds.length !== 1) return false;
+            const window = action.repeatBars ? readyLayerRepeatWindow(take, action.repeatBars, song.meter.numerator)
+              : action.playbackPhrases && capturePhraseWindow(take, action.playbackPhrases, song.meter.numerator, ready);
+            return window !== undefined && canonicalSongJson(selection.window) === canonicalSongJson(window);
           };
           return !native.some(cue => matchesPhrase(cue) && (cue.sourceName !== null || cue.voiceId === cell.voiceId) && cue.source.a1 === cell.source.a1 && cue.kind === expected.kind && cue.captureTail === expected.captureTail && cue.cueBeat === expected.cueBeat && canonicalSongJson(cue.execution) === canonicalSongJson(expected.execution) && cue.sourceName === action.sourceName && cue.launchPolicy === (action.operation === 'cx' || (follows && action.operation === 'c') ? 'store' : 'autoplay') && cue.groupId === (action.group === undefined ? null : `${cell.source.a1}/group-${action.group}`) && (action.operation !== 'h' || cue.playbackMode === 'held') && (action.operation !== 'g' || cue.playbackMode === 'gated') && (action.operation === 'po') === (cue.playbackMode === 'quantized-one-shot'));
         })) throw new Error('Authored cues disagree with native lowering.');
@@ -518,6 +535,13 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       || anchor.phrase !== take.phrase || pointCount(take.begin, beats) < pointCount(anchor.begin, beats)
       || Math.round((pointCount(take.begin, beats) - pointCount(anchor.begin, beats)) * 960) % Math.round(period * 960) !== 0) throw new Error('Invalid executable phrase group or loop period.');
   }
+  unique(song.readyLayerAnchorIds ?? [], 'ready layer anchor');
+  for (const id of readyLayerAnchors) {
+    if (!song.takes.some(take => take.id === id && take.phraseAnchorTakeId === id)
+      || song.takes.some(take => take.phraseAnchorTakeId === id && (take.retention !== 'layer'
+        || !completeCapturedBars(take, beats, true) || !take.captureEnd || !take.loopEnd
+        || !samePoint(take.captureEnd, take.loopEnd)))) throw new Error('Invalid ready layer group.');
+  }
   for (const selection of song.selections) {
     if (!selection.takeIds.length || selection.takeIds.length !== selection.gains.length || new Set(selection.takeIds).size !== selection.takeIds.length
       || selection.gains.some(gain => !validGain(gain)) || selection.takeIds.some(id => !song.takes.some(t => t.id === id && t.voiceId === selection.voiceId && t.groupId === selection.groupId))) throw new Error('Invalid executable take selection.');
@@ -543,12 +567,16 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       ) throw new Error('Invalid executable intro and repeat range.');
     }
     if (selection.window.kind === 'slice') {
-      const take = song.takes.find(take => take.id === selection.takeIds[0]);
       const { beginCount, endCount, loopCounts } = selection.window;
-      if (selection.takeIds.length !== 1 || !take?.captureEnd || !take.loopEnd || beginCount < 0 || endCount <= beginCount || loopCounts < endCount - beginCount
+      const members = selection.takeIds.map(id => song.takes.find(take => take.id === id));
+      const anchor = members[0]?.phraseAnchorTakeId;
+      const ready = anchor !== undefined && readyLayerAnchors.has(anchor);
+      if ((ready ? loopCounts !== endCount - beginCount || [beginCount, endCount].some(value => !Number.isInteger(value / beats)) : members.length !== 1)
+        || beginCount < 0 || endCount <= beginCount || loopCounts < endCount - beginCount
         || [beginCount, endCount, loopCounts].some(value => !Number.isInteger(value * 960))
-        || endCount > pointCount(take.captureEnd, beats) - pointCount(take.begin, beats)
-        || beginCount + loopCounts > pointCount(take.loopEnd, beats) - pointCount(take.begin, beats)) throw new Error('Invalid executable capture slice.');
+        || members.some(take => !take?.captureEnd || !take.loopEnd || take.phraseAnchorTakeId !== anchor
+          || endCount > pointCount(take.captureEnd, beats) - pointCount(take.begin, beats)
+          || beginCount + loopCounts > pointCount(take.loopEnd, beats) - pointCount(take.begin, beats))) throw new Error('Invalid executable capture slice.');
     }
   }
   for (const cue of song.cues) {
@@ -593,8 +621,8 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       || !(take.periodCounts !== undefined ? take.periodCounts > 0 && Number.isInteger(take.periodCounts * 960) && Math.abs(pointCount(take.loopEnd, beats) - pointCount(take.begin, beats) - take.periodCounts) < 1e-8 : samePoint(take.loopEnd, commit.captureTail === 'silence-to-bar-end' ? { bar: take.captureEnd.bar + 1, beat: 0 } : take.captureEnd))
       || !song.selections.some(selection => selection.id === commit.selectionId && selection.takeIds.includes(take.id)
         && (selection.window.kind === 'full' || selection.window.kind === 'intro-loop' || selection.window.kind === 'slice'
-          && selection.window.endCount === capturedCounts
-          && selection.window.beginCount === selection.window.endCount - beats && selection.window.loopCounts === beats))) {
+          && (readyLayerAnchors.has(take.phraseAnchorTakeId) || selection.window.endCount === capturedCounts
+            && selection.window.beginCount === selection.window.endCount - beats && selection.window.loopCounts === beats)))) {
       throw new Error('Invalid executable capture graph.');
     }
   }
@@ -1203,6 +1231,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   }
   const assigned = new Set<string>();
   const groupIds = new Set<string>();
+  const readyLayerAnchorIds = new Set<string>();
   const takeSource = (take: CompiledTake) => cues.find(cue => cue.id === take.armCueId)?.source ?? ref(mapping.barRow, 1);
   for (const group of mapping.layerGroups) {
     const fallback = group.armCells[0] ? coordinate(group.armCells[0]) : { row: mapping.barRow, column: 1 };
@@ -1214,19 +1243,39 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const members = group.armCells.map(cell => takes.find(take => take.voiceId === group.voiceId && takeSource(take).a1 === cell));
     const anchor = members[0];
     if (!anchor || members.some(take => !take)) { issue('layer-group', 'Every declared layer-group arm cell must identify a capture in this voice.', location); continue; }
-    const period = loopCounts(anchor, mapping.meter.numerator);
+    const beats = mapping.meter.numerator;
+    const period = loopCounts(anchor, beats);
+    const ready = group.availability === 'ready';
+    const control = mapping.controls.find(control => control.voiceId === group.voiceId);
+    if (ready) readyLayerAnchorIds.add(anchor.id);
+    const phraseOf = (take: CompiledTake) => {
+      if (!ready || !control) return take.phrase;
+      const bars = completeCapturedBars(take, beats, true);
+      const start = take.begin.bar + Number(take.begin.beat !== 0);
+      const cells = Array.from({ length: bars }, (_, offset) => {
+        const column = columns.get(start + offset);
+        return column ? normalizedPhrase(at(source.values, control.arrangementRow, column)) : '';
+      });
+      const markers = cells.map(cell => /^\/[1-9]\d*\//.exec(cell)?.[0]);
+      return (markers.every(Boolean) ? markers : cells).join('|');
+    };
+    const anchorPhrase = phraseOf(anchor);
     for (const take of members) {
       if (!take) continue;
       if (assigned.has(take.id) || take.retention !== 'layer') { issue('layer-group', 'Each layered capture belongs to exactly one declared layer group.', takeSource(take)); continue; }
       assigned.add(take.id);
-      const actual = loopCounts(take, mapping.meter.numerator);
-      if (take.phrase !== anchor.phrase || actual !== period || !period) {
-        issue('doubling-invariant', `Group ${group.id} expects phrase ${JSON.stringify(anchor.phrase)} and ${period ?? '?'} counted beats from ${takeSource(anchor).a1}; ${takeSource(take).a1} supplies ${JSON.stringify(take.phrase)} and ${actual ?? '?'}. No source or period was resized.`, takeSource(take));
-      } else if (pointCount(take.begin, mapping.meter.numerator) < pointCount(anchor.begin, mapping.meter.numerator)
-        || Math.round((pointCount(take.begin, mapping.meter.numerator) - pointCount(anchor.begin, mapping.meter.numerator)) * 960) % Math.round(period * 960) !== 0) {
+      const actual = loopCounts(take, beats);
+      const phrase = phraseOf(take);
+      const began = pointCount(take.begin, beats) - pointCount(anchor.begin, beats);
+      if (ready && (!completeCapturedBars(take, beats, true) || !take.captureEnd || !take.loopEnd
+        || !samePoint(take.captureEnd, take.loopEnd))) {
+        issue('layer-group', 'Ready layers require complete recorded bars between matching barline or pickup seams.', takeSource(take));
+      } else if (phrase !== anchorPhrase || actual !== period || !period) {
+        issue('doubling-invariant', `Group ${group.id} expects phrase ${JSON.stringify(anchorPhrase)} and ${period ?? '?'} counted beats from ${takeSource(anchor).a1}; ${takeSource(take).a1} supplies ${JSON.stringify(phrase)} and ${actual ?? '?'}. No source or period was resized.`, takeSource(take));
+      } else if (began < 0 || Math.round(began * 960) % Math.round(period * 960) !== 0) {
         issue('doubling-phase', 'Layer capture must begin at the declared phrase origin modulo its period.', takeSource(take));
       }
-      takes[takes.findIndex(candidate => candidate.id === take.id)] = { ...take, groupId: group.id, phraseAnchorTakeId: anchor.id };
+      takes[takes.findIndex(candidate => candidate.id === take.id)] = { ...take, phrase, groupId: group.id, phraseAnchorTakeId: anchor.id };
     }
   }
   for (const take of takes) if (take.retention === 'layer' && !assigned.has(take.id)) issue('layer-group', 'Declare the source arm cells and identity of this doubling group.', takeSource(take));
@@ -1234,12 +1283,18 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   const selectionPhrases = new Map<string, string>();
   for (const take of takes) {
     if (!take.captureEnd || !take.loopEnd || !take.groupId || take.retention === 'unresolved' || take.gain === null) continue;
-    const existing = take.retention === 'layer' ? selections.filter(s => s.groupId === take.groupId && s.voiceId === take.voiceId).at(-1) : undefined;
+    const ready = readyLayerAnchorIds.has(take.phraseAnchorTakeId);
+    const existing = take.retention === 'layer' ? selections.filter(s => s.groupId === take.groupId && s.voiceId === take.voiceId
+      && (!ready || s.window.kind === 'full')).at(-1) : undefined;
     const commitIndex = cues.findIndex(c => c.id === take.commitCueId);
     const commit = cues[commitIndex];
     const repeatBars = repeatBarsByCue.get(take.commitCueId ?? '');
     let window: CompiledSong['selections'][number]['window'] = { kind: 'full' };
-    if (repeatBars) {
+    const readyWindow = ready && repeatBars && commit.playbackMode === 'loop'
+      ? readyLayerRepeatWindow(take, repeatBars, mapping.meter.numerator) : undefined;
+    if (ready && repeatBars && !readyWindow) {
+      issue('repeat-range', 'Ready layers require a common loop slice within the recorded bars.', commit.source);
+    } else if (repeatBars && !ready) {
       const beats = mapping.meter.numerator;
       const endCount = repeatBars.last * beats;
       const singleTake = !takes.some(other => other.id !== take.id && other.groupId === take.groupId);
@@ -1250,12 +1305,13 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       } else window = { kind: 'intro-loop', repeatBeginCount: (repeatBars.first - 1) * beats, endCount,
         ...(repeatBars.overlapFinalEighth ? { overlapFinalEighth: true } : {}) };
     }
-    selections.push({ id: `${take.voiceId}/selection-${selections.filter(s => s.voiceId === take.voiceId).length + 1}`, voiceId: take.voiceId,
+    const fullSelection = { id: `${take.voiceId}/selection-${selections.filter(s => s.voiceId === take.voiceId).length + 1}`, voiceId: take.voiceId,
       groupId: take.groupId,
-      takeIds: [...existing?.takeIds ?? [], take.id], gains: [...existing?.gains ?? [], take.gain], window });
+      takeIds: [...existing?.takeIds ?? [], take.id], gains: [...existing?.gains ?? [], take.gain], window };
+    selections.push(fullSelection);
+    selectionPhrases.set(fullSelection.id, take.phrase);
+    if (readyWindow) selections.push({ ...fullSelection, id: `${fullSelection.id}/commit-slice`, window: readyWindow });
     if (commitIndex >= 0) cues[commitIndex] = { ...cues[commitIndex], selectionId: selections.at(-1)?.id ?? null };
-    const fullSelection = selections.at(-1);
-    if (fullSelection) selectionPhrases.set(fullSelection.id, take.phrase);
     const commitText = cues[commitIndex]?.source.text.trim();
     const storeSlices = commitText === 'cxb' && mapping.variantRules.some(rule => rule.voiceId === take.voiceId && rule.sampledOnly);
     if (commitText === 'clb' || storeSlices) {
@@ -1368,10 +1424,11 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const phrases = playbackPhrasesByCue.get(cue.id);
     if (phrases) {
       const parent = previous && selections.find(selection => selection.takeIds.includes(previous.id));
-      const window = previous && capturePhraseWindow(previous, phrases, mapping.meter.numerator);
-      if (playbackMode !== 'loop' || !previous || parent?.takeIds.length !== 1 || !window) {
+      const ready = previous !== undefined && readyLayerAnchorIds.has(previous.phraseAnchorTakeId);
+      const window = previous && capturePhraseWindow(previous, phrases, mapping.meter.numerator, ready);
+      if (playbackMode !== 'loop' || !previous || !parent || !ready && parent.takeIds.length !== 1 || !window) {
         const sourceCell = previous ? takeSource(previous).a1 : 'this voice';
-        issue('playback-phrases', `Select consecutive, numbered phrases from one committed loop with whole captured bars. Check the voice markers inside the take armed at ${sourceCell}.`, cue.source);
+        issue('playback-phrases', `Select consecutive, numbered phrases with whole captured bars. Check the voice markers inside the take armed at ${sourceCell}.`, cue.source);
         continue;
       }
       const id = `${parent.id}/phrases-${phrases.first}-${phrases.last}`;
@@ -1460,6 +1517,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     ...(releaseCapturePairs.length ? { releaseCapturePairs } : {}),
     ...(playbackPairs.length ? { playbackPairs } : {}),
     ...(sourceProfiles.length ? { sourceProfiles } : {}),
+    ...(readyLayerAnchorIds.size ? { readyLayerAnchorIds: [...readyLayerAnchorIds] } : {}),
     ...(playableNoteBanks.length ? { noteBanks: playableNoteBanks } : {}),
     parts, rotation, cueWindow: mapping.cueWindow, ...(mapping.notationVersion === 'terse-v2' ? { authoredCues } : {}), cues, takes, selections, playback, diagnostics,
     executable: !diagnostics.some(d => d.severity === 'error'),
@@ -1511,7 +1569,7 @@ export function inspectCompiledSong(input: unknown): string {
   for (const selection of song.selections) if (selection.window.kind === 'sustain') lines.push(`SUSTAIN PREPARATION\t${selection.id}\tperiodic source analysis: 80 ms windows; 50..1200 Hz; reject nonperiodic source`);
   for (const selection of song.selections) if (selection.window.kind === 'prefix') lines.push(`SOURCE WINDOW\t${selection.id}\t${selection.takeIds[0]}\t0..${selection.window.endCount} counts, exclusive\toriginal source and loop period retained`);
   for (const selection of song.selections) if (selection.window.kind === 'intro-loop') lines.push(`INTRO LOOP	${selection.id}	${selection.takeIds[0]}	starts at 0; repeats ${selection.window.repeatBeginCount}..${selection.window.endCount} counts, exclusive${selection.window.overlapFinalEighth ? '; layer the final eighth on each repeat' : ''}`);
-  for (const selection of song.selections) if (selection.window.kind === 'slice') lines.push(`SOURCE SLICE\t${selection.id}\t${selection.takeIds[0]}\t${selection.window.beginCount}..${selection.window.endCount} counts, exclusive\tloop ${selection.window.loopCounts} counts; captured DSP history retained`);
+  for (const selection of song.selections) if (selection.window.kind === 'slice') lines.push(`SOURCE SLICE\t${selection.id}\t${selection.takeIds.join(', ')}\t${selection.window.beginCount}..${selection.window.endCount} counts, exclusive\tloop ${selection.window.loopCounts} counts; captured DSP history retained`);
   for (const diagnostic of song.diagnostics) lines.push(`${diagnostic.severity.toUpperCase()} ${diagnostic.code}\t${diagnostic.source.a1}\t${JSON.stringify(diagnostic.source.text)}\t${diagnostic.message}\towner ${diagnostic.owner}`);
   return lines.join('\n') + '\n';
 }
