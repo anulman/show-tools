@@ -1770,6 +1770,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           if (!connected || status.kind !== 'ready') {
             audio = undefined;
             phoneMotionAbort?.abort();
+            syncReferenceSession();
+            syncRequiredTuner();
             syncTunerSession();
             transportGeneration++;
             starting = false;

@@ -267,6 +267,7 @@ class Node {
 
 const source = await sourceForVM(new URL('../desk.ts', import.meta.url));
 const wrapper = source.slice(source.indexOf('function sharedTuner('), source.indexOf('requiredElement("#open-tuner"'));
+const referenceLifecycle = source.slice(source.indexOf("function syncRequiredTuner("), source.indexOf("function dismissTuner("));
 const unavailableStart = source.indexOf('if (!connected || status.kind !== "ready")');
 assert.ok(unavailableStart >= 0);
 const unavailable = source.slice(unavailableStart, source.indexOf('let session;', unavailableStart));
@@ -293,13 +294,16 @@ for (const reason of ['off', 'fault', 'disconnected']) {
         },
       } };
       const root = new Node();
-      const tuningStart = new AbortController();
+      let referenceStops = 0;
+      let referenceDetaches = 0;
       const context = vm.createContext({ root, audio: session, tunerSession: session, tunerPort: null, tunerPanel: null,
         document: { createElement: () => new Node() }, isRunning: () => false, starting: false, outputCapture: 'idle',
         connected: reason !== 'disconnected', status: { kind: reason === 'fault' ? 'fault' : 'off' },
         createTunerDial: () => ({ element: new Node(), update() {}, dispose() { dialDisposals++; } }),
-        transportGeneration: 0, phoneMotionAbort: undefined, tuningStart, releasePresses() {}, chartFollower: null, renderHardwareUnavailable() {} });
-      vm.runInContext(`${panelSource}\n${wrapper}\n
+        transportGeneration: 0, phoneMotionAbort: undefined, releasePresses() {}, chartFollower: null, renderHardwareUnavailable() {},
+        requiredTuner: false, localReference: { reset() { referenceStops++; } }, referenceSession: session,
+        detachReference() { referenceDetaches++; } });
+      vm.runInContext(`${panelSource}\n${wrapper}\n${referenceLifecycle}\n
         tunerPort = sharedTuner(audio);
         tunerPanel = mountTuner(root, { connect: async () => tunerPort });
         tunerPanel.setSession(tunerPort);
@@ -308,7 +312,8 @@ for (const reason of ['off', 'fault', 'disconnected']) {
       const closing = pendingClose ? vm.runInContext('tunerPanel.close()', context) : null;
       if (pendingClose) await new Promise(resolve => setImmediate(resolve));
       vm.runInContext('disconnect()', context);
-      assert.equal(tuningStart.signal.aborted, true);
+      assert.equal(referenceStops, 1);
+      assert.equal(referenceDetaches, 1);
       const closed = closing ?? vm.runInContext('tunerPanel.close()', context);
       const result = await Promise.race([Promise.resolve(closed).then(() => 'closed'),
         new Promise(resolve => setTimeout(() => resolve('timeout'), 100))]);
@@ -351,7 +356,7 @@ for (const outcome of ['applied', 'rejected', 'unknown']) test(`same-engine reau
   const old = await RemoteDesk.connect('secret');
   const candidate = await RemoteDesk.connect('secret');
   void old.listen(); await tick();
-  const context = vm.createContext({ remoteDesk: old, audio: old.performance(), mountSignal: new AbortController().signal, transportGeneration: 0, tuningStart: undefined });
+  const context = vm.createContext({ remoteDesk: old, audio: old.performance(), mountSignal: new AbortController().signal, transportGeneration: 0 });
   const keyboard = createMusicalInputProducer({ kind: 'keyboard', endpoint: async () => context.remoteDesk.performance(), releasedMask: 0 });
   const pointer = createMusicalInputProducer({ kind: 'pointer', endpoint: async () => context.remoteDesk.performance(), releasedMask: 223 });
   Object.assign(context, { keyboardProducer: keyboard, pointerProducer: pointer });
@@ -471,7 +476,7 @@ for (const scenario of ['sse', 'blur', 'lost-attach-reply', 'pending-attach', 'p
   void old.listen();
   for (let count = 0; count < 100 && old.connection.kind !== 'connected'; count++) await tick();
   assert(['connected'].includes(old.connection.kind));
-  const context = vm.createContext({ remoteDesk: old, audio: old.performance(), mountSignal: new AbortController().signal, transportGeneration: 0, tuningStart: undefined });
+  const context = vm.createContext({ remoteDesk: old, audio: old.performance(), mountSignal: new AbortController().signal, transportGeneration: 0 });
   const keyboard = createMusicalInputProducer({ kind: 'keyboard', endpoint: async () => context.remoteDesk.performance(), releasedMask: 0 });
   const pointer = createMusicalInputProducer({ kind: 'pointer', endpoint: async () => context.remoteDesk.performance(), releasedMask: 223 });
   Object.assign(context, { keyboardProducer: keyboard, pointerProducer: pointer });
