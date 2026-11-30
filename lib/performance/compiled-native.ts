@@ -93,16 +93,17 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const tail = song.tail ? [PF.COMPILED_TAIL_MAGIC, 1, song.tail.bar] : [];
   const preflight = song.preflight ? [PF.COMPILED_PREFLIGHT_MAGIC, song.preflight.cues.length, song.preflight.referenceMidi ?? -1,
     ...song.preflight.cues.map(cue => indexOf(takes, cue.takeId))] : [];
-  const loopFollow = Boolean(song.loopFollowTracks?.length);
+  const followModes = Boolean(song.loopFollowTracks?.length || song.rhythmFollowTracks?.length);
   const follow = [
     { tracks: song.followTracks ?? [], mode: PF.FOLLOW_SLICE },
     { tracks: song.loopFollowTracks ?? [], mode: PF.FOLLOW_LOOP },
+    { tracks: song.rhythmFollowTracks ?? [], mode: PF.FOLLOW_HIT },
   ].flatMap(({ tracks, mode }) => tracks.flatMap(track => track.events.map(event => ({
-    ...event, voice: indexOf(voices, track.voiceId), mode,
+    ...event, voice: indexOf(voices, track.voiceId), mode: event.lowPass ? PF.FOLLOW_LOW_PASS_LOOP : mode,
   })))).sort((a, b) => a.at.bar - b.at.bar || a.at.beat - b.at.beat || a.voice - b.voice);
-  const followRows = follow.length ? [loopFollow ? PF.COMPILED_FOLLOW_MODES_MAGIC : PF.COMPILED_FOLLOW_MAGIC, follow.length,
+  const followRows = follow.length ? [followModes ? PF.COMPILED_FOLLOW_MODES_MAGIC : PF.COMPILED_FOLLOW_MAGIC, follow.length,
     ...follow.flatMap(event => [event.at.bar, event.at.beat, event.voice, optionalIndex(selections, event.selectionId),
-      ...(loopFollow ? [event.mode] : [])])] : [];
+      ...(followModes ? [event.mode] : [])])] : [];
   const readyLayers = song.readyLayerAnchorIds?.length ? [PF.COMPILED_READY_LAYERS_MAGIC, song.readyLayerAnchorIds.length,
     ...song.readyLayerAnchorIds.map(id => indexOf(takes, id))] : [];
   const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...profiles, ...autoSustains, ...edges, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];

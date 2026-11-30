@@ -1,3 +1,4 @@
+import { readArrangementRhythm } from './arrangement-rhythm.js';
 import { Schema } from 'effect';
 import { CONTROL_IDS, type Chart, type ChartBar, type ChartSection } from './model.js';
 import { PF } from './wasm-abi.js';
@@ -81,7 +82,10 @@ export const SongMappingSchema = Schema.Struct({
   knobCues: Schema.optionalKey(list(Schema.Struct({ ...KnobActionFields, cell: Schema.String }))),
   prelude: Schema.optionalKey(list(Schema.Struct({ label: Schema.NonEmptyString, counts: Schema.Int }))),
   meter: Schema.Struct({ numerator: Schema.Int, denominator: Schema.Int }),
-  controls: list(Schema.Struct({ buttonId: ButtonSchema, voiceId: Schema.String, cueRow: Schema.Int, arrangementRow: Schema.Int, nameNoteCell: Schema.String, follow: Schema.optionalKey(Schema.Literals(['piano', 'guitar'])), playbackMode: Schema.optionalKey(Schema.Literals(['loop', 'one-shot'])) })),
+  controls: list(Schema.Struct({ buttonId: ButtonSchema, voiceId: Schema.String, cueRow: Schema.Int, arrangementRow: Schema.Int, nameNoteCell: Schema.String, follow: Schema.optionalKey(Schema.Literals(['piano', 'guitar'])),
+    rhythmFollow: Schema.optionalKey(Schema.Literal(true)),
+    filteredMarks: Schema.optionalKey(list(Schema.Struct({ mark: Schema.NonEmptyString, sourceMark: Schema.NonEmptyString }))),
+    playbackMode: Schema.optionalKey(Schema.Literals(['loop', 'one-shot'])) })),
   tunedNotes: Schema.optionalKey(Schema.Struct({
     capture: Schema.Struct({ ...NoteCaptureFields, ...TunerTargetSchema.fields }),
     toleranceMs: Finite,
@@ -146,7 +150,7 @@ const PlaybackPairSchema = Schema.Struct({
 });
 const FollowTrackSchema = Schema.Struct({
   buttonId: ButtonSchema, voiceId: Schema.String, source: SourceRefSchema,
-  events: list(Schema.Struct({ at: PointSchema, selectionId: Schema.NullOr(Schema.String) })),
+  events: list(Schema.Struct({ at: PointSchema, selectionId: Schema.NullOr(Schema.String), lowPass: Schema.optionalKey(Schema.Literal(true)) })),
 });
 export const CompiledSongSchema = Schema.Struct({
   schemaVersion: Schema.Literal(7), notationVersion: Schema.Literals(['dyc-v1', 'terse-v2']), id: Schema.String, title: Schema.String,
@@ -171,6 +175,7 @@ export const CompiledSongSchema = Schema.Struct({
   preflight: Schema.optionalKey(PreflightSchema),
   followTracks: Schema.optionalKey(list(FollowTrackSchema)),
   loopFollowTracks: Schema.optionalKey(list(FollowTrackSchema)),
+  rhythmFollowTracks: Schema.optionalKey(list(FollowTrackSchema)),
   releaseCapturePairs: Schema.optionalKey(list(ReleaseCapturePairSchema)),
   playbackPairs: Schema.optionalKey(list(PlaybackPairSchema)),
   cues: list(CueSchema), takes: list(TakeSchema),
@@ -397,6 +402,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       if (song.executable) {
         const native = song.cues.filter(cue => cue.bar === cell.bar && cue.buttonId === cell.buttonId && !isPreparationCue(cue));
         const follows = song.followTracks?.some(track => track.buttonId === cell.buttonId);
+        const storeFollow = follows || song.rhythmFollowTracks?.some(track => track.buttonId === cell.buttonId);
         const loweredActions = cell.actions.filter(action => action.operation !== 'pp' && !(follows && isFollowMarker(action)));
         if (native.length !== loweredActions.length || loweredActions.some(action => {
           const expected = lowerSheetCue(action);
@@ -411,7 +417,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
               : action.playbackPhrases && capturePhraseWindow(take, action.playbackPhrases, song.meter.numerator, ready);
             return window !== undefined && canonicalSongJson(selection.window) === canonicalSongJson(window);
           };
-          return !native.some(cue => matchesPhrase(cue) && (cue.sourceName !== null || cue.voiceId === cell.voiceId) && cue.source.a1 === cell.source.a1 && cue.kind === expected.kind && cue.captureTail === expected.captureTail && cue.cueBeat === expected.cueBeat && canonicalSongJson(cue.execution) === canonicalSongJson(expected.execution) && cue.sourceName === action.sourceName && cue.launchPolicy === (action.operation === 'cx' || (follows && action.operation === 'c') ? 'store' : 'autoplay') && cue.groupId === (action.group === undefined ? null : `${cell.source.a1}/group-${action.group}`) && (action.operation !== 'h' || cue.playbackMode === 'held') && (action.operation !== 'g' || cue.playbackMode === 'gated') && (action.operation === 'po') === (cue.playbackMode === 'quantized-one-shot'));
+          return !native.some(cue => matchesPhrase(cue) && (cue.sourceName !== null || cue.voiceId === cell.voiceId) && cue.source.a1 === cell.source.a1 && cue.kind === expected.kind && cue.captureTail === expected.captureTail && cue.cueBeat === expected.cueBeat && canonicalSongJson(cue.execution) === canonicalSongJson(expected.execution) && cue.sourceName === action.sourceName && cue.launchPolicy === (action.operation === 'cx' || (storeFollow && action.operation === 'c') ? 'store' : 'autoplay') && cue.groupId === (action.group === undefined ? null : `${cell.source.a1}/group-${action.group}`) && (action.operation !== 'h' || cue.playbackMode === 'held') && (action.operation !== 'g' || cue.playbackMode === 'gated') && (action.operation === 'po') === (cue.playbackMode === 'quantized-one-shot'));
         })) throw new Error('Authored cues disagree with native lowering.');
       }
     }
@@ -427,7 +433,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     for (const bar of [{ bar: 0, cues: song.chart.leadInCues }, ...song.chart.bars]) for (const button of ['L1', 'L2', 'R1', 'R2'] satisfies (keyof typeof bar.cues)[]) {
       const key = `${bar.bar}/${button}`, text = bar.cues[button];
       if (bar.bar === 0 && (preparation.some(entry => entry.buttonId === button) || song.followTracks?.some(track => track.buttonId === button)
-        || text === 'follow' && song.loopFollowTracks?.some(track => track.buttonId === button))) continue;
+        || text === 'follow' && [...song.loopFollowTracks ?? [], ...song.rhythmFollowTracks ?? []].some(track => track.buttonId === button))) continue;
       const parsed = parseSheetCues(text, song.meter.numerator);
       const beats = noteCells.get(key);
       if (beats) {
@@ -697,7 +703,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
   if (song.cues.some(cue => cue.selectionId !== null && !selectionReady(cue.selectionId, cueBoundary(cue)))
     || song.playback.some(playback => !selectionReady(playback.selectionId, { bar: playback.bar, beat: 0 }))) throw new Error('An executable selection cannot precede its captures.');
   const followed = new Set<string>();
-  if ([...song.followTracks ?? [], ...song.loopFollowTracks ?? []].reduce((total, track) => total + track.events.length, 0) > PF.MAX_EVENTS)
+  if ([...song.followTracks ?? [], ...song.loopFollowTracks ?? [], ...song.rhythmFollowTracks ?? []].reduce((total, track) => total + track.events.length, 0) > PF.MAX_EVENTS)
     throw new Error('Too many compiled follow events.');
   for (const track of song.followTracks ?? []) {
     const markers = (song.authoredCues ?? []).filter(cell => cell.buttonId === track.buttonId)
@@ -717,8 +723,8 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       || markers.some(({ action, at }) => action.operation === 'p' && (!at || !track.events.some(event => event.selectionId && samePoint(at, event.at)))))
       throw new Error('Invalid compiled follow track.');
     followed.add(track.voiceId);
-    if (track.events.some(({ at, selectionId }, index) => {
-      if (!validPoint(at, false) || (index > 0 && pointCount(at, beats) <= pointCount(track.events[index - 1].at, beats))) return true;
+    if (track.events.some(({ at, selectionId, lowPass }, index) => {
+      if (lowPass || !validPoint(at, false) || (index > 0 && pointCount(at, beats) <= pointCount(track.events[index - 1].at, beats))) return true;
       if (selectionId === null) return false;
       const slice = song.selections.find(candidate => candidate.id === selectionId);
       return at.beat !== seam || slice?.voiceId !== track.voiceId || slice.window.kind !== 'slice'
@@ -735,9 +741,10 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       || !song.cues.some(cue => cue.voiceId === track.voiceId && cue.kind === 'arm' && coordinate(cue.source.a1).row === row)
       || !track.events[0]?.selectionId) throw new Error('Invalid compiled loop follow track.');
     followed.add(track.voiceId);
-    if (track.events.some(({ at, selectionId }, index) => {
-      if (!validPoint(at, false) || at.beat !== 0 || (index > 0
-        && (track.events[index - 1].at.bar >= at.bar || track.events[index - 1].selectionId === selectionId))) return true;
+    if (track.events.some(({ at, selectionId, lowPass }, index) => {
+      const previous = track.events[index - 1];
+      if (!validPoint(at, false) || at.beat !== 0 || (lowPass && selectionId === null) || (previous
+        && (previous.at.bar >= at.bar || (previous.selectionId === selectionId && previous.lowPass === lowPass)))) return true;
       if (selectionId === null) return false;
       const selection = song.selections.find(candidate => candidate.id === selectionId);
       const take = song.takes.find(take => take.id === selection?.takeIds[0]);
@@ -746,6 +753,26 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
         || preparedTakeIds.has(take.id) || commit?.selectionId !== selectionId || commit.playbackMode !== 'loop'
         || !loopFollowBody(take, selection.window, beats) || !selectionReady(selectionId, at);
     }) || loopFollowConflict(track, song.cues)) throw new Error('Invalid compiled loop follow event.');
+  }
+  for (const track of song.rhythmFollowTracks ?? []) {
+    const { row, column } = coordinate(track.source.a1);
+    const captures = song.takes.filter(take => take.voiceId === track.voiceId);
+    const [take] = captures;
+    const commit = song.cues.find(cue => cue.id === take?.commitCueId);
+    if (song.notationVersion !== 'terse-v2' || followed.has(track.voiceId) || !sourceValid(track.source)
+      || track.source.text.trim() !== 'follow' || column !== song.chart.leadInColumn || song.chart.leadInCues[track.buttonId] !== 'follow'
+      || !song.voices.some(voice => voice.id === track.voiceId && voice.buttonId === track.buttonId)
+      || song.playback.some(event => event.voiceId === track.voiceId) || captures.length !== 1 || !take
+      || preparedTakeIds.has(take.id) || commit?.launchPolicy !== 'store' || !track.events.length
+      || !song.cues.some(cue => cue.voiceId === track.voiceId && cue.kind === 'arm' && coordinate(cue.source.a1).row === row))
+      throw new Error('Invalid compiled rhythm follow track.');
+    followed.add(track.voiceId);
+    const selectionId = track.events[0].selectionId;
+    const hit = song.selections.find(selection => selection.id === selectionId);
+    if (!hit || hit.voiceId !== track.voiceId || hit.takeIds.length !== 1 || hit.takeIds[0] !== take.id || hit.window.kind !== 'slice'
+      || track.events.some((event, index) => event.selectionId !== selectionId || event.lowPass || !validPoint(event.at, false)
+        || !selectionReady(hit.id, event.at) || index > 0 && pointCount(event.at, beats) <= pointCount(track.events[index - 1].at, beats)))
+      throw new Error('Invalid compiled rhythm follow event.');
   }
   if (overlappingCaptures(song.takes.filter(take => !preparedTakeIds.has(take.id)), beats).length) throw new Error('Executable recording intervals must not overlap. Future arming may overlap an earlier recording.');
   const edges = resolveEdgeCues(song, message => { throw new Error(message); });
@@ -1076,7 +1103,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   type StagedFollow = { beat: number; restarts: number[]; stop?: typeof PointSchema.Type };
   const stagedFollow = new Map<string, StagedFollow>();
   const stagedLoopFollow = new Map<string, typeof SourceRefSchema.Type>();
-  for (const { buttonId, voiceId, cueRow, follow } of mapping.controls) {
+  for (const { buttonId, voiceId, cueRow, follow, rhythmFollow } of mapping.controls) {
     const loopDirectives = (source.values[cueRow - 1] ?? []).flatMap((text, index) =>
       text.trim() === 'follow' ? [ref(cueRow, index + 1)] : []);
     if (loopDirectives.length) {
@@ -1088,6 +1115,8 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       else stagedLoopFollow.set(buttonId, loopDirective);
     }
     const directive = ref(cueRow, mapping.leadInColumn);
+    if (rhythmFollow && (directive.text.trim() !== 'follow' || follow))
+      issue('rhythm-follow-directive', 'Write bare follow in the lead-in for a rhythm-follow control.', directive);
     const beat = followBeat(directive.text, mapping.meter.numerator);
     if (follow && (mapping.notationVersion !== 'terse-v2' || beat === null))
       issue('follow-directive', 'Use follow(count) in the lead-in for this mapped arrangement row.', directive);
@@ -1172,7 +1201,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       cues.push({ id, bar, buttonId, voiceId, kind: action.kind,
         cueBeat: action.cueBeat, execution: action.execution, captureTail: action.captureTail, tempoBeatHint: action.tempoBeatHint,
         captureReplacement: mapping.sourceBindings?.find(binding => binding.buttonId === buttonId && (action.authored?.sourceName ? binding.sourceName === action.authored.sourceName : binding.default))?.captureReplacement ?? false,
-        launchPolicy: action.authored?.operation === 'cx' || (track && action.authored?.operation === 'c') ? 'store' : 'autoplay',
+        launchPolicy: action.authored?.operation === 'cx' || ((track || rhythmFollow) && action.authored?.operation === 'c') ? 'store' : 'autoplay',
         playbackMode: action.authored?.operation === 'h' ? 'held' : action.authored?.operation === 'g' ? 'gated' : action.authored?.operation === 'po' ? 'quantized-one-shot' : (mapping.sourceBindings?.find(binding => binding.buttonId === buttonId && (action.authored?.sourceName ? binding.sourceName === action.authored.sourceName : binding.default))?.playbackMode ?? mapping.controls.find(control => control.buttonId === buttonId)?.playbackMode ?? 'loop'),
         sourceName: action.authored?.sourceName ?? null,
         groupId: action.authored?.group === undefined ? null : `${location.a1}/group-${action.authored.group}`,
@@ -1583,7 +1612,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   for (const control of mapping.controls) {
     const { buttonId, voiceId, arrangementRow } = control;
     const directive = stagedLoopFollow.get(buttonId);
-    if (!directive) continue;
+    if (!directive || control.rhythmFollow) continue;
     if (control.playbackMode !== 'loop' || mapping.variantRules.some(rule => rule.voiceId === voiceId)) {
       issue('loop-follow-mode', 'Bare follow needs a loop control without another automatic playback rule.', directive);
       continue;
@@ -1613,21 +1642,31 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       variants.set(mark, { take, selectionId: selection.id });
     }
     const events: typeof FollowTrackSchema.Type.events = [];
-    let previous: string | null = null;
+    const filters = new Map(control.filteredMarks?.map(({ mark, sourceMark }) => [mark, sourceMark]));
+    if (filters.size !== (control.filteredMarks?.length ?? 0) || [...filters].some(([mark, sourceMark]) =>
+      !/^[^\s']+$/.test(mark) || variants.has(mark) || !variants.has(sourceMark))) {
+      issue('loop-follow-filter', 'Each filtered mark must uniquely refer to a recorded loop mark.', directive);
+      continue;
+    }
+    let previous: typeof events[number] | undefined;
     for (const [bar, column] of chronological) {
       const location = ref(arrangementRow, column);
       const mark = location.text.trim();
       let selectionId: string | null = null;
-      if (mark.includes("'")) {
-        const variant = /^[^\s']+'$/.test(mark) ? variants.get(normalizedPhrase(mark)) : undefined;
+      const sourceMark = filters.get(normalizedPhrase(mark));
+      if (sourceMark || mark.includes("'")) {
+        const variant = sourceMark ? variants.get(sourceMark) : /^[^\s']+'$/.test(mark) ? variants.get(normalizedPhrase(mark)) : undefined;
         if (!variant?.take.captureEnd || pointCount(variant.take.captureEnd, mapping.meter.numerator) > pointCount({ bar, beat: 0 }, mapping.meter.numerator)) {
           issue('loop-follow-variant', 'This sampled voice mark needs one matching loop committed by the downbeat.', location);
           continue;
         }
         selectionId = variant.selectionId;
       }
-      if (selectionId !== previous) events.push({ at: { bar, beat: 0 }, selectionId });
-      previous = selectionId;
+      const lowPass = sourceMark && selectionId ? true : undefined;
+      if (selectionId !== (previous?.selectionId ?? null) || lowPass !== previous?.lowPass) {
+        previous = { at: { bar, beat: 0 }, selectionId, ...(lowPass ? { lowPass } : {}) };
+        events.push(previous);
+      }
     }
     if (!events.length) {
       issue('loop-follow-arrangement', 'Mark at least one sampled bar with an apostrophe to follow its recorded loop.', directive);
@@ -1638,7 +1677,45 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     if (conflictingCue) issue('loop-follow-cue', 'This cue selects different playback from the followed voice row.', conflictingCue.source);
     loopFollowTracks.push(track);
   }
-  if ([...followTracks, ...loopFollowTracks].reduce((total, track) => total + track.events.length, 0) > PF.MAX_EVENTS)
+  const rhythmFollowTracks: NonNullable<CompiledSong['rhythmFollowTracks']> = [];
+  for (const control of mapping.controls.filter(control => control.rhythmFollow)) {
+    const { voiceId, buttonId, arrangementRow } = control;
+    const directive = stagedLoopFollow.get(buttonId);
+    if (!directive) continue;
+    const captures = takes.filter(take => take.voiceId === voiceId);
+    const [take] = captures;
+    const parent = take && selections.find(selection => selection.takeIds.length === 1 && selection.takeIds[0] === take.id && selection.window.kind === 'full');
+    if (captures.length !== 1 || !take?.captureEnd || take.begin.beat !== 0 || !parent
+      || cues.some(cue => cue.voiceId === voiceId && (cue.kind === 'play' || cue.kind === 'stop'))) {
+      issue('rhythm-follow-capture', 'Rhythm follow needs one downbeat capture without manual playback cues.', directive);
+      continue;
+    }
+    const beats = mapping.meter.numerator;
+    const firstCell = ref(arrangementRow, columns.get(take.begin.bar) ?? mapping.leadInColumn);
+    const reading = readArrangementRhythm(firstCell.text, beats);
+    if (reading.kind !== 'hits') {
+      issue('rhythm-follow-source', 'Write the source strike rhythm in the first recorded bar.', firstCell);
+      continue;
+    }
+    const [beginCount, followingCount = beats] = reading.offsets;
+    const endCount = Math.min(followingCount, beginCount + .25);
+    const selectionId = take.id + '/rhythm-hit';
+    selections.push({ ...parent, id: selectionId, window: { kind: 'slice', beginCount, endCount, loopCounts: endCount - beginCount } });
+    const events: typeof FollowTrackSchema.Type.events = [];
+    for (const [bar, column] of chronological) {
+      if (bar < take.captureEnd.bar) continue;
+      const location = ref(arrangementRow, column);
+      const reading = readArrangementRhythm(location.text, beats);
+      if (reading.kind === 'text') issue('rhythm-follow-pattern', 'Write the individual strike subdivisions for rhythm follow.', location);
+      if (reading.kind === 'hits') for (const beat of reading.offsets) {
+        const at = { bar, beat };
+        if (pointCount(at, beats) >= pointCount(take.captureEnd, beats)) events.push({ at, selectionId });
+      }
+    }
+    if (events.length) rhythmFollowTracks.push({ buttonId, voiceId, source: directive, events });
+    else issue('rhythm-follow-arrangement', 'Write a rhythm after the captured bars.', directive);
+  }
+  if ([...followTracks, ...loopFollowTracks, ...rhythmFollowTracks].reduce((total, track) => total + track.events.length, 0) > PF.MAX_EVENTS)
     issue('follow-limit', `This song exceeds the native limit of ${PF.MAX_EVENTS} follow events.`, ref(1, 1));
   const voices = mapping.controls.map(control => ({ id: control.voiceId, buttonId: control.buttonId, arrangementRow: control.arrangementRow }));
   const { releaseCapturePairs, playbackPairs } = resolveEdgeCues({ authoredCues, cues, takes, selections, chart, voices, meter: mapping.meter },
@@ -1654,6 +1731,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     ...(preparation.length ? { preflight: { referenceMidi: stagedPreparation[0].spec.referenceMidi, cues: preparation } } : {}),
     ...(followTracks.length ? { followTracks } : {}),
     ...(loopFollowTracks.length ? { loopFollowTracks } : {}),
+    ...(rhythmFollowTracks.length ? { rhythmFollowTracks } : {}),
     ...(releaseCapturePairs.length ? { releaseCapturePairs } : {}),
     ...(playbackPairs.length ? { playbackPairs } : {}),
     ...(sourceProfiles.length ? { sourceProfiles } : {}),

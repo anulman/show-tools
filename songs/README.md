@@ -13,3 +13,5 @@ DYC is executable with its 218-bar arrangement, five capture parents, reusable C
 Compiled JSON and native `.pfp` tables are derived artifacts. Audio recordings start empty. C++ owns timing, capture, playback, cue execution and mixing.
 
 Christmas and New York have zero pad mappings and use 6/8. The earliest numeric Local BPM is the quarter-note reference. The engine counts eighth notes at twice that number. Christmas binds Sleigh bells to the three marked Phone spans. Regenerate either chart with `node --import tsx scripts/prepare-ending-chart.ts SOURCE.json NEW.musicxml`.
+
+Home uses the same Arp Synth captures for dry and filtered playback. The L1 mapping applies a low-pass to the base take at `--` and the invert take at `!-`. R1 records the Cowbell through bar 18. From bar 19, the engine retriggers the first recorded strike at every written Cowbell onset.

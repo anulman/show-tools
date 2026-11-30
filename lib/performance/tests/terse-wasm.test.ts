@@ -947,3 +947,76 @@ test('Drunk Girls layers the recorded final eighth only at four-bar repeat seams
     check(36.65, .5);
   } finally { native.dispose(); }
 });
+
+test('Home filters the same Arp take on the written downbeat', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/home.musicxml', import.meta.url), 'utf8'));
+  const arp = song.loopFollowTracks?.find(track => track.voiceId === 'arp-synth');
+  const selectionAt = (bar: number) => arp?.events.find(event => event.at.bar === bar);
+  assert.equal(selectionAt(19)?.selectionId, selectionAt(17)?.selectionId);
+  assert.equal(selectionAt(19)?.lowPass, true);
+  assert.equal(selectionAt(83)?.selectionId, selectionAt(16)?.selectionId);
+  assert.equal(selectionAt(83)?.lowPass, true);
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'home-arp-filter', bpm: 120, countInBars: 0, startBar: 11, endBar: 42 });
+    until(native, 11);
+    const origin = native.processedFrames;
+    function to(bar: number, sourceFrequency = 0) {
+      const end = origin + (bar - 11) * 16000;
+      while (native.processedFrames < end) {
+        const start = native.processedFrames;
+        const count = Math.min(512, end - start);
+        const input = Float32Array.from({ length: count }, (_, i) => sourceFrequency ? .2 * Math.sin((start + i) * 2 * Math.PI * sourceFrequency / 8000) : 0);
+        native.process(input, [new Float32Array(count), new Float32Array(count)], count);
+      }
+    }
+    to(12);
+    native.control({ id: 'L1' });
+    to(13);
+    native.control({ id: 'L1' });
+    to(14, 2500);
+    to(15);
+    to(17);
+    const dry = render(native, 1024, 0);
+    to(19);
+    const filtered = render(native, 1024, 0).slice(256);
+    const peak = (pcm: Float32Array) => Math.max(...pcm.map(Math.abs));
+    assert(peak(dry) > .15, 'the dry base recording plays');
+    assert(peak(filtered) > .001 && peak(filtered) < .045, 'filter attenuates the treble of that same recording');
+    to(42);
+    assert(render(native, 512, 0).every(sample => sample === 0), 'the next unmarked live section is dry of loop playback');
+  } finally { native.dispose(); }
+});
+
+test('Home replays the captured Cowbell strike at the written subdivisions', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/home.musicxml', import.meta.url), 'utf8'));
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'home-cowbell-rhythm', bpm: 120, countInBars: 0, startBar: 16, endBar: 21 });
+    until(native, 16);
+    const origin = native.processedFrames;
+    function to(bar: number, beat = 0, input = 0) {
+      const end = origin + (bar - 16) * 16000 + beat * 4000;
+      while (native.processedFrames < end) render(native, Math.min(512, end - native.processedFrames), input);
+    }
+    native.control({ id: 'R1' });
+    to(17, .5);
+    to(17, .75, .125);
+    to(18);
+    native.control({ id: 'R1' });
+    to(19);
+    assert(render(native, 64, 0).every(sample => sample === 0), 'the recording does not loop on commit');
+    for (const beat of [.5, .75, 2.5]) {
+      to(19, beat);
+      assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1), `strike on ${beat + 1}`);
+    }
+    to(20, .5);
+    assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1), '20 retains the first strike');
+    to(20, .77);
+    assert(render(native, 128, 0).every(sample => sample === 0), '20 omits the second strike');
+  } finally { native.dispose(); }
+});

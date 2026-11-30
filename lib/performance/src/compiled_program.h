@@ -93,7 +93,7 @@ class Program {
   struct Cue;
   struct Member;
   struct PlaybackCue;
-  struct FollowCue { double at = 0; int voice = 0, window = -1, member = -1; bool loop = false; };
+  struct FollowCue { double at = 0; int voice = 0, window = -1, member = -1, mode = PF_FOLLOW_SLICE; };
   struct Pending;
   struct Due;
   struct InstrumentNote { int button = 0; uint32_t slot = 0; double at = 0, tolerance = 0; bool played = false; };
@@ -230,6 +230,7 @@ class Program {
   bool muted_[PF_CHANNELS]{}, suppressed_[PF_VOICE_PROFILES]{};
   double gain_[PF_CHANNELS]{1, 1, 1, 1};
   uint64_t drain_[PF_VOICE_PROFILES + 2]{};
+  float filter_coefficient_ = 0, filter_ramp_ = 0;
   double rate_ = 0, bpm_ = 120, early_ = 0, late_ = 0, anchor_frame_ = 0, anchor_position_ = 0, query_position_ = 0, query_frame_ = 0;
   ActiveCapture active_capture_;
   bool captures_cancelled_ = false;
