@@ -129,7 +129,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   uint64_t preflight_offset = 0;
   int ready_layers_count = 0;
   uint64_t ready_layers_offset = 0;
-  int follow_count = 0;
+  int follow_count = 0, follow_fields = PF_COMPILED_FOLLOW_FIELDS;
   uint64_t follow_offset = 0;
   int edge_captures = 0, edge_playbacks = 0;
   bool input_extension = false;
@@ -152,12 +152,13 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       if (offset || fields - cursor < 2 || !whole(data[cursor + 1], data[8])) return nullptr;
       offset = cursor; count = int(data[cursor + 1]);
       cursor += 2 + uint64_t(count) * PF_COMPILED_INTRO_LOOP_FIELDS;
-    } else if (data[cursor] == PF_COMPILED_FOLLOW_MAGIC) {
+    } else if (data[cursor] == PF_COMPILED_FOLLOW_MAGIC || data[cursor] == PF_COMPILED_FOLLOW_MODES_MAGIC) {
       if (follow_offset || data[1] != PF_COMPILED_VERSION || fields - cursor < 2
         || !whole(data[cursor + 1], PF_MAX_EVENTS) || data[cursor + 1] < 1) return nullptr;
       follow_offset = cursor;
       follow_count = int(data[cursor + 1]);
-      cursor += 2 + uint64_t(follow_count) * PF_COMPILED_FOLLOW_FIELDS;
+      if (data[cursor] == PF_COMPILED_FOLLOW_MODES_MAGIC) follow_fields = PF_COMPILED_FOLLOW_MODES_FIELDS;
+      cursor += 2 + uint64_t(follow_count) * follow_fields;
     } else if (data[cursor] == PF_COMPILED_PREFLIGHT_MAGIC) {
       if (preflight_offset || data[1] != PF_COMPILED_VERSION || fields - cursor < 3
         || !whole(data[cursor + 1], data[8]) || data[cursor + 1] < 1 || !whole(data[cursor + 2] + 1, 116)) return nullptr;
@@ -566,13 +567,19 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   program->follow_count_ = follow_count;
   double previous_follow_at = -1;
   uint32_t voices_at_position = 0;
+  int follow_mode_by_voice[PF_CHANNELS]{-1, -1, -1, -1};
   for (int id = 0; id < follow_count; ++id) {
-    const double* row = data + follow_offset + 2 + id * PF_COMPILED_FOLLOW_FIELDS;
+    const double* row = data + follow_offset + 2 + id * follow_fields;
+    const double mode = follow_fields == PF_COMPILED_FOLLOW_MODES_FIELDS ? row[4] : PF_FOLLOW_SLICE;
+    if (mode != PF_FOLLOW_SLICE && (mode != PF_FOLLOW_LOOP || row[1] != 0)) return nullptr;
     if (!whole(row[0], program->bars_) || row[0] < 1 || !point(row[1], program->beats_)
       || !index(row[2], PF_CHANNELS) || !whole(row[3] + 1, PF_MAX_EVENTS)) return nullptr;
     auto& follow = program->follow_[id];
     follow.at = (row[0] - 1) * program->beats_ + row[1];
-    follow.voice = int(row[2]);
+    follow.voice = int(row[2]); follow.loop = mode == PF_FOLLOW_LOOP;
+    auto& prior_mode = follow_mode_by_voice[follow.voice];
+    if (prior_mode >= 0 && prior_mode != mode) return nullptr;
+    prior_mode = int(mode);
     const uint32_t voice_bit = 1u << follow.voice;
     if (follow.at < previous_follow_at) return nullptr;
     if (follow.at > previous_follow_at) voices_at_position = 0;
@@ -584,13 +591,18 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (row[3] < 0) continue;
     for (int window = 0; window < window_count; ++window)
       if (program->selection_windows_[window].selection == int(row[3])) follow.window = window;
-    if (follow.window < 0) return nullptr;
-    const auto& view = program->selection_windows_[follow.window];
-    const auto& take = program->takes_[view.take];
-    if (take.ready_layers || take.preflight || take.anchor != view.take || take.voice != follow.voice || take.end > follow.at) return nullptr;
-    for (int member = 0; member < program->member_count_; ++member)
-      if (program->members_[member].selection == int(row[3])) follow.member = member;
+    for (int member = 0; member < program->member_count_; ++member) if (program->members_[member].selection == int(row[3])) {
+      if (follow.member >= 0) return nullptr;
+      follow.member = member;
+    }
     if (follow.member < 0) return nullptr;
+    const int take_id = program->members_[follow.member].take;
+    const auto& take = program->takes_[take_id];
+    if (take.ready_layers || take.preflight || take.anchor != take_id || take.voice != follow.voice || take.end > follow.at) return nullptr;
+    if (follow.window >= 0) {
+      const auto& view = program->selection_windows_[follow.window];
+      if (view.take != take_id || view.automatic || (view.repeat_begin >= 0) != follow.loop) return nullptr;
+    } else if (!follow.loop) return nullptr;
   }
   auto full_take = [&](int selection, int voice) {
     for (int index = 0; index < program->window_count_; ++index)
@@ -1989,7 +2001,33 @@ void Program::play_follow(const FollowCue& cue, double elapsed) noexcept {
   const int previous = follow_active_[cue.voice];
   const auto release_previous = [&] { if (previous >= 0) stop_selection(previous); };
   follow_active_[cue.voice] = -1;
-  if (cue.window < 0) { release_previous(); return; }
+  if (cue.member < 0) { release_previous(); return; }
+  if (cue.loop) {
+    const auto& member = members_[cue.member];
+    Take& take = takes_[member.take];
+    if (!select(cue.voice, member.selection, false)) { release_previous(); return; }
+    if (previous >= 0 && !selections_overlap(previous, member.selection)) release_previous();
+
+    const int bank = take.latest;
+    auto& clock = take.clock[bank];
+    auto& player = *take.playback[bank];
+    const auto* view = view_for(member.selection, member.take);
+    const double first_downbeat = std::ceil(take.begin / beats_) * beats_ - take.begin;
+    const double start_phase = (view ? view->repeat_begin : 0.) + first_downbeat;
+    if (view && view->overlap_final_eighth) {
+      // The overlap belongs to the repeat seam. Enter after the two pickup eighths.
+      if (!start_intro_loop(take, *view, true)) { stop_selection(member.selection); return; }
+    }
+    clock.phase = clock.wrap(start_phase + elapsed);
+    clock.warped = follows_changed_tempo(take, bank, bpm_);
+    const auto& grid = take.grid[bank];
+    const double source_phase = grid.interpolate(clock.first_count + clock.phase, false, rate_ * 60 / grid.initial_bpm)
+      - clock.first_frame;
+    if (clock.phase > epsilon || player.phase() != 0)
+      player.set_warped_phase(std::clamp(source_phase, 0.0, std::nextafter(double(clock.frames), 0.0)));
+    follow_active_[cue.voice] = member.selection;
+    return;
+  }
 
   const auto& view = selection_windows_[cue.window];
   auto& take = takes_[view.take];

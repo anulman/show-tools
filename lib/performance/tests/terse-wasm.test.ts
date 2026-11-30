@@ -349,6 +349,78 @@ test('an opted-in layer stack records later passes and switches every available 
   } finally { native.dispose(); }
 });
 
+test('bare follow switches retained loops at the downbeat and recovers the written phase on restart', async () => {
+  const { source, mapping } = terseCaptureInput();
+  const values = source.values.map(row => [row[0], row[1], ...Array<string>(15).fill('')]);
+  values[1][5] = '120';
+  values[3][3] = 'Piano';
+  values[4][1] = values[4][2] = 'Lead-in';
+  values[19][1] = 'follow';
+  const set = (row: number, bar: number, value: string) => { values[row - 1][bar + 2] = value; };
+  for (let bar = 1; bar <= 14; bar++) set(5, bar, String(bar));
+  for (let bar = 2; bar <= 3; bar++) set(12, bar, '!');
+  for (const bar of [4, 5, 8, 12, 13, 14]) set(12, bar, "!'");
+  for (const bar of [6, 7]) set(12, bar, '-');
+  for (const bar of [9, 10]) set(12, bar, "-'");
+  set(20, 1, 'r(roll)4&');
+  set(20, 3, 'c(roll)b~1..2^&');
+  set(20, 5, 'x(roll)b+r(straight)4&');
+  set(20, 7, 'cx(straight)b~1..2^&+p(roll)b');
+  const chart = await compileSheetsSong({ ...source, range: 'A1:Q24', values }, {
+    ...mapping, endBar: 14, leadInColumn: 3, sourceBindings: [], controls: [mapping.controls[2]],
+    capturePolicies: [{ voiceId: 'guitar', retention: 'variant', gain: 1 }],
+  });
+  assert(chart.executable, JSON.stringify(chart.diagnostics));
+  const native = engine(Array.from(encodeCompiledProgram(chart)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'follow-voices', bpm: 120, countInBars: 0, startBar: 1, endBar: 14 });
+    until(native, 1);
+    const origin = native.processedFrames;
+    const to = (bar: number, input = 0, count = 0) => {
+      const frame = origin + (bar - 1) * 16000 + count * 4000;
+      while (native.processedFrames < frame) render(native, Math.min(512, frame - native.processedFrames), input);
+    };
+    const hit = () => native.control({ id: 'L1' });
+    const expectAudio = (expected: number) => {
+      const actual = render(native, 64, 0).slice(-24);
+      assert(actual.every(value => Math.abs(value - expected) < 1e-6), `expected ${expected}, heard ${actual.at(-1)}`);
+    };
+
+    hit();
+    to(1, 0, 3.5);
+    to(2, .0625);
+    to(3, .125);
+    hit();
+    to(3, .1875, 3.5);
+    to(4, .375);
+    expectAudio(.125);
+    to(5);
+    hit();
+    to(5, 0, 3.5);
+    to(6, .5);
+    assert.equal(native.state().compiledTakes?.[0].playback, 'idle');
+    to(7, .25);
+    hit();
+    to(8, .3125);
+    expectAudio(.125);
+    to(9);
+    expectAudio(.25);
+    to(10);
+    expectAudio(.3125);
+    to(11);
+    expectAudio(0);
+    to(12);
+    expectAudio(.125);
+
+    native.stop();
+    native.start({ runId: 'follow-resume', bpm: 120, countInBars: 0, startBar: 10, endBar: 14 });
+    until(native, 10);
+    expectAudio(.3125);
+  } finally { native.dispose(); }
+});
+
 test('stopped Tuning records the selected scale into note slots, locks on meaningful rightward motion and retains it across Start', () => {
   const program = [PF.COMPILED_MAGIC, PF.COMPILED_VERSION, 4, 3, 120, 3, 25, 25, 0, 0, 0, 0, 0, 1, 2, 3,
     PF.COMPILED_NOTES_MAGIC, 2, 0, 0, 1, 0, 25, 0, 1, 1, 1, 25];

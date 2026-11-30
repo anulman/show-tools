@@ -24,6 +24,10 @@ Add `~b` to an explicit in-bar loop commit to fill the rest of the measure with 
 
 Use `p~2` or `p~1..2` to loop numbered phrases from one committed take. Label the whole captured bars on the mapped voice row with prefixes such as `/1/-` and `/2/-`. Each requested phrase must occupy a contiguous set of bars, and a range must run in order without gaps. The compiler reads the captured bars. A capture that repeats an identical sequence of labels uses the first full cycle for phrase selections. For `/1/ /2/ /1/ /2/`, `p~2` selects the second captured bar and `p~1..2` selects the first two. Later arrangement labels can describe the performance freely. For example, two captured bars marked `/1/` followed by two marked `/2/` let `p~2` loop the last two bars and `pb~1..2` launch all four at the next bar line.
 
+Put bare `follow` in a Lead-in cell before the pad's mapped Lead-in column. Keep the arm and commit cues in their usual cells. Each named take supplies one marker through the identical marks on its fully recorded bars. A primed marker on the voice row switches to the corresponding recorded loop on the downbeat. The same marker on consecutive bars keeps the loop playing in phase. A blank or unprimed cell releases the loop.
+
+For All My Friends, Piano 1's `!'` selects `roll` and `-'` selects `straight`. Each track with bare `follow` selects one loop at a time.
+
 On a mapped follow row, put `follow(4)` or `follow(3&)` in the lead-in and use the same count on the row’s `r` and `c`. One continuous capture supplies all the slices. The commit stores it. The engine starts each slice at the written seam. Use one `x` with a written count or `xb` for the final automatic release.
 
 - For Piano, put the written pitches on the voice row and mark sampled destinations with an apostrophe. The slice starts a bar earlier at the configured seam and matches the ordered pair of pitches. For example, the entrance to `A3'` after `G3` uses the captured G3-to-A3 window with its 4& pickup.

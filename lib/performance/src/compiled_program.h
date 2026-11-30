@@ -87,7 +87,7 @@ class Program {
   struct Cue;
   struct Member;
   struct PlaybackCue;
-  struct FollowCue { double at = 0; int voice = 0, window = -1, member = -1; };
+  struct FollowCue { double at = 0; int voice = 0, window = -1, member = -1; bool loop = false; };
   struct Pending;
   struct Due;
   struct InstrumentNote { int button = 0; uint32_t slot = 0; double at = 0, tolerance = 0; bool played = false; };
