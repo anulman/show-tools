@@ -515,6 +515,26 @@ void reset_epoch(pf_engine* engine, double epoch, double beat_id) {
   engine->clock_beat = beat_id; engine->click_origin = beat_id;
   engine->telemetry_head = engine->telemetry_count = 0;
 }
+int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events) {
+  double snapshot[BT_S_COUNT]; bt_snapshot(engine->tracker, snapshot);
+  double sequence = engine->clock_sequence + 1;
+  if (bt_command(engine->tracker, BT_SELECT_MANUAL, 0, snapshot[BT_S_FRAME], sequence, snapshot[BT_S_EPOCH]) != BT_OK) return fail(engine, PF_INVALID_START);
+  engine->clock_sequence = sequence;
+  if (bt_command(engine->tracker, BT_APPLY_BPM, run.bpm, snapshot[BT_S_FRAME], ++engine->clock_sequence, snapshot[BT_S_EPOCH]) != BT_OK) return fail(engine, PF_INVALID_START);
+  engine->tempo_epoch = -1;
+  engine->bpm = run.bpm; engine->start = run.start; engine->end = run.end; engine->loop = run.loop; engine->automatic = run.automatic;
+  if (reset_events) { engine->event_head = engine->event_count = 0; engine->sequence = 0; }
+  engine->count_beats = run.count * engine->beats_per_bar; engine->count_elapsed = 0; engine->count_remaining = engine->count_beats; engine->position = -1;
+  engine->phase = run.count ? PF_COUNT_IN : PF_PLAYING; engine->bar = engine->beat = -1; engine->last_beat = engine->run_epoch = -1;
+  engine->error_code = PF_OK; engine->error = ""; engine->trigger_count = 0;
+  silence(engine, 3, preflight_step >= 0);
+  ++engine->light_run;
+  for (bool& suppressed : engine->suppressed) suppressed = false;
+  engine->live_authorized = engine->mode == PF_PRACTICE && engine->microphone && bool(engine->profiles[PF_DEFAULT_PROFILE].rack);
+  if (engine->compiled) engine->compiled->start(run.start, engine->count_beats, engine->processed, run.bpm, run.end, preflight_step);
+  emit(engine, PF_STATE);
+  return PF_OK;
+}
 }
 
 extern "C" {
@@ -811,28 +831,6 @@ void pf_compiled_take_info(const pf_engine* engine, uint32_t take, double* out) 
   if (!out) return;
   if (engine && engine->compiled) engine->compiled->take_info(take, out);
   else { std::fill(out, out + PF_TAKE_FIELDS, 0); out[PF_TAKE_SOURCE_END] = out[PF_TAKE_SELECTION] = -1; }
-}
-namespace {
-int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events) {
-  double snapshot[BT_S_COUNT]; bt_snapshot(engine->tracker, snapshot);
-  double sequence = engine->clock_sequence + 1;
-  if (bt_command(engine->tracker, BT_SELECT_MANUAL, 0, snapshot[BT_S_FRAME], sequence, snapshot[BT_S_EPOCH]) != BT_OK) return fail(engine, PF_INVALID_START);
-  engine->clock_sequence = sequence;
-  if (bt_command(engine->tracker, BT_APPLY_BPM, run.bpm, snapshot[BT_S_FRAME], ++engine->clock_sequence, snapshot[BT_S_EPOCH]) != BT_OK) return fail(engine, PF_INVALID_START);
-  engine->tempo_epoch = -1;
-  engine->bpm = run.bpm; engine->start = run.start; engine->end = run.end; engine->loop = run.loop; engine->automatic = run.automatic;
-  if (reset_events) { engine->event_head = engine->event_count = 0; engine->sequence = 0; }
-  engine->count_beats = run.count * engine->beats_per_bar; engine->count_elapsed = 0; engine->count_remaining = engine->count_beats; engine->position = -1;
-  engine->phase = run.count ? PF_COUNT_IN : PF_PLAYING; engine->bar = engine->beat = -1; engine->last_beat = engine->run_epoch = -1;
-  engine->error_code = PF_OK; engine->error = ""; engine->trigger_count = 0;
-  silence(engine, 3, preflight_step >= 0);
-  ++engine->light_run;
-  for (bool& suppressed : engine->suppressed) suppressed = false;
-  engine->live_authorized = engine->mode == PF_PRACTICE && engine->microphone && bool(engine->profiles[PF_DEFAULT_PROFILE].rack);
-  if (engine->compiled) engine->compiled->start(run.start, engine->count_beats, engine->processed, run.bpm, run.end, preflight_step);
-  emit(engine, PF_STATE);
-  return PF_OK;
-}
 }
 static int start_preflight_step(pf_engine* engine) {
   if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
