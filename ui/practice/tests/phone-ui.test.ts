@@ -6,6 +6,8 @@ import { enablePhoneMotion, type MotionReading, type MotionSurface } from '../ph
 import { normalizeTambourineTuning } from '../tambourine-tuning.js';
 import { chartBarLabel } from '../../../lib/performance/chart-position.js';
 import type { PracticeEvent } from '../../../lib/performance/model.js';
+import { chartMotionInstrument } from '../chart-motion-instrument.js';
+import { initialVoiceEffects, backupVocalProfiles } from '../../../lib/performance/vocal-effects.js';
 import tribulations from '../../../songs/tribulations.js';
 
 const createTambourineTrace = () => ({ root: new Node(), start() {}, note() {}, record() {} });
@@ -28,7 +30,7 @@ test('actual shake UI enables input without audio startup and sends scoped typed
   const surface: MotionSurface = { secure: true, available: true, async permission() { return 'granted'; },
     listen(receive) { listener = receive; return () => { removed++; listener = undefined; }; }, hide() { return () => {}; } };
   const commands: unknown[] = [], errors: unknown[] = [];
-  const context = { createTambourineTrace, createTambourineTuning: () => ({ root: new Node(), read: () => undefined, setAuditionActive() {} }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
+  const context = { chartMotionInstrument, createTambourineTrace, createTambourineTuning: () => ({ root: new Node(), read: () => undefined, setAuditionActive() {} }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
     phoneMotionAbort: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
     document: { getElementById: () => null, createElement: () => new Node() },
     elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
@@ -85,6 +87,7 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
       control() { assert.fail('Audition cannot issue a chart hit'); },
     };
     const context = {
+      chartMotionInstrument,
       createTambourineTrace: () => ({ ...createTambourineTrace(),
         recordClick(event: PracticeEvent, outputTime?: number) { clicks.push({ event, outputTime }); } }),
       createTambourineTuning: () => ({ root: new Node(), read: () => undefined, setAuditionActive() {} }),
@@ -166,7 +169,7 @@ test('actual source rows display Spit as its independent prepared voice rather t
   const source = await sourceForVM(new URL('../desk.ts', import.meta.url));
   const live = new Node(), mounted: { id: string; profile: number; name: string }[] = [];
   const pads = new Map(['L1', 'L2', 'R1', 'R2'].map(id => [id, { button: new Node(), shell: new Node() }]));
-  const context = { song: tribulations, pads, remote: false, HTMLElement: Node,
+  const context = { initialVoiceEffects, backupVocalProfiles, song: tribulations, pads, remote: false, HTMLElement: Node,
     voiceEffects: { reset() {}, mount(part: { id: string; profile: number; name: string }) { mounted.push(part); } },
     liveVoiceStates: new Map(), voiceAvatars: new Map(), rotationControls: [], auditionButtons: [],
     voiceCatalog: { openProfile() {} }, requiredElement: () => new Node(), document: { createElement: () => new Node() },

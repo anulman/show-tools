@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <optional>
 
 namespace {
 constexpr double safe_frame = 9007199254740991.0;
@@ -72,7 +73,8 @@ struct pf_engine {
   performance_input::Router inputs;
   std::unique_ptr<tuner::Engine> tuning;
   std::unique_ptr<patches::ShakePercussion> percussion;
-  bool tambourine_armed = false, required_tuning = false;
+  bool tambourine_armed = false, required_tuning = false, tuning_complete = false, tuner_output = true;
+  std::optional<RunRequest> tuning_run;
   VocalPreflight preflight;
   bt_tracker* tracker = nullptr;
   st_engine* sampler = nullptr;
@@ -261,10 +263,12 @@ void reset_tambourine(pf_engine* engine) {
   if (engine->compiled) engine->compiled->end_external_audition();
 }
 void cancel_required_tuning(pf_engine* engine) {
+  engine->tuning_run.reset();
   if (!engine->required_tuning) return;
   engine->required_tuning = false;
   engine->compiled->discard_tuning_bank();
 }
+int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events);
 int advance_tuning_note(pf_engine* engine) {
   const auto state = engine->tuning->snapshot();
   const bool capturing = engine->compiled && engine->compiled->tuning_bank_configured();
@@ -278,6 +282,12 @@ int advance_tuning_note(pf_engine* engine) {
     if (state.step + 1 == state.targetCount) {
       engine->required_tuning = false;
       engine->tuning->close();
+      if (engine->tuning_run) {
+        const RunRequest run = *engine->tuning_run;
+        engine->tuning_run.reset();
+        engine->tuning_complete = true;
+        return start_run(engine, run, -1, false);
+      }
     } else engine->tuning->cue();
   }
   return accepted(engine);
@@ -622,6 +632,7 @@ int pf_configure(pf_engine* engine, double bpm, int beats, int bars, int end, in
   if (engine->preflight.stage) silence(engine);
   reset_tambourine(engine);
   engine->compiled.reset();
+  engine->tuning_complete = false;
   performance_input::Binding unbound[PF_INPUT_SWITCHES]; engine->inputs.replace(unbound);
   delete engine->song; engine->song = song; engine->bpm = bpm; engine->end = end; engine->beats_per_bar = beats;
   engine->error_code = PF_OK; engine->error = "";
@@ -657,6 +668,7 @@ int pf_configure_compiled(pf_engine* engine, const double* data, uint32_t fields
   engine->beats_per_bar = prepared->beats_per_bar(); engine->bpm = prepared->initial_bpm(); engine->end = prepared->end_bar();
   engine->inputs.replace(prepared->input_bindings());
   delete engine->song; engine->song = song.release(); engine->compiled = std::move(prepared);
+  engine->tuning_complete = false;
   engine->compiled->observe(engine, [](void* context, double when) {
     auto* owner = static_cast<pf_engine*>(context);
     owner->processed = std::max(owner->processed, when);
@@ -689,12 +701,14 @@ int pf_prepare_tuning_bank(pf_engine* engine, uint32_t profile, const double* sl
   uint32_t clip_frames, uint32_t stable_frames, double confidence, double tolerance_cents) {
   if (!engine || !engine->compiled || running(engine) || engine->required_tuning || engine->tuning->snapshot().step != 0
     || count != engine->tuning->snapshot().targetCount) return fail(engine, PF_INVALID_PROGRAM, "Select a scale and matching ordered note slots while stopped");
-  return engine->compiled->prepare_tuning_bank(profile, slots, count, clip_frames, stable_frames, confidence, tolerance_cents)
-    ? accepted(engine) : fail(engine, PF_INVALID_PROGRAM, "Invalid tuning bank preparation");
+  if (!engine->compiled->prepare_tuning_bank(profile, slots, count, clip_frames, stable_frames, confidence, tolerance_cents))
+    return fail(engine, PF_INVALID_PROGRAM, "Invalid tuning bank preparation");
+  engine->tuning_complete = false;
+  return accepted(engine);
 }
 int pf_begin_tuning_bank(pf_engine* engine, uint32_t profile, const double* slots, uint32_t count,
   int root, int scale) {
-  if (!engine || !engine->compiled || running(engine) || engine->required_tuning)
+  if (!engine || !engine->compiled || running(engine) || engine->required_tuning || engine->preflight.stage)
     return fail(engine, PF_INVALID_PROGRAM, "Begin a tuning bank while stopped");
   if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
   const auto target_scale = static_cast<tuner::Scale>(scale);
@@ -712,6 +726,7 @@ int pf_begin_tuning_bank(pf_engine* engine, uint32_t profile, const double* slot
   engine->tuning->setListening(true);
   engine->tuning->cue();
   engine->required_tuning = true;
+  engine->tuning_complete = false;
   if (engine->phase == PF_ENDED) engine->phase = PF_IDLE;
   accepted(engine);
   emit(engine, PF_STATE, engine->processed);
@@ -797,7 +812,8 @@ void pf_compiled_take_info(const pf_engine* engine, uint32_t take, double* out) 
   if (engine && engine->compiled) engine->compiled->take_info(take, out);
   else { std::fill(out, out + PF_TAKE_FIELDS, 0); out[PF_TAKE_SOURCE_END] = out[PF_TAKE_SELECTION] = -1; }
 }
-static int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events) {
+namespace {
+int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events) {
   double snapshot[BT_S_COUNT]; bt_snapshot(engine->tracker, snapshot);
   double sequence = engine->clock_sequence + 1;
   if (bt_command(engine->tracker, BT_SELECT_MANUAL, 0, snapshot[BT_S_FRAME], sequence, snapshot[BT_S_EPOCH]) != BT_OK) return fail(engine, PF_INVALID_START);
@@ -816,6 +832,7 @@ static int start_run(pf_engine* engine, const RunRequest& run, int preflight_ste
   if (engine->compiled) engine->compiled->start(run.start, engine->count_beats, engine->processed, run.bpm, run.end, preflight_step);
   emit(engine, PF_STATE);
   return PF_OK;
+}
 }
 static int start_preflight_step(pf_engine* engine) {
   if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
@@ -843,6 +860,18 @@ int pf_start(pf_engine* engine, double bpm, int count, int start, int end, int l
   if (engine->required_tuning) return fail(engine, PF_INVALID_START, "Lock every note before starting");
   if (!std::isfinite(bpm) || bpm < 40 || bpm > 240 || count < 0 || count > 4 || start < 1 || end < start || end > engine->song->bars || !flag(loop) || !flag(automatic)) return fail(engine, PF_INVALID_START);
   const RunRequest run{bpm, count, start, end, loop, automatic};
+  if (engine->compiled && !engine->tuning_complete) {
+    const auto& setup = engine->compiled->tuning_setup();
+    if (setup.count) {
+      if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
+      silence(engine);
+      engine->phase = PF_IDLE; engine->event_head = engine->event_count = 0; engine->sequence = 0;
+      engine->tuning_run = run;
+      const int result = pf_begin_tuning_bank(engine, setup.profile, setup.slots, setup.count, setup.root, setup.scale);
+      if (result < 0) engine->tuning_run.reset();
+      return result;
+    }
+  }
   const int step = engine->compiled ? engine->compiled->first_missing_preflight_step() : -1;
   if (step < 0) return start_run(engine, run, -1, true);
   if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
@@ -852,11 +881,18 @@ int pf_start(pf_engine* engine, double bpm, int count, int start, int end, int l
   emit(engine, PF_STATE, engine->processed);
   return accepted(engine);
 }
-int pf_preflight_stage(const pf_engine* engine) { return engine ? engine->preflight.stage : 0; }
+int pf_preflight_stage(const pf_engine* engine) {
+  return !engine ? 0 : engine->tuning_run ? PF_PREFLIGHT_TUNING : engine->preflight.stage;
+}
 void pf_stop(pf_engine* engine) {
   if (!engine) return;
   engine->phase = PF_IDLE; engine->count_remaining = 0;
   engine->error_code = PF_OK; engine->error = ""; silence(engine); emit(engine, PF_STATE);
+}
+int pf_set_tuner_output(pf_engine* engine, int enabled) {
+  if (!engine || !flag(enabled) || running(engine)) return fail(engine, PF_INVALID_PROGRAM, "Tuner output must be set while stopped");
+  engine->tuner_output = enabled;
+  return 0;
 }
 int pf_tuner_command_apply(pf_engine* engine, int command, uint32_t expected, int value, int scale) {
   if (!engine || !engine->tuning) return -1;
@@ -909,7 +945,7 @@ int pf_tambourine_active(const pf_engine* engine) {
     ((engine->compiled && engine->compiled->external_audition_active()) || (engine->percussion && engine->percussion->active()));
 }
 int pf_audio_needed(const pf_engine* engine) {
-  if (engine && engine->preflight.stage) return 1;
+  if (pf_preflight_stage(engine)) return 1;
   if (!engine || !engine->tuning) return 0;
   const auto state = engine->tuning->snapshot();
   return running(engine) || pf_tambourine_active(engine) || state.listening || state.previewKind != tuner::PreviewKind::Silent;
@@ -1408,8 +1444,8 @@ static int process_stems(pf_engine* engine, const float* input, float* left, flo
       pitch_before = tuning.detector.status;
       tuning_ready_before = engine->compiled->tuning_bank_ready(tuning.step);
     }
-    engine->tuning->process(input ? input + offset : nullptr, left ? left + offset : nullptr,
-      right ? right + offset : nullptr, length, engine->microphone);
+    engine->tuning->process(input ? input + offset : nullptr, engine->tuner_output && left ? left + offset : nullptr,
+      engine->tuner_output && right ? right + offset : nullptr, length, engine->microphone);
     if (engine->preflight.stage == playing_reference && engine->tuning->snapshot().previewKind == tuner::PreviewKind::Silent) {
       engine->tuning->close();
       engine->preflight.stage = waiting_first_take + 2 * engine->compiled->first_missing_preflight_step();
@@ -1590,7 +1626,7 @@ void pf_snapshot(const pf_engine* engine, double* out) {
   out[PF_CLOCK_BEAT_ID] = engine->clock_beat; out[PF_CLOCK_BEAT_FRAME] = engine->clock_frame;
   out[PF_ERROR] = engine->error_code; out[PF_CLICK_ENABLED] = click_enabled(engine);
   out[PF_TRACKER_DROPS] = engine->telemetry_drops; out[PF_EVENT_DROPS] = engine->event_drops;
-  out[PF_PREFLIGHT_STAGE] = engine->preflight.stage;
+  out[PF_PREFLIGHT_STAGE] = pf_preflight_stage(engine);
 }
 void pf_channel_info(const pf_engine* engine, int id, double* out) {
   if (!out) return;

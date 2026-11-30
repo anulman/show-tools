@@ -479,6 +479,79 @@ test('stopped Tuning records the selected scale into note slots, locks on meanin
   } finally { native.dispose(); }
 });
 
+test('I Can Change queues its requested run until the native tuning preflight finishes', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/i-can-change.musicxml', import.meta.url), 'utf8'));
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const request = { runId: 'i-can-change', bpm: song.chart.bpm, countInBars: 1, startBar: 4, endBar: 8 };
+  const sing = (midi: number) => {
+    const frequency = 440 * 2 ** ((midi - 69) / 12);
+    for (let block = 0; block < 100; block++) {
+      const start = native.processedFrames;
+      const input = Float32Array.from({ length: 256 }, (_, index) => .2 * Math.sin(2 * Math.PI * frequency * (start + index) / 8000));
+      const output = [new Float32Array(256), new Float32Array(256)];
+      native.process(input, output, 256);
+      assert(output.every(channel => channel.every(value => value === 0)), 'muted reference and capture produce no venue PCM');
+    }
+  };
+  const lock = () => {
+    native.control({ id: 'knob', value: 4 });
+    native.control({ id: 'knob', value: -4 });
+  };
+  try {
+    native.prepareLiveEffects([]);
+    assert.throws(() => native.start(request), /microphone/i);
+    native.setMicrophone(true);
+    native.call('pf_set_tuner_output', native.handle, 0);
+    native.start(request);
+    assert.equal(native.state().phase, 'idle');
+    assert.equal(native.state().preflightStage, PF.PREFLIGHT_TUNING);
+    assert.deepEqual(native.tunerState().preview, { kind: 'note', step: 0 });
+    assert.throws(() => native.start(request), /Lock every note/);
+    const targetNotes = native.tunerState().targets.map(note => note.midi);
+    assert.deepEqual(targetNotes, [52, 54, 56, 57, 59, 61, 63, 64]);
+
+    sing(targetNotes[0]);
+    assert(native.tuningBankState().ready);
+    lock();
+    assert.equal(native.tuningBankState().step, 1);
+    native.stop();
+    assert.equal(native.state().preflightStage, 0);
+    assert.equal(native.tuningBankState().count, 0, 'Stop discards an unfinished required bank');
+
+    native.start(request);
+    for (const [index, midi] of targetNotes.entries()) {
+      assert.deepEqual(native.tunerState().preview, { kind: 'note', step: index });
+      sing(midi);
+      assert(native.tuningBankState().ready, `pitch ${midi} is stable`);
+      lock();
+    }
+    assert.equal(native.state().phase, 'count-in');
+    assert.equal(native.state().preflightStage, 0);
+    assert.equal(native.state().startBar, 4);
+    assert.equal(native.state().endBar, 8);
+    assert.deepEqual(native.tuningBankState().midi, targetNotes);
+    native.stop();
+    native.start({ ...request, startBar: 1 });
+    assert.equal(native.state().preflightStage, 0, 'a completed bank remains available for restart');
+    assert.deepEqual(native.tuningBankState().midi, targetNotes);
+    native.stop();
+    native.tunerCommand({ kind: 'close', expectedRevision: native.tunerState().revision });
+    assert.deepEqual(native.tuningBankState().midi, targetNotes, 'closing the tuner retains completed samples');
+    const bank = song.noteBanks?.find(candidate => candidate.capture?.requiredBeforeStart)?.capture;
+    assert(bank);
+    assert.throws(() => native.prepareExternalSample(bank.slots[0], new Float32Array([.2])), 'chart-owned samples cannot be overwritten by external uploads');
+    native.tunerCommand({ kind: 'configure', root: 57, scale: 'major', expectedRevision: native.tunerState().revision });
+    native.start(request);
+    assert.equal(native.state().preflightStage, 0, 'changing the manual reference does not clear saved audio');
+    native.stop();
+    native.prepareTuningBank({ profile: bank.profile, slots: bank.slots });
+    assert(native.tuningBankState().capturedFrames.every(frames => frames === 0));
+    native.start(request);
+    assert.equal(native.state().preflightStage, PF.PREFLIGHT_TUNING, 'replacing the slots requires the chart scale again');
+    assert.deepEqual(native.tunerState().targets.map(note => note.midi), targetNotes);
+  } finally { native.dispose(); }
+});
+
 test('native WAV preparation converts source rate and rejects malformed replacements atomically', () => {
   const program = [PF.COMPILED_MAGIC, PF.COMPILED_VERSION, 4, 3, 120, 3, 25, 25, 0, 0, 0, 0, 0, 1, 2, 3,
     PF.COMPILED_EXTERNAL_MAGIC, 1, 0, 1, 0, 3, 0];

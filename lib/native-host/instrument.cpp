@@ -22,7 +22,7 @@ bool Instrument::prepare(const uint8_t* packet, uint32_t bytes, const Profiles& 
       !valid(profiles) || bytes > 8 * 1024 * 1024 || !std::isfinite(config_.sample_rate) || config_.sample_rate <= 0 || config_.max_voices <= 0 ||
       !std::isfinite(config_.max_seconds) || config_.max_seconds <= 0 || !config_.block_capacity) return false;
   Engine candidate(pf_create(config_.sample_rate, PF_PRACTICE, config_.max_voices, config_.max_seconds, 4), pf_destroy);
-  if (!candidate || pf_prepare_voice_effects(candidate.get(), profiles.effects, profiles.counts.data(), profiles.revisions.data()) < 0 ||
+  if (!candidate || pf_set_tuner_output(candidate.get(), 0) < 0 || pf_prepare_voice_effects(candidate.get(), profiles.effects, profiles.counts.data(), profiles.revisions.data()) < 0 ||
       pf_load_compiled_bytes(candidate.get(), packet, bytes) < 0 || pf_set_microphone(candidate.get(), config_.microphone_ready ? 1 : 0) < 0) return false;
   for (const auto& wave : waves) {
     if (pf_prepare_external_wav(candidate.get(), wave.slot, wave.bytes.data(), uint32_t(wave.bytes.size())) < 0) return false;
@@ -101,8 +101,13 @@ int Instrument::begin_required_tuning(uint32_t expected_revision, uint32_t profi
   return pf_begin_tuning_bank(engine_.get(), profile, slots, count, root, scale);
 }
 int Instrument::tuner(int operation, uint32_t expected_revision, int value, int scale) {
-  return engine_ && (lifecycle_ == Lifecycle::Prepared || ((operation == PF_TUNER_CLOSE || operation == PF_TUNER_SILENCE) && lifecycle_ == Lifecycle::Running))
-    ? pf_tuner_command_apply(engine_.get(), operation, expected_revision, value, scale) : -1;
+  const bool closing = operation == PF_TUNER_CLOSE;
+  if (!engine_ || (lifecycle_ != Lifecycle::Prepared &&
+      !(lifecycle_ == Lifecycle::Running && (closing || operation == PF_TUNER_SILENCE)))) return -1;
+  const bool cancel_run = closing && pf_preflight_stage(engine_.get()) == PF_PREFLIGHT_TUNING;
+  const int result = pf_tuner_command_apply(engine_.get(), operation, expected_revision, value, scale);
+  if (result == 0 && cancel_run) stop();
+  return result;
 }
 int Instrument::audition(int profile) {
   if (!monitoring() || profile < -1 || profile >= PF_VOICE_PROFILES) return -1;

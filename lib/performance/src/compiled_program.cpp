@@ -130,6 +130,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   uint64_t edge_offset = 0, knob_offset = 0;
   int knob_count = 0, tail_bar = 0, preflight_count = 0, preflight_midi = -1;
   uint64_t preflight_offset = 0;
+  TuningSetup tuning_setup;
   int ready_layers_count = 0;
   uint64_t ready_layers_offset = 0;
   int follow_count = 0, follow_fields = PF_COMPILED_FOLLOW_FIELDS;
@@ -167,6 +168,25 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
         || !whole(data[cursor + 1], data[8]) || data[cursor + 1] < 1 || !whole(data[cursor + 2] + 1, 116)) return nullptr;
       preflight_offset = cursor; preflight_count = int(data[cursor + 1]); preflight_midi = int(data[cursor + 2]);
       cursor += 3 + uint64_t(preflight_count);
+    } else if (data[cursor] == PF_COMPILED_TUNING_MAGIC) {
+      if (tuning_setup.count || data[1] != PF_COMPILED_VERSION || fields - cursor < 5
+        || !whole(data[cursor + 2], PF_VOICE_PROFILES - 1) || !whole(data[cursor + 3], 115)
+        || !whole(data[cursor + 4], 2)) return nullptr;
+      const int scale = int(data[cursor + 4]);
+      const uint32_t count = scale == 2 ? 13 : 8;
+      if (data[cursor + 1] != count || fields - cursor < 5 + count) return nullptr;
+      tuning_setup.profile = uint32_t(data[cursor + 2]);
+      tuning_setup.root = int(data[cursor + 3]);
+      tuning_setup.scale = scale;
+      tuning_setup.count = count;
+      uint64_t seen = 0;
+      for (uint32_t step = 0; step < count; ++step) {
+        const double slot = data[cursor + 5 + step];
+        if (!whole(slot, 63) || (seen & (uint64_t(1) << uint32_t(slot)))) return nullptr;
+        seen |= uint64_t(1) << uint32_t(slot);
+        tuning_setup.slots[step] = slot;
+      }
+      cursor += 5 + count;
     } else if (data[cursor] == PF_COMPILED_SUSTAIN_MAGIC) {
       if (sustain_offset || fields - cursor < 2 || !whole(data[cursor + 1], PF_COMPILED_MAX_TAKES)) return nullptr;
       sustain_offset = cursor; sustain_count = int(data[cursor + 1]); cursor += 2 + sustain_count;
@@ -220,6 +240,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     } else return nullptr;
     if (cursor > fields) return nullptr;
   }
+  if (tuning_setup.count && (preflight_count || !note_count)) return nullptr;
   for (int button = 0; button < PF_CHANNELS; ++button) {
     if (!index(data[12 + button], PF_CHANNELS)) return nullptr;
     for (int previous = 0; previous < button; ++previous) if (data[12 + previous] == data[12 + button]) return nullptr;
@@ -232,6 +253,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   program->member_count_ = int(data[10]); program->playback_count_ = int(data[11]);
   for (int button = 0; button < PF_CHANNELS; ++button) program->binding_[button] = int(data[12 + button]);
   program->tail_bar_ = tail_bar;
+  program->tuning_setup_ = tuning_setup;
   program->knob_count_ = knob_count;
   if (knob_count) {
     program->knob_cues_.reset(new (std::nothrow) KnobCue[knob_count]);
@@ -265,6 +287,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     const double* row = data + note_offset + 2 + id * PF_COMPILED_NOTES_FIELDS;
     if (!index(row[0], PF_CHANNELS) || !whole(row[1], 63) || !whole(row[2], program->bars_) || row[2] < 1
       || !point(row[3], program->beats_) || !std::isfinite(row[4]) || row[4] < 0 || row[4] > 100) return nullptr;
+    if (tuning_setup.count && std::find(tuning_setup.slots, tuning_setup.slots + tuning_setup.count, row[1]) == tuning_setup.slots + tuning_setup.count) return nullptr;
     auto& note = program->notes_[id];
     note.button = int(row[0]); note.slot = uint32_t(row[1]); note.at = (row[2] - 1) * program->beats_ + row[3]; note.tolerance = row[4];
     for (int previous = 0; previous < id; ++previous) if (program->notes_[previous].button == note.button && program->notes_[previous].at >= note.at) return nullptr;
@@ -276,6 +299,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     const double* row = data + external_offset + 2 + id * PF_COMPILED_EXTERNAL_FIELDS;
     if (!whole(row[0], 63) || !whole(row[1], program->bars_) || row[1] < 1 || !point(row[2], program->beats_)
       || !whole(row[3], program->bars_ + 1) || row[3] < 1 || !point(row[4], program->beats_) || (row[3] > program->bars_ && row[4] != 0)) return nullptr;
+    if (std::find(tuning_setup.slots, tuning_setup.slots + tuning_setup.count, row[0]) != tuning_setup.slots + tuning_setup.count) return nullptr;
     auto& window = program->external_windows_[id];
     window.slot = uint32_t(row[0]); window.begin = (row[1] - 1) * program->beats_ + row[2]; window.end = (row[3] - 1) * program->beats_ + row[4];
     if (window.end <= window.begin) return nullptr;
@@ -2298,6 +2322,8 @@ Program::InstrumentNote* Program::due_note(int button) noexcept {
 }
 bool Program::prepare_external_sample(uint32_t slot, const float* left, const float* right, uint32_t frames) noexcept {
   if (phase_ != PF_IDLE || slot >= 64 || !left || !frames || frames > rate_ * 30) return false;
+  if (std::find(tuning_setup_.slots, tuning_setup_.slots + tuning_setup_.count, slot) != tuning_setup_.slots + tuning_setup_.count)
+    return false;
   if (note_capture_step_ < note_capture_count_) for (uint32_t id = 0; id < note_capture_count_; ++id) if (note_capture_slots_[id] == slot) return false;
   uint64_t total = frames;
   for (uint32_t id = 0; id < 64; ++id) if (id != slot) total += external_samples_[id].capacity;

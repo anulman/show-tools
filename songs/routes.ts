@@ -6,6 +6,8 @@ const setList = [
   { number: 5, id: 'daft-punk', title: 'Daft Punk Is Playing at My House', rehearsal: false },
   { number: 6, id: 'all-i-want', title: 'All I Want', rehearsal: false },
   { number: 7, id: 'you-wanted-a-hit', title: 'You Wanted a Hit', rehearsal: true },
+  { number: 11, id: 'christmas', title: 'Christmas Will Break Your Heart', rehearsal: false },
+  { number: 12, id: 'new-york', title: 'New York, I Love You But You’re Bringing Me Down', rehearsal: false },
 ] as const;
 
 export type SetSong = (typeof setList)[number];

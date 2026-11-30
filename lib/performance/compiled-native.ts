@@ -67,10 +67,14 @@ function encodeProgram(song: CompiledSong): Float64Array {
     return rows.length ? [overlap ? PF.COMPILED_OVERLAP_LOOP_MAGIC : PF.COMPILED_INTRO_LOOP_MAGIC,
       rows.length / PF.COMPILED_INTRO_LOOP_FIELDS, ...rows] : [];
   });
-  const external = song.externalSamples?.length ? [PF.COMPILED_EXTERNAL_MAGIC, song.externalSamples.length,
-    ...song.externalSamples.flatMap(sample => [sample.slot, sample.begin.bar, sample.begin.beat, sample.end.bar, sample.end.beat])] : [];
+  const externalRows = (song.externalSamples ?? []).flatMap(sample =>
+    [sample, ...sample.additionalWindows ?? []].flatMap(({ begin, end }) => [sample.slot, begin.bar, begin.beat, end.bar, end.beat]));
+  const external = externalRows.length ? [PF.COMPILED_EXTERNAL_MAGIC, externalRows.length / PF.COMPILED_EXTERNAL_FIELDS, ...externalRows] : [];
   const notes = song.noteBanks?.length ? [PF.COMPILED_NOTES_MAGIC, song.noteBanks.reduce((count, bank) => count + bank.notes.length, 0),
     ...song.noteBanks.flatMap(bank => bank.notes.flatMap(note => [CONTROL_IDS.indexOf(bank.buttonId), note.slot, note.at.bar, note.at.beat, bank.toleranceMs]))] : [];
+  const requiredBank = song.noteBanks?.find(bank => bank.capture?.requiredBeforeStart)?.capture;
+  const tuning = requiredBank?.target ? [PF.COMPILED_TUNING_MAGIC, requiredBank.slots.length, requiredBank.profile,
+    requiredBank.target.root, { major: 0, 'natural-minor': 1, chromatic: 2 }[requiredBank.target.scale], ...requiredBank.slots] : [];
   const sustains = song.selections.flatMap((selection, index) => selection.window.kind === 'sustain' ? [index] : []);
   const autoSustains = sustains.length ? [PF.COMPILED_SUSTAIN_MAGIC, sustains.length, ...sustains] : [];
   const inputRows = inputBindingRows(song.inputBindings ?? []);
@@ -101,7 +105,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
       ...(loopFollow ? [event.mode] : [])])] : [];
   const readyLayers = song.readyLayerAnchorIds?.length ? [PF.COMPILED_READY_LAYERS_MAGIC, song.readyLayerAnchorIds.length,
     ...song.readyLayerAnchorIds.map(id => indexOf(takes, id))] : [];
-  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...profiles, ...autoSustains, ...edges, ...knob, ...tail, ...preflight, ...followRows, ...readyLayers, ...inputs];
+  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...profiles, ...autoSustains, ...edges, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
   if (header.length !== PF.COMPILED_HEADER_FIELDS || takeRows.length !== song.takes.length * PF.COMPILED_TAKE_FIELDS
     || cueRows.length !== song.cues.length * cueFields || fields.some(value => !Number.isFinite(value))) throw new Error('Invalid compiled native program layout.');
   if (song.meter.denominator !== (song.meter.numerator === 6 ? 8 : 4)) throw new Error('This native build supports 4/4 and 6/8 compiled programs.');

@@ -37,7 +37,7 @@ export function decodeNativeState(data: ArrayLike<number>, channelData: ArrayLik
     const phase = PHASES[data[PF.PHASE]];
     if (!phase) throw new Error('Invalid native transport phase');
     const preflightStage = data[PF.PREFLIGHT_STAGE];
-    if (!Number.isSafeInteger(preflightStage) || preflightStage < 0 || preflightStage > 2 + PF.COMPILED_MAX_TAKES * 2)
+    if (!Number.isSafeInteger(preflightStage) || preflightStage < 0 || preflightStage > PF.PREFLIGHT_TUNING)
       throw new Error('Invalid native preflight stage');
     const channels = CONTROL_IDS.map((id, index) => {
       const info = Array.from({ length: PF.CHANNEL_FIELDS }, (_, field) => channelData[index * PF.CHANNEL_FIELDS + field]);

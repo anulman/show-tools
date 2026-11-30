@@ -25,7 +25,7 @@ enum pf_error_code { PF_OK = 0, PF_CLOCK_RESTARTED = 1, PF_MISSED_BEAT = 2, PF_A
   PF_MISSING_HIT = 8, PF_UNSUPPORTED_CUE = 9, PF_INVALID_COMMAND_ID = 10, PF_COMMAND_CONFLICT = 11,
   PF_INVALID_KNOB = 12, PF_INVALID_CHANNEL = 13, PF_INVALID_START = 14, PF_ALLOCATION_FAILED = 15, PF_INVALID_PROGRAM = 16,
   PF_INVALID_EFFECTS = 17, PF_CAPTURE_EFFECTS_UNAVAILABLE = 18, PF_CAPTURE_BUSY = 19, PF_TAKE_UNAVAILABLE = 20, PF_CUE_LATE = 21, PF_CUE_AMBIGUOUS = 22, PF_LOOP_MISMATCH = 23, PF_TEMPO_REJECTED = 24, PF_INVALID_INPUT = 25, PF_STALE_INPUT = 26 };
-enum pf_limits { PF_CHANNELS = 4, PF_MAX_BARS = 4096, PF_MAX_EVENTS = 4096, PF_EVENT_CAPACITY = 512, PF_ABI_VERSION = 21, PF_MAX_LIVE_EFFECTS = 64, PF_VOICE_PROFILES = 6, PF_DEFAULT_PROFILE = 4, PF_BACKUP_PROFILE = 5 };
+enum pf_limits { PF_CHANNELS = 4, PF_MAX_BARS = 4096, PF_MAX_EVENTS = 4096, PF_EVENT_CAPACITY = 512, PF_ABI_VERSION = 22, PF_MAX_LIVE_EFFECTS = 64, PF_VOICE_PROFILES = 6, PF_DEFAULT_PROFILE = 4, PF_BACKUP_PROFILE = 5 };
 enum pf_input_kind { PF_INPUT_PHYSICAL = 0, PF_INPUT_KEYBOARD = 1, PF_INPUT_POINTER = 2 };
 enum pf_input_target { PF_INPUT_CUES = 0, PF_INPUT_TEMPO = 1, PF_INPUT_PANIC = 2 };
 enum pf_input_limits { PF_INPUT_PRODUCERS = 32, PF_INPUT_SWITCHES = 6, PF_INPUT_MAGIC = 0x50464931,
@@ -49,6 +49,8 @@ enum pf_compiled_extra {
 };
 /* [magic, take count, reference MIDI or -1, take indices in capture order]. */
 enum { PF_COMPILED_PREFLIGHT_MAGIC = 0x50465631 };
+/* [magic, slot count, voice profile, root MIDI, tuner scale, ordered slots]. */
+enum { PF_COMPILED_TUNING_MAGIC = 0x50464e32, PF_PREFLIGHT_TUNING = 67 };
 /* [magic, count, ...[bar, beat, voice, selection or -1]]. */
 enum { PF_COMPILED_FOLLOW_MAGIC = 0x50464631, PF_COMPILED_FOLLOW_FIELDS = 4 };
 enum { PF_COMPILED_FOLLOW_MODES_MAGIC = 0x50464632, PF_COMPILED_FOLLOW_MODES_FIELDS = 5 };
@@ -138,11 +140,13 @@ void pf_tempo_info(const pf_engine* engine, double* out);
 int pf_clock_command(pf_engine* engine, int type, double value, double frame, double client_sequence, double epoch);
 int pf_start(pf_engine* engine, double bpm, int count_in_bars, int start_bar, int end_bar, int loop, int automatic);
 void pf_stop(pf_engine* engine);
-/* 0 absent, 1/2 reference waiting/playing, 3+2*n waiting for take n, 4+2*n recording it. */
+/* 0 absent, 1/2 reference waiting/playing, 3+2*n waiting for take n, 4+2*n recording it, PF_PREFLIGHT_TUNING for required tuning. */
 int pf_preflight_stage(const pf_engine* engine);
 /* Tuning borrows this engine's existing audio session while transport is stopped.
    Every mutation names the last observed control revision. Pitch telemetry does
    not advance it. Close/Start/Stop/Panic invalidate earlier tuner controls. */
+/* The hardware host suppresses reference PCM while keeping the tuner clock and observations. */
+int pf_set_tuner_output(pf_engine* engine, int enabled);
 int pf_tuner_command_apply(pf_engine* engine, int command, uint32_t expected_revision, int value, int scale);
 void pf_tuner_info(const pf_engine* engine, double* out);
 /* A compiled practice song can arm a prepared audition with 0 and end it with -1.

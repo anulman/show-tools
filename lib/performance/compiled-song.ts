@@ -72,7 +72,8 @@ const OverrideSchema = Schema.Struct({
 export const SongMappingSchema = Schema.Struct({
   mappingVersion: Schema.Literal(6), notationVersion: Schema.Literals(['dyc-v1', 'terse-v2']), songId: Schema.String,
   spreadsheetId: Schema.String, sheetId: Schema.Int, sheetName: Schema.String,
-  titleCell: Schema.String, bpmCell: Schema.String, sectionRow: Schema.Int, barRow: Schema.Int, leadInColumn: Schema.Int,
+  titleCell: Schema.String, bpmCell: Schema.String, bpmUnit: Schema.optionalKey(Schema.Literal('quarter')),
+  sectionRow: Schema.Int, barRow: Schema.Int, leadInColumn: Schema.Int,
   startBar: Schema.Int, endBar: Schema.Int,
   inputBindings: Schema.optionalKey(InputBindingsSchema),
   terminalStops: Schema.optionalKey(list(Schema.String)),
@@ -158,7 +159,11 @@ export const CompiledSongSchema = Schema.Struct({
   parts: list(PartSchema), rotation: Schema.NullOr(RotationSchema),
   cueWindow: Schema.NullOr(CueWindowSchema),
   noteBanks: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, toleranceMs: Finite, notes: list(Schema.Struct({ slot: Schema.Int, at: PointSchema })), capture: Schema.optionalKey(NoteBankCaptureSchema) }))),
-  externalSamples: Schema.optionalKey(list(Schema.Struct({ slot: Schema.Int, voiceId: Schema.String, begin: PointSchema, end: PointSchema, asset: Schema.optionalKey(ExternalSampleAssetSchema) }))),
+  externalSamples: Schema.optionalKey(list(Schema.Struct({
+    slot: Schema.Int, voiceId: Schema.String, begin: PointSchema, end: PointSchema,
+    additionalWindows: Schema.optionalKey(list(Schema.Struct({ begin: PointSchema, end: PointSchema }))),
+    asset: Schema.optionalKey(ExternalSampleAssetSchema),
+  }))),
   terminalStops: Schema.optionalKey(list(SourceRefSchema)),
   tail: Schema.optionalKey(Schema.Struct({ bar: Schema.Int, source: SourceRefSchema })),
   knobCues: Schema.optionalKey(list(KnobCueSchema)),
@@ -453,7 +458,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
   if ([song.cueWindow.earlyMs, song.cueWindow.lateMs].some(value => !Number.isFinite(value) || value < 0 || value > 100)) throw new Error('Invalid executable cue window; use 0 through 100 milliseconds.');
   if (song.voices.length > 4 || new Set(song.voices.map(voice => voice.buttonId)).size !== song.voices.length
     || song.voices.length === 0 && (song.cues.length || song.takes.length || song.selections.length || song.playback.length
-      || song.noteBanks?.length || song.externalSamples?.length || song.terminalStops?.length || song.rotation
+      || song.noteBanks?.length || song.terminalStops?.length || song.rotation
       || [song.chart.leadInCues, ...song.chart.bars.map(bar => bar.cues)].some(cues => Object.values(cues).some(cue => cue.trim()))))
     throw new Error('Invalid executable button bindings.');
   const validGain = (value: number) => Number.isFinite(value) && value >= 0 && value <= 4;
@@ -669,10 +674,17 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
   }
   if (song.externalSamples) {
     const slots = new Set<number>();
+    let windowCount = 0;
     for (const sample of song.externalSamples) {
       if (!Number.isInteger(sample.slot) || sample.slot < 0 || sample.slot > 63 || slots.has(sample.slot)
-        || !sample.voiceId.trim() || !validPoint(sample.begin, false) || !validPoint(sample.end, true)
-        || pointCount(sample.end, beats) <= pointCount(sample.begin, beats)) throw new Error('Invalid external sample chart binding.');
+        || !sample.voiceId.trim()) throw new Error('Invalid external sample chart binding.');
+      let previousEnd = -1;
+      for (const window of [sample, ...sample.additionalWindows ?? []]) {
+        const begin = pointCount(window.begin, beats), end = pointCount(window.end, beats);
+        if (++windowCount > PF.MAX_EVENTS || !validPoint(window.begin, false) || !validPoint(window.end, true)
+          || begin < previousEnd || end <= begin) throw new Error('Invalid external sample chart window.');
+        previousEnd = end;
+      }
       if (song.noteBanks?.some(bank => bank.notes.some(note => note.slot === sample.slot))) throw new Error('External sample and note bank cannot own the same slot.');
       if (sample.asset) decodeExternalSampleWav(sample.asset);
       slots.add(sample.slot);
@@ -872,16 +884,17 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       if (binding.default) defaults.add(binding.buttonId);
     }
   }
-  if (mapping.controls.length < 1 || mapping.controls.length > 4 || new Set(mapping.controls.map(c => c.buttonId)).size !== mapping.controls.length || new Set(mapping.controls.map(c => c.voiceId)).size !== mapping.controls.length) issue('bindings', 'Map one through four distinct input buttons to distinct source voices.', ref(1, 1));
+  if (mapping.controls.length > 4 || new Set(mapping.controls.map(c => c.buttonId)).size !== mapping.controls.length || new Set(mapping.controls.map(c => c.voiceId)).size !== mapping.controls.length) issue('bindings', 'Map up to four distinct input buttons to distinct source voices.', ref(1, 1));
   if (new Set(mapping.overrides.map(o => o.a1)).size !== mapping.overrides.length) issue('duplicate-override', 'Each source cell can have only one explicit override.', ref(1, 1));
   if (new Set(mapping.capturePolicies.map(p => p.voiceId)).size !== mapping.capturePolicies.length) issue('duplicate-capture-policy', 'Each voice can have only one capture retention policy.', ref(1, 1));
   if (mapping.cueWindow === null) issue('cue-window', 'Specify the approved early/late cue window before loading this song.', ref(mapping.barRow, 1));
   else if ([mapping.cueWindow.earlyMs, mapping.cueWindow.lateMs].some(value => value < 0 || value > 100)) issue('cue-window', 'Cue windows must be finite milliseconds from 0 through 100; equal-distance ties reject.', ref(mapping.barRow, 1));
   const titleCell = coordinate(mapping.titleCell), bpmCell = coordinate(mapping.bpmCell);
   const title = at(source.values, titleCell.row, titleCell.column).trim();
-  const bpm = Number(at(source.values, bpmCell.row, bpmCell.column));
+  const writtenBpm = Number(at(source.values, bpmCell.row, bpmCell.column));
+  const bpm = mapping.bpmUnit === 'quarter' ? writtenBpm * mapping.meter.denominator / 4 : writtenBpm;
   if (!title) issue('title', 'The title cell is empty.', ref(titleCell.row, titleCell.column));
-  if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) issue('bpm', 'The initial reference BPM must be 40..240.', ref(bpmCell.row, bpmCell.column));
+  if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) issue('bpm', 'The initial reference tempo must be 40..240 BPM in chart counts.', ref(bpmCell.row, bpmCell.column));
   const columns = new Map<number, number>();
   const barRow = source.values[mapping.barRow - 1] ?? [];
   const prelude = mapping.prelude ?? [];
@@ -910,10 +923,10 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const address = coordinate('stopAllCell' in mapping.tail ? mapping.tail.stopAllCell : mapping.tail.barCell);
     const location = ref(address.row, address.column);
     if ((stopAllCell ? location.text.trim() !== '1x(all)' || !/^big red button$/i.test(at(source.values, address.row, 1).trim()) : address.row !== mapping.barRow)
-      || barRow[address.column - 1]?.trim() !== 'Tail' || barRow.filter(label => label.trim() === 'Tail').length !== 1
+      || barRow[address.column - 1]?.trim() !== 'Tail' || (stopAllCell && barRow.filter(label => label.trim() === 'Tail').length !== 1)
       || address.column <= Math.max(...columns.values()) || numberedFinalBar >= 4096) {
       if (stopAllCell) issue('tail-stop', 'Bind the Big red button cell containing 1x(all) in the single Tail column after the numbered chart.', location);
-      else issue('tail-binding', 'Identify the single Tail column after the numbered chart using its bar cell.', location);
+      else issue('tail-binding', 'Identify the playable Tail column after the numbered chart using its bar cell.', location);
     } else {
       tailBar = numberedFinalBar + 1;
       if (stopAllCell) tail = { bar: tailBar, source: location };
@@ -1195,12 +1208,21 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     issue('knob-cue-binding', 'Only one knob cue can occupy a given chart position.', ref(mapping.barRow, 1));
   const mappedRows = new Set(mapping.controls.map(c => c.cueRow));
   if (mapping.rotationRule) mappedRows.add(mapping.rotationRule.row);
-  for (const row of mapping.notationVersion === 'dyc-v1' ? [17, 22, 23, 24] : source.values.flatMap((cells, index) => /^(knob|big red button|pedal|phone|L1|L2|R1|R2)$/i.test(cells[0]?.trim() ?? '') ? [index + 1] : [])) {
+  const padRows = source.values.flatMap((cells, index) => /^[LR][12]$/i.test(cells[0]?.trim() ?? '') ? [index + 1] : []);
+  const otherRows = mapping.notationVersion === 'dyc-v1' ? [17, 22, 23, 24]
+    : source.values.flatMap((cells, index) => /^(knob|big red button|pedal|phone)$/i.test(cells[0]?.trim() ?? '') ? [index + 1] : []);
+  for (const row of new Set([...padRows, ...otherRows])) {
     if (mappedRows.has(row)) continue;
-    const nonempty = [[0, mapping.leadInColumn], ...columns].filter(([, c]) => { const cell = ref(row, c); return cell.text.trim() && !boundKnobCells.has(cell.a1) && cell.a1 !== tail?.source.a1; });
-    if (!nonempty.length) continue;
-    const deferred = mapping.deferredRows.find(d => d.row === row);
-    for (const [, column] of nonempty) issue(deferred ? 'deferred-control' : 'unbound-control', deferred?.reason ?? 'This control row needs an explicit executable binding or operator-approved deferral.', ref(row, column), deferred ? 'info' : 'error', row === 17 ? 'Filters / Video / Performance Engine' : 'Performance Engine');
+    const unboundPad = padRows.includes(row);
+    const candidates = unboundPad ? (source.values[row - 1] ?? []).slice(1).map((_, index) => index + 2) : [...mappedColumns];
+    const deferred = unboundPad ? undefined : mapping.deferredRows.find(d => d.row === row);
+    for (const column of candidates) {
+      const cell = ref(row, column);
+      if (!cell.text.trim() || boundKnobCells.has(cell.a1) || cell.a1 === tail?.source.a1) continue;
+      issue(deferred ? 'deferred-control' : 'unbound-control',
+        deferred?.reason ?? (unboundPad ? 'This pad cue needs an explicit executable binding.' : 'This control row needs an explicit executable binding or operator-approved deferral.'),
+        cell, deferred ? 'info' : 'error', row === 17 ? 'Filters / Video / Performance Engine' : 'Performance Engine');
+    }
   }
   const takes: CompiledTake[] = [];
   for (const control of mapping.controls) {

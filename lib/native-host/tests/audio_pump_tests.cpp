@@ -407,7 +407,8 @@ int main() {
       require(instrument.write(write_short, &cue) > 0);
     }
   }
-  require(std::any_of(cue.samples.begin(), cue.samples.end(), [](float value) { return std::abs(value) > .01f; }));
+  require(!cue.samples.empty() && std::all_of(cue.samples.begin(), cue.samples.end(), [](float value) { return value == 0.f; }));
+  revision(); require(tuner[PF_TUNER_PREVIEW_KIND] == 0);
   device.playback = StatefulDevice::State::Running;
   require(run.complete(instrument, device) == 0 && !run.active());
   const auto stale = revision();

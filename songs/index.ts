@@ -8,6 +8,8 @@ const loaders = {
   tribulations: () => import('./tribulations.js'),
   'daft-punk': () => import('./daft-punk.js'),
   'all-i-want': () => import('./all-i-want.js'),
+  christmas: () => import('./christmas.js'),
+  'new-york': () => import('./new-york.js'),
 } satisfies Record<Extract<SetSong, { rehearsal: false }>['id'], () => Promise<{ default: SongScript }>>;
 
 export async function loadSongPreview(id: RehearsalSong['id']) {

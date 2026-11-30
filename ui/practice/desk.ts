@@ -1,7 +1,9 @@
+import { PF } from '../../lib/performance/wasm-abi.js';
 import { backupVocalProfiles, initialVoiceEffects } from '../../lib/performance/vocal-effects.js';
 import { dismissOnBackdrop } from './dialog.js';
 import { chartBarLabel, chartBarOrdinal } from '../../lib/performance/chart-position.js';
 import { enablePhoneMotion } from './phone-motion.js';
+import { chartMotionInstrument } from './chart-motion-instrument.js';
 import { createTambourineTuning } from './tambourine-tuning.js';
 import { createTambourineTrace } from './tambourine-trace.js';
 import { audioMode, audioModeURL, defaultAudioMode, changeAudioMode, type AudioMode } from './audio-mode.js';
@@ -37,7 +39,7 @@ import { takePresentation } from './take-presentation.js';
 import { createMusicalInputProducer } from './peripheral-input.js';
 import { createMusicalInputPolicy } from './musical-input-policy.js';
 import { mountTuner, type TunerPanel } from '../tuner/panel.js';
-import { matchesTuningBank, recordRequiredTuningBank } from '../tuner/required-bank.js';
+import { localTunerReference } from '../tuner/local-reference.js';
 import type { TunerPort } from '../../lib/tuner/model.js';
 
 function requiredElement<T extends Element>(selector: string, constructor: { new(): T }, root: ParentNode = document): T {
@@ -144,8 +146,11 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   let tunerPanel: TunerPanel | undefined;
   let tunerSession: PerformanceSession | undefined;
   let tunerPort: TunerPort | undefined;
-  let tuningStart: AbortController | undefined;
-  const tunedSessions = new WeakSet<PerformanceSession>();
+  let requiredTuner = false;
+  const localReference = remote ? localTunerReference() : undefined;
+  let referenceSession: PerformanceSession | undefined;
+  let detachReference: (() => void) | undefined;
+  mountSignal.addEventListener('abort', () => { detachReference?.(); localReference?.dispose(); }, { once: true });
   const tunerDialog = requiredElement('#tuner-dialog', HTMLDialogElement);
   let remoteDesk: RemoteDesk | undefined;
   const setCameraDesk = remote ? mountCrtCameras({
@@ -337,6 +342,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   requiredElement('#open-tuner', HTMLButtonElement).addEventListener('click', () => {
+    void localReference?.unlock().catch(showError);
     if (tunerDialog.open) return;
     tunerPanel = mountTuner(requiredElement('#tuner-root', HTMLElement), {
       assetBase: options.assetBase,
@@ -354,54 +360,43 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     syncTunerSession();
     tunerDialog.showModal();
   }, { signal: mountSignal });
-  async function tuneBeforeStart(instance: PerformanceSession, startBar: number) {
-    const capture = song?.compiled?.noteBanks?.find(bank => bank.capture?.requiredBeforeStart)?.capture;
-    if (!capture?.target) return;
-    const bank = { profile: capture.profile, slots: capture.slots, target: capture.target };
-    if (startBar > 1 && tunedSessions.has(instance)) {
-      const current = instance.tuner.snapshot();
-      if (current.complete && matchesTuningBank(current, bank)) return;
-    }
-    tunedSessions.delete(instance);
-    const controller = new AbortController();
-    tuningStart = controller;
+  function syncRequiredTuner() {
+    const active = Boolean(audio && state.preflightStage === PF.PREFLIGHT_TUNING);
+    if (active === requiredTuner) return;
+    requiredTuner = active;
     tunerPanel?.dispose();
+    tunerPanel = undefined;
+    if (!active || !audio) {
+      tunerSession = undefined;
+      tunerPort = undefined;
+      if (tunerDialog.open) tunerDialog.close();
+      return;
+    }
+    const instance = audio;
     const port = instance.tuner;
     tunerSession = instance;
     tunerPort = port;
-    const panel = mountTuner(requiredElement('#tuner-root', HTMLElement), {
+    tunerPanel = mountTuner(requiredElement('#tuner-root', HTMLElement), {
       assetBase: options.assetBase,
       connect: async () => port,
       required: { rotate: direction => {
         if (audio === instance) void act(() => rotate(direction * 4));
       } },
     });
-    tunerPanel = panel;
-    panel.setSession(port);
+    tunerPanel.setSession(port);
     if (!tunerDialog.open) tunerDialog.showModal();
-    try {
-      await recordRequiredTuningBank(port, bank, controller.signal);
-      tunedSessions.add(instance);
-    } catch (cause) {
-      if (instance === audio) {
-        await Promise.resolve().then(() =>
-          port.command({ kind: 'close', expectedRevision: port.snapshot().revision })).catch(() => {});
-      }
-      if (!controller.signal.aborted) throw cause;
-      return false;
-    } finally {
-      if (tuningStart === controller) tuningStart = undefined;
-      if (tunerPanel === panel) {
-        panel.dispose();
-        tunerPanel = undefined;
-        tunerSession = undefined;
-        tunerPort = undefined;
-        if (tunerDialog.open) tunerDialog.close();
-      }
-    }
   }
+
+  function syncReferenceSession() {
+    if (!localReference || referenceSession === audio) return;
+    detachReference?.();
+    localReference.reset();
+    referenceSession = audio;
+    detachReference = audio?.tuner.subscribe(value => localReference.update(value));
+  }
+
   function dismissTuner() {
-    if (tuningStart) { tuningStart.abort(); return; }
+    if (requiredTuner) { void act(() => stopPerformance('stop')); return; }
     void act(async () => {
       await tunerPanel?.close();
       tunerPanel = undefined;
@@ -542,7 +537,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   async function rotate(value: number, source: 'keyboard' | 'pointer' = 'pointer') {
-    if (!audio || (!isRunning() && !tuningStart)) return;
+    if (!audio || !isRunning()) return;
     await (source === 'keyboard' ? keyboardProducer : pointerProducer).event(5, value);
   }
 
@@ -574,7 +569,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       starting = true;
       render(state);
       try {
-        if (await tuneBeforeStart(instance, startBar) === false || generation !== transportGeneration || !acceptsRouteInput()) return;
+        if (generation !== transportGeneration || !acceptsRouteInput()) return;
         await instance.start({ bpm, countInBars: Number(elements['count-in'].value), startBar, endBar, loop: elements.loop.checked, automatic: false });
       } finally { starting = false; render(state); }
       return;
@@ -595,7 +590,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       if (generation !== transportGeneration) return;
       microphoneGeneration = await instance.enableMicrophone();
       if (generation !== transportGeneration) { await instance.disableMicrophone(microphoneGeneration); return; }
-      if (await tuneBeforeStart(instance, startBar) === false || generation !== transportGeneration || !acceptsRouteInput()) {
+      if (generation !== transportGeneration || !acceptsRouteInput()) {
         await instance.disableMicrophone(microphoneGeneration);
         return;
       }
@@ -615,7 +610,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   async function stopPerformance(command: 'stop' | 'panic', commandId?: string) {
     preparationAbort?.abort(new Error('Audio preparation canceled'));
     phoneMotionAbort?.abort();
-    tuningStart?.abort();
     transportGeneration++;
     chartFollower?.stop();
     finishOutputRecording();
@@ -660,7 +654,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     }
     if (event.type === 'control' && event.applied && event.control?.id === 'mushroom') {
       preparationAbort?.abort(new Error('Audio preparation canceled'));
-      tuningStart?.abort();
       phoneMotionAbort?.abort(); transportGeneration++; chartFollower?.stop();
       finishOutputRecording(); releasePresses();
       if (audio && !remote) void audio.disableMicrophone().catch(showError);
@@ -792,6 +785,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   function mountPhoneMotion() {
     phoneMotionAbort?.abort();
     document.getElementById('phone-motion-controls')?.remove();
+    const currentChart = song?.chart;
     const sources = song?.compiled?.externalSamples?.filter(sample => sample.asset) ?? [];
     if (!sources.length) return;
     const group = document.createElement('section');
@@ -802,13 +796,14 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     const recordedTambourine = [0, 1, 2, 3].every(slot => tambourineSlots.includes(slot));
     for (const source of sources) {
       const tambourine = song?.id === 'tribulations' && source.voiceId === 'tambourine' && (recordedTambourine || source.slot === 0);
-      const motionSource = tambourine ? source.voiceId : String(source.slot);
+      const instrument = chartMotionInstrument(sources, source.voiceId);
+      const motionSource = tambourine || instrument ? source.voiceId : String(source.slot);
       if (seen.has(motionSource)) continue;
       seen.add(motionSource);
       const recorded = tambourine && recordedTambourine;
       const tuning = recorded ? createTambourineTuning() : undefined;
       const trace = recorded ? createTambourineTrace() : undefined;
-      const name = tambourine ? 'Tambourine' : source.voiceId;
+      const name = instrument?.name ?? (tambourine ? 'Tambourine' : source.voiceId);
       const addMotionButton = (auditioning: boolean) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -856,7 +851,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           }, { once: true });
           try {
             const motion = enablePhoneMotion({
-              sensor: recorded ? 'tambourine' : auditioning ? 'gyroscope' : 'shake',
+              sensor: recorded || instrument ? 'tambourine' : auditioning ? 'gyroscope' : 'shake',
               tambourineTuning: tuning?.read,
               tambourineDirection: tuning?.direction,
               tambourineCalibration: auditioning ? tuning?.capture : undefined,
@@ -867,7 +862,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
                 if (!ready || !current()) return;
                 const instance = auditioning ? audition : audio;
                 if (!instance || instance !== audio) return;
-                const slot = recorded ? stroke : source.slot;
+                const slot = instrument ? instrument.slots[stroke] : recorded ? stroke : source.slot;
+                if (slot === undefined) return;
                 if (!auditioning) {
                   const commandId = `phone-motion/${session}/${++sequence}`;
                   void instance.control({ id: 'external', slot }, { commandId }).catch(error => {
@@ -927,11 +923,15 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       if (tambourine) addMotionButton(true);
       if (tuning) group.append(tuning.root);
       if (trace) group.append(trace.root);
-      if (song && source.begin.beat === 0 && source.end.beat === 0 && !sources.some(other => other !== source && other.slot === source.slot)) {
+      if (currentChart && source.begin.beat === 0 && source.end.beat === 0 && !sources.some(other => other !== source && other.slot === source.slot)) {
         const hint = document.createElement('small');
-        const first = chartBarLabel(song.chart, source.begin.bar);
-        const last = chartBarLabel(song.chart, source.end.bar - 1);
-        hint.textContent = first === last ? `Chart shake plays in bar ${first}` : `Chart shake plays in bars ${first}–${last}`;
+        const ranges = [source, ...source.additionalWindows ?? []].map(({ begin, end }) => {
+          const first = chartBarLabel(currentChart, begin.bar);
+          const last = chartBarLabel(currentChart, end.beat === 0 ? end.bar - 1 : end.bar);
+          return first === last ? first : `${first}–${last}`;
+        });
+        const singleBar = ranges.length === 1 && source.begin.bar + 1 === source.end.bar;
+        hint.textContent = `Chart shake plays in ${singleBar ? 'bar' : 'bars'} ${ranges.join(', ')}`;
         group.append(hint);
       }
     }
@@ -987,6 +987,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   function preflightLabel(stage: number) {
+    if (stage === PF.PREFLIGHT_TUNING) return 'TUNE THE REQUIRED NOTES';
     if (stage === 1) return 'PRESS MUSHROOM TO HEAR REFERENCE';
     if (stage === 2) return 'PLAYING REFERENCE';
     const index = Math.floor((stage - 3) / 2);
@@ -1005,6 +1006,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     const newPhase = next.phase ?? state.phase;
     if ((newPhase === 'playing' || newPhase === 'count-in') !== (state.phase === 'playing' || state.phase === 'count-in')) phoneMotionAbort?.abort();
     state = { ...state, ...next };
+    syncReferenceSession();
+    syncRequiredTuner();
     renderSongLoading();
     sampleDownloads.render();
     beginOutputRecording(state.phase);
@@ -1269,6 +1272,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   elements.start.addEventListener('click', () => act(async () => {
+    void localReference?.unlock().catch(showError);
     if (remote && !audio && remoteDesk?.snapshot().audio.kind === 'off') { await changeHardwareAudio(remoteDesk, true); return; }
     await startPractice();
   }), { signal: mountSignal });
@@ -1409,7 +1413,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     phoneMotionAbort?.abort();
   }, { signal: mountSignal });
   window.addEventListener('beforeunload', event => {
-    if ((isRunning() || tuningStart) && !changingAudioMode) { event.preventDefault(); event.returnValue = ''; }
+    if (isRunning() && !changingAudioMode) { event.preventDefault(); event.returnValue = ''; }
   }, { signal: mountSignal });
   window.addEventListener('pagehide', event => {
     if (!event.persisted) { abortMount(); return; }
@@ -1444,7 +1448,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     if (outputCapture !== 'idle') throw new Error('Finish the output recording before switching songs.');
     chartFollower?.stop();
     phoneMotionAbort?.abort();
-    tuningStart?.abort();
     tunerPanel?.dispose(); tunerPanel = undefined; tunerSession = undefined; tunerPort = undefined;
     if (tunerDialog.open) tunerDialog.close();
     const generation = ++songGeneration;
@@ -1607,7 +1610,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     if (audioSwitchPending) return;
     if (!live) {
       phoneMotionAbort?.abort();
-      tuningStart?.abort();
       transportGeneration++;
     }
     audioSwitchPending = true;
@@ -1621,7 +1623,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   async function replaceHardwareDesk(desk: RemoteDesk) {
-    tuningStart?.abort();
     transportGeneration++;
     try {
       const releases = await Promise.allSettled([keyboardProducer.pause(), pointerProducer.pause()]);
@@ -1669,7 +1670,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     retirePageInputs();
     phoneMotionAbort?.abort();
     preparationAbort?.abort();
-    tuningStart?.abort();
     tunerPanel?.dispose();
     tunerPanel = undefined;
     tunerSession = undefined;
@@ -1768,7 +1768,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           setCameraDesk?.(connected ? desk : undefined);
           renderHardwareAudio();
           if (!connected || status.kind !== 'ready') {
-            tuningStart?.abort();
             audio = undefined;
             phoneMotionAbort?.abort();
             syncTunerSession();
@@ -1786,7 +1785,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           elements.click.disabled = false;
           elements.mushroom.disabled = false;
           if (audio !== session) {
-            tuningStart?.abort();
             transportGeneration++;
             audio = session;
             syncRemoteTransport(session.snapshot());

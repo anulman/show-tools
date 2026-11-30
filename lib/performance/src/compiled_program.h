@@ -10,6 +10,11 @@ namespace compiled {
 // The same crossing must choose the same sample in the block splitter and cue scheduler.
 inline double boundary_frame(double frame) noexcept { return std::ceil(frame - 1e-7); }
 struct VoiceInfo { bool ready = false, looping = false, muted = false; int status = PF_EMPTY, light = PF_OFF, pending = PF_NONE; double release_ms = 0, gain = 1; };
+struct TuningSetup {
+  uint32_t profile = 0, count = 0;
+  int root = 0, scale = 0;
+  double slots[13]{};
+};
 class Program {
  public:
   static std::unique_ptr<Program> create(const double* data, uint32_t fields, double rate, const patches::Rack& definition, uint32_t revision) noexcept;
@@ -33,6 +38,7 @@ class Program {
   int preflight_reference_midi() const noexcept { return preflight_reference_midi_; }
   int preflight_bars(int step) const noexcept;
   bool preflight_ready(int step) const noexcept;
+  const TuningSetup& tuning_setup() const noexcept { return tuning_setup_; }
   void stop(bool finish_printed = false) noexcept;
   uint64_t printed_tail_frames() const noexcept;
   void microphone_lost() noexcept;
@@ -95,6 +101,7 @@ class Program {
   int note_count_ = 0;
   int preflight_takes_[PF_COMPILED_MAX_TAKES]{}, preflight_count_ = 0;
   int preflight_reference_midi_ = -1, active_preflight_take_ = -1;
+  TuningSetup tuning_setup_;
   InstrumentNote* due_note(int button) noexcept;
   int launch_external(uint32_t slot, bool audition = false) noexcept;
   struct ExternalWindow { uint32_t slot = 0; double begin = 0, end = 0; };
