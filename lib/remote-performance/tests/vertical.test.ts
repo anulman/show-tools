@@ -69,8 +69,13 @@ test('gateway commands reach the native engine and attachment does not stop it',
     assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}`;
     const headers = { authorization: `Bearer ${token}`, origin, 'content-type': 'application/json' };
+    await until(() => {
+      const audio = controller.snapshot().audio;
+      return audio.kind === 'ready' && audio.performance.state.inputPeak === .25 ? true : undefined;
+    }, 'Idle capture peak did not reach the desk');
     const bootstrap = await (await fetch(`${base}/api/session`, { headers })).json();
     assert.equal(bootstrap.view.song.id, song.id);
+    assert.equal(bootstrap.view.audio.performance.state.inputPeak, .25);
     const audio = controller.snapshot().audio;
     assert.equal(audio.kind, 'ready');
     if (audio.kind !== 'ready') throw new Error('Not ready');

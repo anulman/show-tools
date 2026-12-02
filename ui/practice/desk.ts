@@ -1,3 +1,4 @@
+import { mountInputLevel } from './input-level.js';
 import { backupVocalProfiles, initialVoiceEffects } from '../../lib/performance/vocal-effects.js';
 import { dismissOnBackdrop } from './dialog.js';
 import { chartBarLabel, chartBarOrdinal } from '../../lib/performance/chart-position.js';
@@ -71,6 +72,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   options.signal?.throwIfAborted();
   const mountController = new AbortController();
   const mountSignal = mountController.signal;
+  const renderInputLevel = mountInputLevel(requiredElement('#input-level', HTMLElement), mountSignal);
   const deskURL = new URL(location.href);
   const defaultMode = options.mode ?? await defaultAudioMode(deskURL);
   options.signal?.throwIfAborted();
@@ -296,7 +298,11 @@ export async function mountDesk(options: DeskMountOptions = {}) {
         throw new Error('The song changed while audio was preparing.');
       }
       audio = instance;
-      audio.subscribe(render);
+      audio.subscribe(current => {
+        if (audio !== instance) return;
+        renderInputLevel(current.inputPeak);
+        render(current);
+      });
       audio.onEvent(event => {
         if (generation === songGeneration && audio === instance) {
           receivePerformanceEvent(event);
@@ -1000,6 +1006,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
 
   function render(next: Partial<PracticeState>) {
     if (mountSignal.aborted) return;
+    if (!audio) renderInputLevel(undefined);
     syncTunerSession();
     const ended = !next.preflightStage && next.phase === 'ended' && state.phase !== 'ended';
     const newPhase = next.phase ?? state.phase;
@@ -1454,7 +1461,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     render(state);
     releasePresses();
     const previousAudio = audio;
-    if (!remoteSong) audio = undefined;
+    if (!remoteSong) {
+      audio = undefined;
+      renderInputLevel(undefined);
+    }
     try {
       if (previousAudio && !remoteSong) await previousAudio.stop();
       if (previousAudio && !remoteSong) await previousAudio.dispose();
@@ -1632,6 +1642,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       remoteDemoCheck = '';
       remoteDemoAvailable = false;
       audio = undefined;
+      renderInputLevel(undefined);
     } catch (error) {
       await desk.dispose();
       throw error;
@@ -1642,6 +1653,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   function renderHardwareUnavailable() {
+    renderInputLevel(undefined);
     renderHardwareAudio();
     renderButtonBindings();
     renderRemoteDemo();
@@ -1794,7 +1806,9 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             session.subscribe(render);
             session.onEvent(event => { receivePerformanceEvent(event); if (event.type === 'control' && event.applied === false && event.error) showError(new Error(event.error)); });
           }
-          render(session.snapshot());
+          const current = session.snapshot();
+          renderInputLevel(current.inputPeak);
+          render(current);
         });
         void desk.listen();
         renderRemoteDemo();
