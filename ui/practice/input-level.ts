@@ -1,6 +1,9 @@
 const floorDb = -60;
 const peakHoldMs = 1000;
 const nearClipPeak = 0.999;
+const upperTargetDb = -6;
+const flashDurationMs = 320;
+const flashIntervalMs = 1250;
 
 function dbfs(peak: number): number {
   return Math.max(floorDb, Math.min(0, 20 * Math.log10(peak)));
@@ -14,10 +17,13 @@ export function mountInputLevel(root: HTMLElement, signal: AbortSignal): (peak: 
   const meter = root.querySelector('#input-level-meter');
   const reading = root.querySelector('#input-level-reading');
   if (!meter || !reading) throw new Error('Missing mic input meter');
+  root.style.setProperty('--input-target-high', position(upperTargetDb));
 
   let held = 0;
   let holdUntil = 0;
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  let nextFlashAt = 0;
 
   const render = (peak: number | undefined) => {
     if (signal.aborted) peak = undefined;
@@ -28,6 +34,21 @@ export function mountInputLevel(root: HTMLElement, signal: AbortSignal): (peak: 
       holdUntil = now + peakHoldMs;
     }
     const liveDb = dbfs(peak ?? 0);
+    const hot = liveDb > upperTargetDb;
+    root.toggleAttribute('data-input-hot', hot);
+    if (peak === undefined) {
+      clearTimeout(flashTimer);
+      flashTimer = undefined;
+      root.removeAttribute('data-peak-flash');
+    } else if (hot && flashTimer === undefined && now >= nextFlashAt) {
+      nextFlashAt = now + flashIntervalMs;
+      root.setAttribute('data-peak-flash', '');
+      flashTimer = setTimeout(() => {
+        flashTimer = undefined;
+        root.removeAttribute('data-peak-flash');
+      }, flashDurationMs);
+    }
+
     const heldDb = dbfs(held);
     const clipped = held >= 1;
     const label = peak === undefined ? 'Waiting for audio' : clipped ? 'Clip · 0 dBFS'
