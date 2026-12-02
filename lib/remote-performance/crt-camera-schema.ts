@@ -11,27 +11,41 @@ const obsUrl = Schema.NonEmptyString.check(Schema.isMaxLength(2048), Schema.make
       && !url.username && !url.password && !url.search && !url.hash && !value.includes('#') && !value.includes('?');
   } catch { return false; }
 }));
-const camera = Schema.Struct({ id: cameraId, label: displayText, sourceName: displayText });
-
-export const CrtCameraProfileSchema = Schema.Struct({
+const visibleCamera = Schema.Struct({ id: cameraId, label: displayText });
+const profileFields = {
   url: obsUrl,
   passwordFile: Schema.NonEmptyString.check(Schema.isPattern(/^\//), Schema.isMaxLength(4096)),
   sceneCollection: displayText,
+};
+const cameraCount = Schema.isMinLength(2);
+const maxCameraCount = Schema.isMaxLength(16);
+const uniqueCameraIds = Schema.makeFilter<readonly (typeof visibleCamera.Type)[]>(cameras =>
+  new Set(cameras.map(entry => entry.id)).size === cameras.length || 'Camera IDs must be unique');
+
+const groupProfile = Schema.Struct({
+  ...profileFields,
+  mode: Schema.optionalKey(Schema.Never),
   group: displayText,
-  cameras: Schema.Array(camera).check(Schema.isMinLength(2), Schema.isMaxLength(16)).check(
-    Schema.makeFilter(cameras => new Set(cameras.map(entry => entry.id)).size === cameras.length || 'Camera IDs must be unique'),
+  cameras: Schema.Array(Schema.Struct({ ...visibleCamera.fields, sourceName: displayText })).check(
+    cameraCount, maxCameraCount, uniqueCameraIds,
     Schema.makeFilter(cameras => new Set(cameras.map(entry => entry.sourceName)).size === cameras.length || 'OBS input names must be unique'),
   ),
 });
+const programScenesProfile = Schema.Struct({
+  ...profileFields,
+  mode: Schema.Literal('program-scenes'),
+  group: Schema.optionalKey(Schema.Never),
+  cameras: Schema.Array(Schema.Struct({ ...visibleCamera.fields, sceneName: displayText })).check(
+    cameraCount, maxCameraCount, uniqueCameraIds,
+    Schema.makeFilter(cameras => new Set(cameras.map(entry => entry.sceneName)).size === cameras.length || 'OBS scene names must be unique'),
+  ),
+});
+export const CrtCameraProfileSchema = Schema.Union([groupProfile, programScenesProfile]);
 
 export const decodeCrtCameraSelection = Schema.decodeUnknownSync(Schema.Struct({ cameraId }), { onExcessProperty: 'error' });
 export type CrtCameraProfile = typeof CrtCameraProfileSchema.Type;
 export type CrtCameraId = typeof cameraId.Type;
-const visibleCamera = Schema.Struct({ id: cameraId, label: displayText });
-const visibleCameras = Schema.Array(visibleCamera).check(
-  Schema.isMinLength(2), Schema.isMaxLength(16),
-  Schema.makeFilter(cameras => new Set(cameras.map(entry => entry.id)).size === cameras.length),
-);
+const visibleCameras = Schema.Array(visibleCamera).check(cameraCount, maxCameraCount, uniqueCameraIds);
 const ready = Schema.Struct({ kind: Schema.Literal('ready'), cameras: visibleCameras, selectedId: Schema.NullOr(cameraId) })
   .check(Schema.makeFilter(snapshot => snapshot.selectedId === null || snapshot.cameras.some(entry => entry.id === snapshot.selectedId)));
 const offline = Schema.Struct({ kind: Schema.Literal('offline'), cameras: visibleCameras });

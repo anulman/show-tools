@@ -278,7 +278,7 @@ Keep art authoring and musical execution separate. A Figma held-pose animatic te
 
 ## Verify the remote practice instrument
 
-Run `node --import tsx --test lib/remote-performance/tests/crt-cameras.test.ts ui/practice/tests/remote-session.test.ts` for OBS authentication, cut confirmation, and client readback. In Hardware mode, check that the pads sit below the main controls on desktop and directly below the header at phone width. With both views open, select a camera on each and check that both show the camera OBS confirms.
+Run `node --import tsx --test lib/remote-performance/tests/crt-cameras.test.ts ui/practice/tests/remote-session.test.ts` for OBS authentication, cut confirmation, and client readback. In Hardware mode, check that the pads sit below the main controls on desktop and directly below the header at phone width. With both views open, select a camera on each and check that both show the camera OBS confirms. In Program scene mode, switch the camera from a second OBS WebSocket client and check that both Desk pages follow. Check that a break scene clears the camera pad selection.
 
 Stop and mushroom Panic share the reserved command slot and cancel older queued ordinary commands. Verify both under HTTP capacity pressure and verify that native Panic preserves its control event while canceling queued Starts. The native priority regression uses a stepped fake host with a long owner interval to fill the bounded queue before it drains.
 
