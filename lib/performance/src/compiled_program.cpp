@@ -1423,13 +1423,18 @@ int Program::gate_press(int button, double frame, bool) noexcept {
   query_frame_ = frame;
   return PF_OK;
 }
+double Program::playback_target(const Cue& cue) const noexcept {
+  if (cue.timing == 1) return cue.bar * beats_;
+  if (cue.timing == 2) return (cue.bar - 1 + cue.bar_offset) * beats_ + cue.execute;
+  return (cue.bar - 1) * beats_ + std::max(0., cue.cue);
+}
 int Program::press_selected(int found, double frame, double bpm, bool microphone, bool recovering) noexcept {
   int button = cues_[found].button;
   double now = position(frame, bpm);
   Cue& cue = cues_[found];
   if (cue.used || (pending_[found].cue == found && !pending_[found].automatic)) return PF_OK;
   if (recovering && prior_capture_loop(cue)) {
-    if (!select(cue.voice, cue.selection, false, PF_LOOP_MODE, true)) return PF_NO_SAMPLE;
+    if (!select(cue.voice, cue.selection, false, PF_LOOP_MODE, true, false, true)) return PF_NO_SAMPLE;
     cue.used = true;
     return PF_OK;
   }
@@ -1443,23 +1448,8 @@ int Program::press_selected(int found, double frame, double bpm, bool microphone
   }
   if (cue.kind == PF_COMMIT && active_capture_.take != cue.commit && !skips_missing_layer_commit(cue)) return PF_NO_RECORDING;
   if (cue.kind == PF_PLAY && cue.selection >= 0 && !selection_ready(cue.selection, cue.voice) && cue.group < 0) return PF_NO_SAMPLE;
-  double target = now;
-  if (cue.timing == 1) target = cue.bar * beats_;
-  if (cue.timing == 2) target = (cue.bar - 1 + cue.bar_offset) * beats_ + cue.execute;
-  if (cue.kind == PF_PLAY && cue.mode == PF_LOOP_MODE && cue.timing == 0 && cue.selection >= 0 && cue.bar >= start_) {
-    for (int member = 0; member < member_count_; ++member) if (members_[member].selection == cue.selection) {
-      const Take& take = takes_[members_[member].take];
-      const double measure = recovering ? cue.bar - 1 : std::floor(now / beats_);
-      bool starts_intro = false;
-      for (int window = 0; window < window_count_; ++window)
-        if (selection_windows_[window].selection == cue.selection && selection_windows_[window].repeat_begin >= 0) starts_intro = true;
-      if (starts_intro) break;
-      double origin = measure * beats_ + take.begin - std::floor(take.begin / beats_) * beats_;
-      if (cue.cue >= 0 && origin > (cue.bar - 1) * beats_ + cue.cue) origin -= beats_;
-      if (origin > now) target = origin;
-      break;
-    }
-  }
+  const bool grid_playback = cue.kind == PF_STOP || (cue.kind == PF_PLAY && cue.mode == PF_LOOP_MODE);
+  double target = cue.timing != 0 || grid_playback ? playback_target(cue) : now;
   if (target < now - epsilon) {
     if (!cue.recoverable() && cue.mode != PF_QUANTIZED_ONESHOT_MODE) return PF_CUE_LATE;
     target = now;
@@ -1571,7 +1561,7 @@ bool Program::start_intro_loop(Take& take, const SelectionWindow& window, bool c
   const uint32_t pickup_end = window.overlap_final_eighth ? uint32_t(window.finish[bank]) : 0;
   return take.playback[bank]->start_intro_loop(uint32_t(window.repeat_frame[bank]), uint32_t(window.cut[bank]), capture_handoff, pickup_end);
 }
-bool Program::select(int voice, int selection, bool automatic, int mode, bool retrigger, bool additive, bool resume_intro, bool layer_window_handoff) noexcept {
+bool Program::select(int voice, int selection, bool automatic, int mode, bool retrigger, bool additive, bool resume_intro, bool layer_window_handoff, const Cue* launch) noexcept {
   if (!selection_ready(selection, voice)) return false;
   if (automatic) for (int profile = 0; profile < PF_VOICE_PROFILES; ++profile) if (selection_profile(selection, profile) && suppressed_[profile]) return false;
   bool playing = false;
@@ -1627,10 +1617,15 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
     if (view && view->repeat_begin >= 0) clock.repeat_begin = view->repeat_begin;
     if (continue_warp && follow_grid) clock.phase = clock.wrap(prior_phase);
     const bool intro = view && view->repeat_begin >= 0;
-    if (restart && follow_grid && (resume_intro || !intro)) {
-      const double counts = layer_window_handoff ? 0. : query_position_ - take.begin;
+    if (restart && follow_grid && (launch || resume_intro || !intro)) {
+      double counts = layer_window_handoff ? 0. : query_position_ - take.begin;
+      if (launch) {
+        const double onset = playback_target(*launch);
+        const double source_offset = std::fmod(onset - first_count, beats_);
+        counts = (source_offset < 0 ? source_offset + beats_ : source_offset) + std::max(0., query_position_ - onset);
+      }
       const bool warped = follows_changed_tempo(take, take.latest, bpm_);
-      if (warped || intro) {
+      if (launch || warped || intro) {
         clock.phase = clock.wrap(counts);
         clock.warped = warped;
         const auto& grid = take.grid[take.latest];
@@ -1874,7 +1869,7 @@ int Program::execute(int id, double frame) noexcept {
       gated_[cue.button] = -1;
 
       if (cue.selection >= 0) {
-        if (!select(cue.voice, cue.selection, false, cue.mode, true)) return error_ = PF_NO_SAMPLE;
+        if (!select(cue.voice, cue.selection, false, cue.mode, true, false, false, false, &cue)) return error_ = PF_NO_SAMPLE;
       } else return error_ = PF_NO_SAMPLE;
       if (cue.mode == PF_HELD_MODE) { for (int other = 0; other < PF_CHANNELS; ++other) if (other != cue.button && held_[other] >= 0) release(other); held_[cue.button] = id; }
     }

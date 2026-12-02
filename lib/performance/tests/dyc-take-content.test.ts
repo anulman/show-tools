@@ -47,7 +47,7 @@ const auditions: readonly Audition[] = [
   { bar: 48, beat: .25, channel: 'L1', expected: marker(45, 0), label: 'Whistle plays section 1 on the first pass' },
   { bar: 49, beat: 2.25, channel: 'L1', expected: marker(46, 2), label: 'Whistle reaches section 2' },
   { bar: 51, beat: .25, channel: 'L1', expected: marker(46, 0), label: 'Whistle repeats section 2 instead of section 1' },
-  { bar: 69, beat: .25, channel: 'L1', expected: marker(44, 3.5), label: 'A later Whistle launch starts with the pickup again' },
+  { bar: 69, beat: .25, channel: 'L1', expected: marker(45, 0), label: 'A later Whistle launch on 1 enters at recorded 1' },
   { bar: 3, beat: 3.75, channel: 'R1', expected: marker(0, 3.5), label: 'Drums start on the recorded count-in pickup' },
   { bar: 4, beat: .25, channel: 'R1', expected: marker(1, 0), label: 'Drums play the opening section once' },
   { bar: 5, beat: .25, channel: 'R1', expected: marker(2, 0), label: 'Drums reach the repeat start' },
@@ -64,6 +64,9 @@ const auditions: readonly Audition[] = [
   { bar: 20, beat: 2.25, channel: 'R1', expected: marker(3, 2), label: 'drums retains its original take later in the arrangement' },
   { bar: 21, beat: .625, channel: 'L2', expected: marker(5, .5), label: 'Bing Bong retains its original take later in the arrangement' },
   { bar: 28, beat: .625, channel: 'R2', expected: marker(12, .5), label: 'the later 4 phrase selects the separate bar 12 version' },
+  { bar: 28, beat: 3.75, channel: 'R1', expected: 0, label: 'Drums stop at 4e before the restart' },
+  { bar: 28, beat: 3.9875, channel: 'R1', expected: 0, label: 'An early press cannot restart Drums before the downbeat' },
+  { bar: 29, beat: .125, channel: 'R1', expected: marker(1, 0), label: 'Drums restart on recorded 1 without replaying 4&' },
   { bar: 36, beat: .625, channel: 'R2', expected: marker(11, .5), label: 'the new written Cowbell play resumes its matching bar 11 version' },
   { bar: 44, beat: .625, channel: 'R2', expected: marker(12, .5), label: 'the written Cowbell phrase selects bar 12 before the later stop cue' },
   { bar: 93, beat: .625, channel: 'R2', expected: marker(82, .5), label: 'the later Cowbell play selects the new bar 82 version' },
@@ -83,7 +86,10 @@ for (const rate of [44100, 48000]) for (const countInBars of [1, 2]) for (const 
   const startCount = 1 + countInBars * 4;
   const at = (bar: number, beat: number) => Math.ceil((startCount + (bar - 1) * 4 + beat) * rate * 60 / song.chart.bpm);
   const presses = compiled.cues.filter(cue => !autoFinish || (cue.kind !== 'commit' && cue.kind !== 'commit-arm'))
-    .map(cue => ({ frame: cue.bar === 0 ? 1 : at(cue.bar, cue.cueBeat ?? 0) + 1, cue }))
+    .map(cue => {
+      const earlyDrumsRestart = cue.bar === 29 && cue.buttonId === 'R1' && countInBars === 2;
+      return { frame: cue.bar === 0 ? 1 : at(cue.bar, earlyDrumsRestart ? -.025 : cue.cueBeat ?? 0) + 1, cue };
+    })
     .sort((first, second) => first.frame - second.frame || CONTROL_IDS.indexOf(first.cue.buttonId) - CONTROL_IDS.indexOf(second.cue.buttonId));
   const checks = auditions.map(check => ({ ...check, frame: at(check.bar, check.beat) })).sort((a, b) => a.frame - b.frame);
   let frame = 0, nextPress = 0, nextCheck = 0;
@@ -189,7 +195,7 @@ test('stored pickup take keeps its ending while playback skips it and wraps at a
     const at = (count: number) => Math.ceil(count * rate / 3);
     renderUntil(at(1.25));
     engine.control({ id: 'L1' });
-    for (const [elapsed, expected] of [[.15, .05], [1.5, .1], [5.5, .2], [9.5, .3], [13.5, .2], [17.5, .3]]) {
+    for (const [elapsed, expected] of [[.15, .1], [1.5, .1], [5.5, .2], [9.5, .3], [13.5, .2], [17.5, .3]]) {
       const actual = renderUntil(at(5 + elapsed));
       assert(actual !== undefined && Math.abs(actual - expected) < 1e-5, `count ${elapsed}: expected ${expected}, read ${actual}`);
     }
