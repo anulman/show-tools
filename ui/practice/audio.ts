@@ -231,7 +231,12 @@ export class PracticeAudio {
   }
 
   snapshot(): PracticeState {
-    return { ...this.latest, microphone: this.microphone || false, error: this.error,
+    let inputPeak: number | undefined;
+    if (this.microphone && !this.disposed && this.latest.inputPeak !== undefined && this.tracker.context.state === 'running') {
+      const track = this.tracker.microphoneStream?.getAudioTracks()[0];
+      if (track?.readyState === 'live' && track.enabled && !track.muted) inputPeak = this.latest.inputPeak;
+    }
+    return { ...this.latest, microphone: this.microphone || false, error: this.error, inputPeak,
       lifecycle: this.tracker.lifecycle, chart: this.chartMetadata };
   }
   get inputScope() { return this.sessionId; }

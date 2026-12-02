@@ -29,6 +29,7 @@
 #include <sys/prctl.h>
 #endif
 #include <limits>
+#include <optional>
 
 using namespace native_host;
 namespace {
@@ -46,6 +47,7 @@ bool send_frame(int fd,uint16_t tag,uint32_t sequence,const Bytes& payload) { ui
 struct Observation {
   uint64_t revision=0, run=0;
   uint32_t demo=0, audition=0;
+  std::optional<double> input_peak;
   std::array<double,PF_FIELDS> state{};
   std::array<double,PF_CHANNELS*PF_CHANNEL_FIELDS> channels{};
   std::array<double,PF_VOICE_PROFILES*PF_VOICE_FIELDS> voices{};
@@ -74,7 +76,11 @@ void observe(Instrument& instrument,Observation& out,uint64_t revision) {
 struct Presentation { Bytes manifest; std::array<uint8_t,32> digest{}; };
 Bytes snapshot(const Observation& state,const Presentation& presentation) {
   Bytes out; out.reserve(22000+presentation.manifest.size()); put64(out,state.revision); put64(out,state.run); put32(out,uint32_t(presentation.manifest.size())); out.insert(out.end(),presentation.manifest.begin(),presentation.manifest.end()); out.insert(out.end(),presentation.digest.begin(),presentation.digest.end());
-  array(out,state.state); array(out,state.channels); array(out,state.voices); array(out,state.effects); array(out,state.live); array(out,state.takes); array(out,state.tempo); array(out,state.lights); array(out,state.tuner); array(out,state.inputs); if(state.demo || state.audition) { put32(out,state.demo); if(state.audition)put32(out,state.audition); } return out;
+  array(out,state.state); array(out,state.channels); array(out,state.voices); array(out,state.effects); array(out,state.live); array(out,state.takes); array(out,state.tempo); array(out,state.lights); array(out,state.tuner); array(out,state.inputs);
+  if(state.demo || state.audition || state.input_peak) put32(out,state.demo);
+  if(state.audition || state.input_peak) put32(out,state.audition);
+  if(state.input_peak) put_double(out,*state.input_peak);
+  return out;
 }
 int64_t discard(void*,const float*,uint32_t frames) { return frames; }
 }
@@ -236,10 +242,17 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
 #endif
   std::vector<float> input(block,input_level);
   uint64_t revision=0, run=0; unsigned tick=0;
+  std::optional<double> capture_peak, input_peak;
   auto publish=[&](Observation& obs) {
     observe(instrument,obs,revision); obs.run=run;
     if(demo.available())obs.demo=uint32_t(demo.state())+1;
     if(instrument.supports_audition())obs.audition=uint32_t(instrument.audition_profile()+2);
+    if(instrument.audio_needed() && !shared.device_failed.load(std::memory_order_relaxed)) {
+      obs.input_peak=input_peak;
+    } else {
+      capture_peak.reset();
+      input_peak.reset();
+    }
   };
   auto drain=[&] {
     if(!instrument.engine())return;
@@ -254,6 +267,11 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
       pf_input_is_panic(instrument.engine(),uint32_t(a[0]),a[1],a[2],a[3],uint32_t(a[4]),a[5])==1;
   };
   auto render=[&](uint32_t frames) {
+    if(!stepped) {
+      double peak=capture_peak.value_or(0);
+      for(uint32_t i=0;i<frames;++i) if(std::isfinite(input[i])) peak=std::max(peak,double(std::abs(input[i])));
+      capture_peak=std::min(1.0,peak);
+    }
     const auto previous=instrument.lifecycle();
     const auto result=instrument.render(input.data(),frames);
     if(result==0)demo.submit(instrument.mix()->song_mix(),instrument.mix()->song_frames());
@@ -465,7 +483,16 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
       ++revision; Observation state; publish(state); state.demo=uint32_t(current_demo)+1;
       if(shared.observations.push(state))demo_state=current_demo;
     }
-    if(++tick==10) { tick=0; if(!stepped && instrument.engine()) { ++revision; Observation state; publish(state); shared.observations.push(state); } }
+    if(++tick==10) {
+      tick=0;
+      if(!stepped && instrument.engine()) {
+        input_peak=capture_peak;
+        ++revision;
+        Observation state;
+        publish(state);
+        if(shared.observations.push(state)) capture_peak.reset();
+      }
+    }
 #ifdef NATIVE_ALSA_HOST
     if(shared.device_failed.load() || (!instrument.audio_needed() && !instrument.pending())) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 #else

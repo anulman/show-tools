@@ -27,6 +27,9 @@ type PracticeMessage = { id: number } & (
 
 export class PracticeProcessor extends PerformanceProcessor {
   peripheralLights = false;
+  private meterMicrophone = false;
+  private capturePeak?: number;
+  private inputPeak?: number;
   private readonly inputProducers = new Map<InputAttachArgs['kind'], { producer: number; session: number; bindingGeneration: number }>();
   private inputAttach(args: InputAttachArgs) {
     const routing = this.native.inputRouting();
@@ -57,8 +60,24 @@ export class PracticeProcessor extends PerformanceProcessor {
     this.inputProducers.delete(args.kind);
   }
   nativeMode() { return 2; }
-  practiceState() { return this.native.state(); }
-  performanceState() { return { ...super.performanceState(), practice: this.native.state(), takeAudioToken: this.native.takeAudioToken(), tuner: this.native.tunerState(), tuningBank: this.native.tuningBankState() }; }
+  process(inputs: Float32Array[][], outputs: Float32Array[][]) {
+    const input = inputs[0]?.[0];
+    if (!this.disposed && this.meterMicrophone && input?.length) {
+      let peak = this.capturePeak ?? 0;
+      for (let index = 0; index < input.length; index++) {
+        const sample = input[index];
+        if (Number.isFinite(sample)) peak = Math.max(peak, Math.abs(sample));
+      }
+      this.capturePeak = Math.min(1, peak);
+    }
+    return super.process(inputs, outputs);
+  }
+  practiceState() {
+    const state = this.native.state();
+    if (this.inputPeak !== undefined) state.inputPeak = this.inputPeak;
+    return state;
+  }
+  performanceState() { return { ...super.performanceState(), practice: this.practiceState(), takeAudioToken: this.native.takeAudioToken(), tuner: this.native.tunerState(), tuningBank: this.native.tuningBankState() }; }
   publishNativeEvents() {
     if (this.peripheralLights) this.performancePort?.postMessage({ lights: Array.from(this.native.lightOutput()) });
     for (const event of this.native.events()) {
@@ -66,8 +85,13 @@ export class PracticeProcessor extends PerformanceProcessor {
       this.performancePort?.postMessage({ event, contextFrame, state: this.performanceState() });
     }
   }
-  command(message: PracticeMessage) {
+  command(message: PracticeMessage | { id: number; command: 'state' }) {
     const { id, command } = message;
+    if (command === 'state') {
+      this.inputPeak = this.capturePeak;
+      this.capturePeak = undefined;
+      return super.command(message);
+    }
     if (!command?.startsWith('practice.')) return super.command(message);
     try {
       if (this.disposed) throw new Error('Practice audio is disposed');
@@ -96,7 +120,14 @@ export class PracticeProcessor extends PerformanceProcessor {
         case 'practice.select': this.native.selectChannel(message.payload.channelId); break;
         case 'practice.automatic': this.native.setAutomatic(message.payload.enabled); break;
         case 'practice.click': this.native.setClick(message.payload.enabled); break;
-        case 'practice.microphone': this.native.setMicrophone(message.payload.enabled); break;
+        case 'practice.microphone':
+          this.native.setMicrophone(message.payload.enabled);
+          this.meterMicrophone = message.payload.enabled;
+          if (!this.meterMicrophone) {
+            this.capturePeak = undefined;
+            this.inputPeak = undefined;
+          }
+          break;
         default: { const exhaustive: never = message; throw new Error(`Unknown practice command ${String(exhaustive)}`); }
       }
       this.publishNativeEvents();

@@ -420,6 +420,29 @@ for (const [action, method] of [['stopPractice', 'stop'], ['panic', 'control']])
   });
 }
 
+test('live peaks stop when the microphone path becomes unavailable', () => {
+  const track = { readyState: 'live', enabled: true, muted: false };
+  const context = { state: 'running' };
+  const tracker = { context, microphoneStream: { getAudioTracks: () => [track] } };
+  const audio = Object.assign(Object.create(PracticeAudio.prototype), {
+    microphone: true, disposed: false, tracker, latest: { inputPeak: 0 },
+  });
+  assert.equal(audio.snapshot().inputPeak, 0);
+  audio.latest.inputPeak = .5;
+  assert.equal(audio.snapshot().inputPeak, .5);
+  track.muted = true;
+  assert.equal(audio.snapshot().inputPeak, undefined);
+  track.muted = false;
+  track.enabled = false;
+  assert.equal(audio.snapshot().inputPeak, undefined);
+  track.enabled = true;
+  context.state = 'suspended';
+  assert.equal(audio.snapshot().inputPeak, undefined);
+  context.state = 'running';
+  tracker.microphoneStream = null;
+  assert.equal(audio.snapshot().inputPeak, undefined);
+});
+
 test('microphone tracks release before a failed worklet notification settles', async () => {
   const waiting = deferred();
   let released = false;

@@ -789,6 +789,22 @@ test('unsupported effects capture is a rejected command while live processing co
   t.dispose();
 });
 
+test('the input meter retains the loudest raw microphone sample between polls', () => {
+  const t = new Harness();
+  const input = new Float32Array(256).fill(.125);
+  input[11] = -.75;
+  t.render(input.length, { input });
+  assert.equal(t.state().inputPeak, undefined, 'the capture meter stays inactive until the microphone is enabled');
+  t.command('practice.microphone', { enabled: true });
+  t.render(input.length, { input });
+  assert.equal(t.state().inputPeak, .75, 'a peak in the first block survives a quieter block');
+  t.render(input.length, { input: new Float32Array(input.length) });
+  assert.equal(t.state().inputPeak, 0, 'active silence is a measurement');
+  t.render(input.length, { input });
+  t.command('practice.microphone', { enabled: false });
+  assert.equal(t.state().inputPeak, undefined, 'disconnect clears an unpublished peak');
+});
+
 test('native Stop, Panic, microphone loss and nonloop end gate both live channels without stale restart', () => {
   for (const stop of ['stop', 'panic', 'microphone-loss', 'performance-stop-all']) {
     const t = new Harness({ countInBars: 0, liveEffects: [slapback], microphone: true });
