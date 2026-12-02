@@ -2,8 +2,8 @@ const floorDb = -60;
 const peakHoldMs = 1000;
 const nearClipPeak = 0.999;
 const upperTargetDb = -6;
-const flashDurationMs = 320;
-const flashIntervalMs = 1250;
+const flashDurationMs = 1200;
+const flashIntervalMs = 2000;
 
 function dbfs(peak: number): number {
   return Math.max(floorDb, Math.min(0, 20 * Math.log10(peak)));

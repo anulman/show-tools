@@ -242,11 +242,11 @@
     inset: 0;
     z-index: 10;
     pointer-events: none;
-    background: rgb(225 31 29 / 30%);
-    animation: mic-peak-flash 320ms ease-out both;
+    background: rgb(255 0 24 / 78%);
+    animation: mic-peak-flash 1200ms ease-out both;
   }
   @keyframes mic-peak-flash {
-    from { opacity: 1; }
+    0%, 75% { opacity: 1; }
     to { opacity: 0; }
   }
 }
@@ -257,6 +257,7 @@
     inset: 0;
     z-index: 10;
     pointer-events: none;
-    border: 5px solid #d61919;
+    border: 16px solid #ff0018;
+    background: rgb(255 0 24 / 20%);
   }
 }
