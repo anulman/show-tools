@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import type { CrtCameraId, CrtCameraProfile, OfflineCrtCameras, ReadyCrtCameras } from './crt-camera-schema.js';
-import { ObsCrtConnection, ObsCrtError } from './obs-crt-connection.js';
+import { ObsCrtConnection, ObsCrtError, obsSceneUuid, type ObsCrtRequest } from './obs-crt-connection.js';
 
 const collection = Schema.decodeUnknownSync(Schema.Struct({ currentSceneCollectionName: Schema.String }));
 const sceneItem = Schema.Struct({
@@ -12,6 +12,15 @@ const sceneItem = Schema.Struct({
 });
 const group = Schema.decodeUnknownSync(Schema.Struct({ sceneItems: Schema.Array(sceneItem) }));
 type ManagedInput = { id: CrtCameraId; item: typeof sceneItem.Type };
+type GroupProfile = Extract<CrtCameraProfile, { group: string }>;
+type ProgramScenesProfile = Extract<CrtCameraProfile, { mode: 'program-scenes' }>;
+
+const obsScene = Schema.Struct({ sceneName: Schema.NonEmptyString, sceneUuid: obsSceneUuid });
+const sceneList = Schema.decodeUnknownSync(Schema.Struct({
+  scenes: Schema.Array(obsScene),
+  currentProgramSceneName: Schema.NonEmptyString,
+  currentProgramSceneUuid: obsSceneUuid,
+}));
 
 const MAX_PENDING_CUTS = 2;
 const OPERATION_TIMEOUT_MS = 3500;
@@ -72,56 +81,102 @@ export class CrtCameras {
       const disconnected = this.connection?.disconnected;
       if (disconnected && (!disconnected.mayReconnect || performance.now() < this.retryAt)) throw disconnected;
       if (!this.connection || disconnected) this.connection = new ObsCrtConnection(this.profile.url, this.password);
-      const sceneName = this.profile.group;
-      const snapshot = await this.connection.run(deadline, async request => {
-        const checkCollection = async () => {
-          const value = collection(await request({ requestType: 'GetSceneCollectionList' }));
-          if (value.currentSceneCollectionName !== this.profile.sceneCollection)
-            throw new ObsCrtError('The configured OBS scene collection is inactive');
-        };
-        const readGroup = async () => {
-          await checkCollection();
-          const { sceneItems } = group(await request({ requestType: 'GetGroupSceneItemList', requestData: { sceneName } }));
-          await checkCollection();
-          return this.managedInputs(sceneItems);
-        };
-        const setEnabled = (item: typeof sceneItem.Type, sceneItemEnabled: boolean) => request({
-          requestType: 'SetSceneItemEnabled', requestData: { sceneName, sceneItemId: item.sceneItemId, sceneItemEnabled },
-        });
-        let inputs = await readGroup();
-        const fallbackId = this.profile.cameras[0].id;
-        const shouldEnable = (id: CrtCameraId) => id === selected || id === fallbackId;
-        const confirmed = () => inputs.every(({ id, item }) => item.sceneItemEnabled === shouldEnable(id));
-        if (selected !== undefined && !confirmed()) {
-          const target = inputs.find(input => input.id === selected);
-          if (!target) throw new ObsCrtError('The CRT camera input is missing');
-          const [fallback] = inputs;
-          if (!target.item.sceneItemEnabled) await setEnabled(target.item, true);
-          if (selected !== fallbackId && !fallback.item.sceneItemEnabled) await setEnabled(fallback.item, true);
-          if (!target.item.sceneItemEnabled || !fallback.item.sceneItemEnabled) inputs = await readGroup();
-          if (inputs.some(({ id, item }) => shouldEnable(id) && !item.sceneItemEnabled))
-            throw new ObsCrtError('OBS did not confirm the target and fallback cameras were enabled');
-
-          for (const { id, item } of inputs) {
-            if (!shouldEnable(id) && item.sceneItemEnabled) await setEnabled(item, false);
-          }
-          inputs = await readGroup();
-          if (!confirmed()) throw new ObsCrtError('OBS did not confirm the CRT camera cut');
-        }
-        return { kind: 'ready', cameras: this.offline.cameras, selectedId: this.selectedId(inputs) } satisfies ReadyCrtCameras;
-      });
-      return { kind: 'applied', snapshot };
+      const profile = this.profile;
+      const selectedId = await this.connection.run(deadline, request => profile.mode === 'program-scenes'
+        ? this.runProgramScenes({ profile, request, selected })
+        : this.runGroup({ profile, request, selected }));
+      return { kind: 'applied', snapshot: { kind: 'ready', cameras: this.offline.cameras, selectedId } };
     } catch (error) {
       if (this.connection?.closed && performance.now() >= this.retryAt) this.retryAt = performance.now() + RECONNECT_DELAY_MS;
-      return { kind: 'unavailable', snapshot: this.offline, error: error instanceof ObsCrtError ? error.message : 'Cannot read the configured OBS camera group' };
+      const target = this.profile.mode === 'program-scenes' ? 'Program scenes' : 'camera group';
+      return { kind: 'unavailable', snapshot: this.offline, error: error instanceof ObsCrtError ? error.message : 'Cannot read the configured OBS ' + target };
     }
   }
 
-  private managedInputs(items: readonly (typeof sceneItem.Type)[]): ManagedInput[] {
+  private async checkCollection(request: ObsCrtRequest) {
+    const value = collection(await request({ requestType: 'GetSceneCollectionList' }));
+    if (value.currentSceneCollectionName !== this.profile.sceneCollection)
+      throw new ObsCrtError('The configured OBS scene collection is inactive');
+  }
+
+  private async runProgramScenes({ profile, request, selected }: {
+    profile: ProgramScenesProfile; request: ObsCrtRequest; selected: CrtCameraId | undefined;
+  }): Promise<CrtCameraId | null> {
+    const readProgram = async () => {
+      await this.checkCollection(request);
+      // Omitting canvasUuid selects the main canvas, where OBS publishes Program.
+      const { scenes, currentProgramSceneName, currentProgramSceneUuid } = sceneList(await request({ requestType: 'GetSceneList' }));
+      await this.checkCollection(request);
+      const byName = new Map(scenes.map(scene => [scene.sceneName, scene]));
+      if (byName.size !== scenes.length || new Set(scenes.map(scene => scene.sceneUuid.toLowerCase())).size !== scenes.length)
+        throw new ObsCrtError('OBS returned duplicate main canvas scene names or UUIDs');
+      const program = byName.get(currentProgramSceneName);
+      if (program?.sceneUuid !== currentProgramSceneUuid)
+        throw new ObsCrtError('OBS could not identify the current Program scene');
+      const allowed = profile.cameras.map(({ id, sceneName }) => {
+        const scene = byName.get(sceneName);
+        if (!scene) throw new ObsCrtError('Each configured CRT camera must match one OBS main canvas scene');
+        return { id, sceneUuid: scene.sceneUuid };
+      });
+      return { allowed, programUuid: program.sceneUuid };
+    };
+
+    let { allowed, programUuid } = await readProgram();
+    if (selected !== undefined) {
+      const target = allowed.find(camera => camera.id === selected);
+      if (!target) throw new ObsCrtError('The CRT camera Program scene is missing');
+      if (target.sceneUuid !== programUuid) {
+        await request({ requestType: 'SetCurrentProgramScene', requestData: { sceneUuid: target.sceneUuid } });
+        ({ allowed, programUuid } = await readProgram());
+        if (programUuid !== target.sceneUuid || !allowed.some(camera => camera.id === selected && camera.sceneUuid === programUuid))
+          throw new ObsCrtError('OBS did not confirm the CRT camera Program cut');
+      }
+    }
+    return allowed.find(camera => camera.sceneUuid === programUuid)?.id ?? null;
+  }
+
+  private async runGroup({ profile, request, selected }: {
+    profile: GroupProfile; request: ObsCrtRequest; selected: CrtCameraId | undefined;
+  }): Promise<CrtCameraId | null> {
+    const sceneName = profile.group;
+    const readGroup = async () => {
+      await this.checkCollection(request);
+      const { sceneItems } = group(await request({ requestType: 'GetGroupSceneItemList', requestData: { sceneName } }));
+      await this.checkCollection(request);
+      return this.managedInputs(profile, sceneItems);
+    };
+    const setEnabled = (item: typeof sceneItem.Type, sceneItemEnabled: boolean) => request({
+      requestType: 'SetSceneItemEnabled', requestData: { sceneName, sceneItemId: item.sceneItemId, sceneItemEnabled },
+    });
+    let inputs = await readGroup();
+    const fallbackId = profile.cameras[0].id;
+    const shouldEnable = (id: CrtCameraId) => id === selected || id === fallbackId;
+    const confirmed = () => inputs.every(({ id, item }) => item.sceneItemEnabled === shouldEnable(id));
+    if (selected !== undefined && !confirmed()) {
+      const target = inputs.find(input => input.id === selected);
+      if (!target) throw new ObsCrtError('The CRT camera input is missing');
+      const [fallback] = inputs;
+      if (!target.item.sceneItemEnabled) await setEnabled(target.item, true);
+      if (selected !== fallbackId && !fallback.item.sceneItemEnabled) await setEnabled(fallback.item, true);
+      if (!target.item.sceneItemEnabled || !fallback.item.sceneItemEnabled) inputs = await readGroup();
+      if (inputs.some(({ id, item }) => shouldEnable(id) && !item.sceneItemEnabled))
+        throw new ObsCrtError('OBS did not confirm the target and fallback cameras were enabled');
+
+      for (const { id, item } of inputs) {
+        if (!shouldEnable(id) && item.sceneItemEnabled) await setEnabled(item, false);
+      }
+      inputs = await readGroup();
+      if (!confirmed()) throw new ObsCrtError('OBS did not confirm the CRT camera cut');
+    }
+    return inputs.filter(input => input.item.sceneItemEnabled)
+      .sort((a, b) => b.item.sceneItemIndex - a.item.sceneItemIndex)[0]?.id ?? null;
+  }
+
+  private managedInputs(profile: GroupProfile, items: readonly (typeof sceneItem.Type)[]): ManagedInput[] {
     if (new Set(items.map(item => item.sceneItemId)).size !== items.length ||
       new Set(items.map(item => item.sceneItemIndex)).size !== items.length)
       throw new ObsCrtError('The OBS camera group returned duplicate item IDs or positions');
-    const inputs = this.profile.cameras.map(camera => {
+    const inputs = profile.cameras.map(camera => {
       const matches = items.filter(item => item.sourceName === camera.sourceName);
       const [item] = matches;
       if (matches.length !== 1 || !item?.inputKind) throw new ObsCrtError('Each configured CRT camera must match one OBS group input');
@@ -131,10 +186,5 @@ export class CrtCameras {
     if (overlays.some(input => input.item.sceneItemIndex < fallback.item.sceneItemIndex))
       throw new ObsCrtError('The first configured CRT camera must be the bottom managed OBS input');
     return inputs;
-  }
-
-  private selectedId(inputs: ManagedInput[]): CrtCameraId | null {
-    return inputs.filter(input => input.item.sceneItemEnabled)
-      .sort((a, b) => b.item.sceneItemIndex - a.item.sceneItemIndex)[0]?.id ?? null;
   }
 }

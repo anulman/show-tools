@@ -23,7 +23,17 @@ const allowlist = [
 ];
 const cameras = allowlist.map(({ id, label }) => ({ id, label }));
 const readProfile = Schema.decodeUnknownSync(CrtCameraProfileSchema, { onExcessProperty: 'error' });
-const settings = { passwordFile: '/private/secret', sceneCollection: 'Performance', group: 'CRT Cameras', cameras: allowlist };
+const connectionSettings = { passwordFile: '/private/secret', sceneCollection: 'Performance' };
+const settings = { ...connectionSettings, group: 'CRT Cameras', cameras: allowlist };
+const programSettings = {
+  ...connectionSettings,
+  mode: 'program-scenes',
+  cameras: [
+    { ...cameras[0], sceneName: 'CRT Wide' },
+    { ...cameras[1], sceneName: 'CRT Close' },
+    { ...cameras[2], sceneName: 'CRT Side' },
+  ],
+};
 
 const decodeRequest = Schema.decodeUnknownSync(Schema.Struct({
   op: Schema.Int,
@@ -35,7 +45,11 @@ const decodeToggle = Schema.decodeUnknownSync(Schema.Struct({
 type Item = { sceneItemId: number; sceneItemIndex: number; sceneItemEnabled: boolean; sourceName: string; inputKind: string | null };
 type Toggle = { item: Item; enabled: boolean; respond(accepted?: boolean): void; socket: NodeWS.WebSocket };
 
-async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true } = {}) {
+const decodeSetProgram = Schema.decodeUnknownSync(Schema.Struct({ sceneUuid: Schema.String }), { onExcessProperty: 'error' });
+type ProgramScene = { sceneName: string; sceneUuid: string };
+type ProgramCut = { scene: ProgramScene; respond(accepted?: boolean): void };
+
+async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true, mode = 'group' } = {}) {
   const server = new NodeWS.WebSocketServer({ port: 0, host: '127.0.0.1' });
   t.after(async () => {
     for (const socket of server.clients) socket.terminate();
@@ -47,9 +61,21 @@ async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true
     input(7, 0, 'Capture A', true), input(11, 1, 'Capture B', false), input(15, 2, 'Capture C', false),
     { sceneItemId: 19, sceneItemIndex: 3, sourceName: 'Unmanaged graphic', sceneItemEnabled: true, inputKind: 'image_source' },
   ];
+  const scenes = [...programSettings.cameras.map(camera => camera.sceneName), 'Opening cue'].map((sceneName, index) => ({
+    sceneName, sceneUuid: 'b1c5a938-4572-4a84-9bac-00000000000' + (index + 1),
+  }));
   const obs = {
     collection: 'Performance', connections: 0, requests: new Array<string>(), writes: new Array<[number, boolean]>(), items,
+    scenes, program: scenes[0], preview: scenes[1], programWrites: new Array<string>(),
     onToggle: ({ item, enabled, respond }: Toggle) => { item.sceneItemEnabled = enabled; respond(); },
+    onSetProgram: ({ scene, respond }: ProgramCut) => {
+      obs.setExternalProgram(scene);
+      respond();
+    },
+    setExternalProgram: (scene: ProgramScene) => {
+      obs.program = scene;
+      obs.event('CurrentProgramSceneChanged');
+    },
     event: (eventType: string) => {
       for (const socket of server.clients) socket.send(JSON.stringify({ op: 5, d: { eventType } }));
     },
@@ -83,16 +109,39 @@ async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true
           respond({ currentSceneCollectionName: obs.collection, sceneCollections: ['Performance', 'Other'] });
           break;
         case 'GetGroupSceneItemList':
+          assert.equal(mode, 'group');
           assert.deepEqual(requestData, { sceneName: 'CRT Cameras' });
           respond({ sceneItems: items });
           break;
         case 'SetSceneItemEnabled': {
+          assert.equal(mode, 'group');
           const { sceneName, sceneItemId, sceneItemEnabled } = decodeToggle(requestData);
           assert.equal(sceneName, 'CRT Cameras');
           const item = items.find(candidate => candidate.sceneItemId === sceneItemId);
           assert(item);
           obs.writes.push([sceneItemId, sceneItemEnabled]);
           obs.onToggle({ item, enabled: sceneItemEnabled, respond: accepted => respond(undefined, accepted), socket });
+          break;
+        }
+        case 'GetSceneList':
+          assert.equal(mode, 'program-scenes');
+          assert.equal(requestData, undefined);
+          respond({
+            scenes,
+            currentProgramSceneName: obs.program.sceneName,
+            currentProgramSceneUuid: obs.program.sceneUuid,
+            currentPreviewSceneName: obs.preview.sceneName,
+            currentPreviewSceneUuid: obs.preview.sceneUuid,
+          });
+          break;
+        case 'SetCurrentProgramScene': {
+          assert.equal(mode, 'program-scenes');
+          const { sceneUuid } = decodeSetProgram(requestData);
+          const scene = scenes.find(candidate => candidate.sceneUuid === sceneUuid);
+          assert(scene);
+          assert(programSettings.cameras.some(camera => camera.sceneName === scene.sceneName));
+          obs.programWrites.push(sceneUuid);
+          obs.onSetProgram({ scene, respond: accepted => respond(undefined, accepted) });
           break;
         }
         default: assert.fail('Unscoped OBS request ' + requestType);
@@ -308,6 +357,86 @@ test('refuses OBS without password authentication and bounds a silent handshake'
   assert.deepEqual(silent.obs.requests, []);
 });
 
+test('the Desk and external controllers share Program, including noncamera cues', async t => {
+  const { obs, url } = await fakeObs(t, { mode: 'program-scenes' });
+  const api = await desk(t, new CrtCameras(readProfile({ ...programSettings, url }), password));
+  const [wide, close, side, cue] = obs.scenes;
+  assert.equal((await api.select('opening')).status, 400);
+  assert.equal((await api.send(cameraPath, {
+    method: 'POST', body: JSON.stringify({ cameraId: 'close', sceneUuid: cue.sceneUuid }),
+  })).status, 400);
+  assert.equal(obs.connections, 0);
+
+  assert.equal(obs.preview.sceneName, close.sceneName);
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: 'wide' });
+  obs.setExternalProgram(side);
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: 'side' });
+  obs.setExternalProgram(cue);
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: null });
+  assert.deepEqual(obs.programWrites, []);
+  assert.equal(obs.program, cue);
+
+  const response = await api.select('close');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { kind: 'ready', cameras, selectedId: 'close' });
+  assert.equal(obs.program, close);
+  assert.equal((await api.select('close')).status, 200);
+  assert.deepEqual(obs.programWrites, [close.sceneUuid]);
+
+  obs.setExternalProgram(wide);
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: 'wide' });
+  assert.deepEqual(obs.programWrites, [close.sceneUuid]);
+});
+
+test('refuses Program cuts outside the active collection or with ambiguous main canvas scene identities', async t => {
+  const { obs, url } = await fakeObs(t, { mode: 'program-scenes' });
+  const api = await desk(t, new CrtCameras(readProfile({ ...programSettings, url }), password));
+  const [wide, close] = obs.scenes;
+  obs.collection = 'Other';
+  assert.equal((await api.select('close')).status, 503);
+  assert.deepEqual(obs.requests, ['GetSceneCollectionList']);
+  obs.collection = 'Performance';
+
+  obs.scenes.push({ ...close, sceneUuid: 'b1c5a938-4572-4a84-9bac-000000000005' });
+  assert.equal((await api.select('close')).status, 503);
+  obs.scenes.pop();
+  obs.scenes.push({ sceneName: 'Different name', sceneUuid: close.sceneUuid.toUpperCase() });
+  assert.equal((await api.select('close')).status, 503);
+  obs.scenes.pop();
+  obs.scenes[1] = { ...close, sceneName: close.sceneName.toLowerCase() };
+  assert.equal((await api.select('close')).status, 503);
+  obs.scenes[1] = close;
+  obs.program = { ...wide, sceneUuid: close.sceneUuid };
+  assert.equal((await api.select('close')).status, 503);
+
+  assert.deepEqual(await api.read(), { kind: 'offline', cameras });
+  assert.deepEqual(obs.programWrites, []);
+});
+
+test('requires observed Program after a cut and never replays an uncertain mutation', async t => {
+  const { obs, url } = await fakeObs(t, { mode: 'program-scenes' });
+  const api = await desk(t, new CrtCameras(readProfile({ ...programSettings, url }), password));
+  const [, close, side, cue] = obs.scenes;
+  obs.onSetProgram = ({ respond }) => {
+    obs.setExternalProgram(cue);
+    respond();
+  };
+  const unconfirmed = await api.select('close');
+  assert.equal(unconfirmed.status, 503);
+  assert.deepEqual(await unconfirmed.json(), {
+    error: 'OBS did not confirm the CRT camera Program cut', snapshot: { kind: 'offline', cameras },
+  });
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: null });
+  obs.onSetProgram = ({ scene }) => obs.setExternalProgram(scene);
+  assert.equal((await api.select('side')).status, 503);
+  assert.deepEqual(obs.programWrites, [close.sceneUuid, side.sceneUuid]);
+
+  await setTimeout(1100);
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: 'side' });
+  assert.deepEqual(obs.programWrites, [close.sceneUuid, side.sceneUuid]);
+  assert.equal(obs.connections, 2);
+});
+
 test('validates the private camera profile defensively', () => {
   const url = 'wss://obs.example/endpoint';
   assert.doesNotThrow(() => readProfile({ ...settings, url }));
@@ -318,4 +447,13 @@ test('validates the private camera profile defensively', () => {
   assert.throws(() => readProfile({ ...settings, url, passwordFile: 'relative.txt' }));
   assert.throws(() => readProfile({ ...settings, url, cameras: [allowlist[0], { ...allowlist[1], id: 'wide' }] }));
   assert.throws(() => readProfile({ ...settings, url, cameras: [allowlist[0], { ...allowlist[1], sourceName: 'Capture A' }] }));
+  assert.doesNotThrow(() => readProfile({ ...programSettings, url }));
+  assert.throws(() => readProfile({ ...settings, url, mode: 'program-scenes' }));
+  assert.throws(() => readProfile({ ...settings, url, mode: 'unknown' }));
+  assert.throws(() => readProfile({ ...programSettings, url, group: 'CRT Cameras' }));
+  assert.throws(() => readProfile({ ...programSettings, url, cameras: allowlist }));
+  const [wide, close] = programSettings.cameras;
+  assert.throws(() => readProfile({ ...programSettings, url, cameras: [wide, { ...close, sourceName: 'Capture B' }] }));
+  assert.throws(() => readProfile({ ...programSettings, url, cameras: [wide, { ...close, id: wide.id }] }));
+  assert.throws(() => readProfile({ ...programSettings, url, cameras: [wide, { ...close, sceneName: wide.sceneName }] }));
 });

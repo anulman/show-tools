@@ -36,8 +36,12 @@ const CONFIGURATION_EVENTS = new Set([
 const MAX_MESSAGE_BYTES = 128 * 1024;
 const IO_TIMEOUT_MS = 1500;
 
+export const obsSceneUuid = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('ObsSceneUuid'));
+
 type Request =
   | { requestType: 'GetSceneCollectionList' }
+  | { requestType: 'GetSceneList' }
+  | { requestType: 'SetCurrentProgramScene'; requestData: { sceneUuid: typeof obsSceneUuid.Type } }
   | { requestType: 'GetGroupSceneItemList'; requestData: { sceneName: string } }
   | { requestType: 'SetSceneItemEnabled'; requestData: { sceneName: string; sceneItemId: number; sceneItemEnabled: boolean } };
 type Pending = {
@@ -45,7 +49,7 @@ type Pending = {
   type: Request['requestType'];
   complete(error: ObsCrtError | null, data?: unknown): void;
 };
-type Operation = (request: Request) => Promise<unknown>;
+export type ObsCrtRequest = (request: Request) => Promise<unknown>;
 
 export class ObsCrtError extends Error {
   constructor(message: string, readonly mayReconnect = true) { super(message); }
@@ -134,7 +138,7 @@ export class ObsCrtConnection {
     this.socket.close();
   }
 
-  async run<T>(deadline: number, operation: (request: Operation) => Promise<T>): Promise<T> {
+  async run<T>(deadline: number, operation: (request: ObsCrtRequest) => Promise<T>): Promise<T> {
     await this.identified;
     const configuration = this.configuration;
     const check = () => {
