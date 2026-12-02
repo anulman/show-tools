@@ -154,6 +154,7 @@ class Program {
   bool restart_pickup(const Cue& arm) const noexcept;
   void reset_reachable_takes(bool count_in) noexcept;
   int press_buttons(uint32_t rows, uint64_t owner, double frame, double bpm, bool microphone, bool report_rows, uint64_t source) noexcept;
+  double playback_target(const Cue& cue) const noexcept;
   int press_selected(int cue, double frame, double bpm, bool microphone, bool recovering) noexcept;
   bool reservation_available(int take, int button, int committing) const noexcept;
   int available_bank(int take) const noexcept;
@@ -173,7 +174,7 @@ class Program {
   bool start_intro_loop(Take& take, const SelectionWindow& window, bool capture_handoff) noexcept;
   void observe_sustain(SelectionWindow& window) noexcept;
   void observe_windows(double frame) noexcept;
-  bool select(int voice, int selection, bool automatic, int mode = PF_LOOP_MODE, bool retrigger = false, bool additive = false, bool resume_intro = false, bool layer_window_handoff = false) noexcept;
+  bool select(int voice, int selection, bool automatic, int mode = PF_LOOP_MODE, bool retrigger = false, bool additive = false, bool resume_intro = false, bool layer_window_handoff = false, const Cue* launch = nullptr) noexcept;
   int gate_press(int button, double frame, bool microphone) noexcept;
   void stop_selection(int selection, bool hard = false) noexcept;
   bool play_take(int take, double gain = 1) noexcept;

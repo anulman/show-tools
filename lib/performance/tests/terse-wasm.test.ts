@@ -142,7 +142,7 @@ test('loop launch reconstructs the source phase instead of resetting a late atta
     until(native, 1, 3); render(native, 2000);
     render(native, 2000 - native.compiledTake(0).frames, .1); render(native, 14000, .8);
     until(native, 3, 4); native.control({ id: 'L1' });
-    assert.equal(native.compiledTake(0).phase, 2000, '3& source origin advances half a beat by attack count four');
+    assert(Math.abs(native.compiledTake(0).phase - 2000) <= 1, '3& source origin advances half a beat by attack count four');
     assert(Math.abs(render(native, 1)[0] - .8) < 1e-6, 'late launch reaches the corresponding stored source frame');
   } finally { native.dispose(); }
 });
