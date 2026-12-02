@@ -9,6 +9,7 @@ export class PerformanceProcessor extends AudioWorkletProcessor {
   processedFrames: number;
   nativeMode(): number;
   initializeOutput(options: object): void;
+  process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
   performanceState(): object;
   command(message: { id: number; command: string; payload?: unknown }): void;
 }

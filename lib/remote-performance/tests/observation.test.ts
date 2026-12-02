@@ -52,6 +52,23 @@ test('validates manifest digest and decodes copied native arrays', async () => {
 	const { NativeStateSchema } = await import('../native-schema.js');
 	const { Schema } = await import('effect');
 	assert.deepEqual(Schema.decodeUnknownSync(NativeStateSchema)(JSON.parse(JSON.stringify(decoded?.state))).inputRouting, decoded?.state.inputRouting);
+	assert.equal(decoded?.state.inputPeak, undefined);
+	const trailer = Buffer.alloc(16);
+	trailer.writeUInt32LE(1);
+	trailer.writeUInt32LE(2, 4);
+	for (const inputPeak of [0, 0.25, 1]) {
+		trailer.writeDoubleLE(inputPeak, 8);
+		const metered = decodeSnapshot(Buffer.concat([payload, trailer]), 'run');
+		assert.equal(metered?.demo, 'idle');
+		assert.equal(metered?.audition, 0);
+		assert.equal(Schema.decodeUnknownSync(NativeStateSchema)(metered?.state).inputPeak, inputPeak);
+	}
+	assert.equal(decodeSnapshot(Buffer.concat([payload, trailer.subarray(0, 8)]), 'run')?.state.inputPeak, undefined);
+	for (const invalid of [NaN, -0.1, 1.1]) {
+		trailer.writeDoubleLE(invalid, 8);
+		assert.throws(() => decodeSnapshot(Buffer.concat([payload, trailer]), 'run'), /Invalid input peak/);
+	}
+	assert.throws(() => decodeSnapshot(Buffer.concat([payload, trailer.subarray(0, -1)]), 'run'), /Truncated/);
 	assert.throws(() => decodeSnapshot(payload.subarray(0, -1), 'run'), /Truncated/);
 });
 

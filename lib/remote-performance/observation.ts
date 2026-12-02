@@ -96,6 +96,8 @@ export function decodeSnapshot(payload: Buffer, runId: string) {
 	const auditionCode = reader.remaining ? reader.u32() : 0;
 	if (auditionCode > PF.VOICE_PROFILES + 1) throw new Error('Invalid audition state');
 	const audition = auditionCode === 0 ? undefined : auditionCode === 1 ? null : auditionCode - 2;
+	const inputPeak = reader.remaining ? reader.take(8).readDoubleLE() : undefined;
+	if (inputPeak !== undefined && (!Number.isFinite(inputPeak) || inputPeak < 0 || inputPeak > 1)) throw new Error('Invalid input peak');
 	reader.end();
 	if (revision === 0n && manifestBytes.length === 0 && digest.every(byte => byte === 0)) return null;
 	const tuner = decodeTunerState(tunerData);
@@ -112,6 +114,7 @@ export function decodeSnapshot(payload: Buffer, runId: string) {
 	state.compiledTakes = Array.from({ length: manifest.takeCount }, (_, i) => decodeNativeTake(takes.subarray(i * PF.TAKE_FIELDS, (i + 1) * PF.TAKE_FIELDS), i));
 	state.tempoHits = decodeNativeTempo(tempo);
 	state.inputRouting = decodeNativeInputRouting(inputData);
+	if (inputPeak !== undefined) state.inputPeak = inputPeak;
 	return { revision, run, song: manifest.song, state, lights, tuner, demo, audition };
 }
 

@@ -120,6 +120,7 @@ export interface PracticeState extends TransportState {
   looping: ChannelId[];
   recording: RecordingState | null;
   microphone: boolean;
+  inputPeak?: number;
   error: string | null;
   lifecycle?: string;
   chart?: ChartMetadata;
