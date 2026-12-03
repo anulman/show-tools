@@ -131,6 +131,23 @@ test('hardware Sheets follows native practice through authenticated GETs with no
     await until(() => selections.length === 3 ? true : undefined);
     assert.equal(selections.at(-1)?.range, rangeForBar(off.song.chart, 4, 'playing'));
     assert.deepEqual(sessions, ['session-0', 'session-1']);
+    const previousStream = stream;
+    publish({ type: 'desk', view: { ...ready, song: { chart: null } } });
+    await Promise.race([
+      until(() => stream !== previousStream ? true : undefined),
+      running.then(() => assert.fail('exited after an invalid song-switch event')),
+    ]);
+    assert.equal(selections.length, 3, 'a chart we cannot decode must never select a column');
+    const nextChart = { ...off.song.chart, sheetId: off.song.chart.sheetId + 1, leadInColumn: 9 };
+    publish({ type: 'desk', view: { ...ready, song: { ...off.song, chart: nextChart,
+      compiled: { cues: [{ playbackMode: 'quantized-one-shot' }] } },
+      audio: { ...ready.audio, performance: { ...performance, state: { ...state, runId: 'switched-song',
+        seq: 8, phase: 'count-in' } } },
+    } });
+    await until(() => selections.length === 4 ? true : undefined);
+    assert.equal(selections.at(-1)?.sheetId, nextChart.sheetId);
+    assert.equal(selections.at(-1)?.range, 'I:I');
+    assert.deepEqual(sessions, ['session-0', 'session-1', 'session-2']);
     let stopped = false;
     void running.then(() => { stopped = true; });
     // The stub leaves the body open when the fetch signal aborts.
