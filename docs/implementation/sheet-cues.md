@@ -48,6 +48,8 @@ Write one `pre(name)4&~2b` cue in the Lead-in cell on each vocal button row. The
 
 Start opens the setup while a take is missing. Each mushroom press advances one waiting step, top to bottom. The reference plays once without a pitch confirmation. Each take gets its own click count-in and stores automatically. After the last take saves, the Desk waits for a fresh mushroom press to start the song count-in. The mushroom cancels setup while a reference, count-in, or recording is active. Completed takes survive Stop and a restart of the same song.
 
+For immediate playback, write `p(ahoh)` or `p(lala)` in the song on the same pad row as its preflight capture. The marked bars guide the performer. The pad can trigger its take throughout playback. Each press starts a one-shot and skips a detected quiet lead-in. The full pickup and recording remain available in exported samples.
+
 Use `1po(ahoh)1` or `(4)&po(lala)4&` for quantized one-shot playback. The press guide and launch position must match. A press up to a quarter count early waits for the cue. A press up to a quarter count late starts at the corresponding offset in the recording. Each accepted cue plays the remaining take once.
 
 ## Verification
