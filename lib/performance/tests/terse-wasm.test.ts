@@ -798,7 +798,7 @@ test('canonical Drunk Girls pickup loop restarts in 0.8 and crosses numbered one
   } finally { native.dispose(); }
 });
 
-test('canonical All I Want records both backing sources and follows the written arrangement without pad presses', async () => {
+test('canonical All I Want waits for Start, fires the vocal pads immediately, and follows the written backing', async () => {
   const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/all-i-want.musicxml', import.meta.url), 'utf8'));
   assert(song.executable);
   const piano = song.followTracks?.find(track => track.voiceId === 'piano');
@@ -815,11 +815,12 @@ test('canonical All I Want records both backing sources and follows the written 
   const native = engine(Array.from(encodeCompiledProgram(song)));
   const advance = (reached: (state: ReturnType<typeof native.state>) => boolean) => {
     const frames = 1024;
-    const input = new Float32Array(frames).fill(.25);
+    const input = new Float32Array(frames);
     const output = [new Float32Array(frames), new Float32Array(frames)];
     for (let attempt = 0; attempt < 4000; attempt++) {
       if (reached(native.state())) return;
-      native.process(input, output, frames);
+      const waitingForVocal = native.state().preflightStage === 4 && native.compiledTake(takeIndex('backup-vox-1')).frames < 800;
+      native.process(input.fill(waitingForVocal ? 0 : .25), output, frames);
     }
     assert.fail('Chart checkpoint was never reached');
   };
@@ -830,7 +831,7 @@ test('canonical All I Want records both backing sources and follows the written 
     native.setMicrophone(true);
     const start = (label: string) => native.start({ runId: 'all-i-want', bpm: song.chart.bpm, countInBars: 1, startBar: bar(label), endBar: bar('Tail') });
     const input = { producer: 0, session: 1, bindingGeneration: native.inputRouting().bindingGeneration };
-    native.inputAttach({ ...input, kind: 'pointer', releasedMask: 1 << 4, heldMask: 0 });
+    native.inputAttach({ ...input, kind: 'pointer', releasedMask: (1 << 4) | (1 << 2) | (1 << 3), heldMask: 0 });
     let sequence = 0;
     const mushroom = () => {
       for (const value of [1, 0]) native.inputEvent({ ...input, input: 4, value, sequence: ++sequence });
@@ -845,6 +846,11 @@ test('canonical All I Want records both backing sources and follows the written 
     advance(state => state.preflightStage !== 6);
     assert.equal(native.state().phase, 'idle', 'saving the last vocal take must not start the song');
     assert(native.compiledTake(takeIndex('backup-vox-2')).ready, 'the second vocal take is saved before dismissal');
+    const ahoh = takeIndex('backup-vox-1'), lala = takeIndex('backup-vox-2');
+    const sample = native.takeAudio({ take: ahoh, offset: 0, frames: 2400, token: native.takeAudioToken() });
+    const pcm = new Float32Array(sample.buffer, sample.byteOffset + 12);
+    const attack = pcm.findIndex(value => Math.abs(value) > .01) / 2;
+    assert(attack > 800, 'the saved take still has the recorded quiet lead-in');
     assert.throws(() => start('0.1'), /[Mm]ushroom/);
     for (let block = 0; block < 40; block++) render(native, 1024, 0);
     assert.equal(native.state().phase, 'idle', 'waiting longer than a count-in cannot start the song');
@@ -858,7 +864,27 @@ test('canonical All I Want records both backing sources and follows the written 
     for (const voice of ['backup-vox-1', 'backup-vox-2', 'piano'])
       assert(native.compiledTake(takeIndex(voice)).ready, voice);
     assert.equal(native.compiledTake(takeIndex('piano')).selectionIndex, selectionAt(piano, '4'));
+    const vocalPad = (inputIndex: number) => {
+      for (const value of [1, 0]) native.inputEvent({ ...input, input: inputIndex, value, sequence: ++sequence });
+    };
+    at('6', 2);
+    render(native, 319, 0);
+    vocalPad(2);
+    render(native, 1, 0);
+    const firstAttack = native.compiledTake(ahoh);
+    assert(firstAttack.selectionIndex !== null, 'the pad launches between beats and outside a marked bar');
+    assert(firstAttack.phase >= attack - 160 && firstAttack.phase <= attack, 'one-shot playback starts within 20 ms before the recorded attack');
+    vocalPad(3);
+    render(native, 1, 0);
+    assert(native.compiledTake(lala).selectionIndex !== null, 'the other vocal fires without cutting the first');
+    assert.equal(native.compiledTake(ahoh).selectionIndex, firstAttack.selectionIndex);
+    render(native, 256, 0);
+    vocalPad(2);
+    render(native, 1, 0);
+    assert.equal(native.compiledTake(ahoh).phase, firstAttack.phase, 'another press restarts from the same attack');
     at('42', 4);
+    assert.equal(native.compiledTake(ahoh).selectionIndex, null, 'the take plays once');
+    assert.equal(native.compiledTake(lala).selectionIndex, null, 'the other take plays once');
     const guitarTake = takeIndex('guitar');
     const guitarCapture = native.compiledTake(guitarTake);
     assert(guitarCapture.ready);

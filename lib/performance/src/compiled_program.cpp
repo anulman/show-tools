@@ -110,7 +110,7 @@ struct Program::Take {
   CaptureGrid grid[2];
   LoopClock clock[2];
   PlaybackLowPass filter[2];
-  uint32_t capacity = 0;
+  uint32_t capacity = 0, immediate_onset[2]{};
   bool edge_capture = false, preflight = false, ready_layers = false, rock_guitar = false;
   double playback_gain[2]{1, 1};
   std::unique_ptr<patches::ProcessedTake> cache[2];
@@ -120,7 +120,7 @@ struct Program::Cue {
   int button = 0, voice = 0, bar = 0, kind = PF_NONE, timing = 0, take = -1, commit = -1, selection = -1;
   double cue = -1, execute = 0, occurred_frame = std::numeric_limits<double>::quiet_NaN();
   int tempo_hint = 0, launch = PF_AUTOPLAY, mode = PF_LOOP_MODE, bar_offset = 0, group = -1;
-  bool used = false, replacement_capture = false, announced = false, edge_capture = false, guaranteed_stop = false;
+  bool used = false, replacement_capture = false, announced = false, edge_capture = false, guaranteed_stop = false, immediate_preflight = false;
   double word_window = 0;
   bool playback_intent() const noexcept { return kind == PF_STOP || kind == PF_PLAY; }
   bool recoverable() const noexcept {
@@ -670,14 +670,17 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     PlaybackCue& cue = program->playback_[id]; cue.bar = int(row[0]); cue.voice = int(row[1]); cue.selection = int(row[2]);
   }
   for (int id = 0; id < program->cue_count_; ++id) {
-    const Cue& cue = program->cues_[id];
+    Cue& cue = program->cues_[id];
     if ((cue.kind == PF_COMMIT || cue.kind == PF_COMMIT_ARM || cue.kind == PF_PLAY) && cue.selection < 0) return nullptr;
     if (cue.selection >= 0) {
       if (cue.kind == PF_ARM || (cue.kind == PF_STOP && data[1] == PF_COMPILED_LEGACY_VERSION)) return nullptr;
       bool found = false, committed = false;
       for (int member = 0; member < program->member_count_; ++member) if (program->members_[member].selection == cue.selection) {
         const Take& take = program->takes_[program->members_[member].take];
-        const bool launches_preflight = take.preflight && cue.mode == PF_QUANTIZED_ONESHOT_MODE;
+        cue.immediate_preflight |= take.preflight && cue.kind == PF_PLAY && cue.mode == PF_ONESHOT_MODE
+          && cue.bar > 0 && cue.cue < 0 && cue.timing == 0 && !cue.bar_offset && !cue.tempo_hint
+          && cue.group < 0 && program->cues_[take.commit_cue].button == cue.button;
+        const bool launches_preflight = take.preflight && (cue.mode == PF_QUANTIZED_ONESHOT_MODE || cue.immediate_preflight);
         if (take.voice != cue.voice || (take.ready_layers && cue.mode != PF_LOOP_MODE) || (take.preflight && !launches_preflight && cue.kind != PF_COMMIT)
           || (!launches_preflight && take.end > cue_boundary(cue.bar, cue.cue, cue.timing, cue.execute, program->beats_, cue.kind) + cue.bar_offset * program->beats_)) return nullptr;
         if (program->members_[member].take == cue.commit) committed = true;
@@ -761,7 +764,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   };
   for (int id = 0; id < program->cue_count_; ++id) {
     const Cue& cue = program->cues_[id];
-    if (cue.mode == PF_QUANTIZED_ONESHOT_MODE && full_take(cue.selection, cue.voice) < 0) return nullptr;
+    if ((cue.mode == PF_QUANTIZED_ONESHOT_MODE || cue.immediate_preflight) && full_take(cue.selection, cue.voice) < 0) return nullptr;
+    if (cue.immediate_preflight) {
+      int& previous = program->immediate_preflight_play_[cue.button];
+      if (previous >= 0 && program->cues_[previous].selection != cue.selection) return nullptr;
+      previous = id;
+    }
   }
   for (int id = 0; id < edge_captures; ++id) {
     const auto& pair = program->edge_capture_pairs_[id];
@@ -1297,7 +1305,9 @@ int Program::resolve(int button, double frame, double bpm) noexcept {
     else if (std::abs(distance - best) <= epsilon && !(cue.group >= 0 && found >= 0 && cues_[found].group == cue.group)) tied = true;
   }
   if (tied) return -PF_CUE_AMBIGUOUS;
-  return found < 0 ? -PF_CUE_LATE : found;
+  if (found >= 0) return found;
+  if (phase_ == PF_PLAYING && immediate_preflight_play_[button] >= 0) return immediate_preflight_play_[button];
+  return -PF_CUE_LATE;
 }
 bool Program::prior_capture_loop(const Cue& cue) const noexcept {
   return cue.bar < start_ && (cue.kind == PF_COMMIT || cue.kind == PF_COMMIT_ARM)
@@ -1584,6 +1594,7 @@ int Program::press_selected(int found, double frame, double bpm, bool microphone
   int button = cues_[found].button;
   double now = position(frame, bpm);
   Cue& cue = cues_[found];
+  if (cue.immediate_preflight) return execute(found, frame);
   if (cue.guaranteed_stop || cue.used || (pending_[found].cue == found && !pending_[found].automatic)) return PF_OK;
   if (recovering && prior_capture_loop(cue)) {
     if (!select(cue.voice, cue.selection, false, PF_LOOP_MODE, true, false, true)) return PF_NO_SAMPLE;
@@ -1885,6 +1896,25 @@ void Program::discard_invalid_draft(const Cue& cue) noexcept {
   takes_[cue.commit].cache[active_capture_.bank]->reset_for_capture(); active_capture_ = {};
   if (live_route_ == takes_[cue.commit].profile && !has_capture()) switch_route(-1);
 }
+static uint32_t immediate_vocal_onset(const patches::ProcessedTake& take, double rate) noexcept {
+  const uint32_t window = uint32_t(rate * .010);
+  const uint32_t limit = std::min(take.length(), 30 * window);
+  double threshold = .002 * .002;
+  uint32_t sustained = 0;
+  for (uint32_t offset = 0; window && offset + window <= limit; offset += window) {
+    double power = 0;
+    for (uint32_t i = 0; i < window; ++i) {
+      const auto sample = take.sample(offset + i);
+      power += std::max(double(sample.left) * sample.left, double(sample.right) * sample.right);
+    }
+    power /= window;
+    if (offset == 0 && power > threshold) return 0;
+    if (offset == 0) threshold = std::max(threshold, 16 * power);
+    sustained = power > threshold ? sustained + 1 : 0;
+    if (sustained == 3) return offset > 3 * window ? offset - 3 * window : 0;
+  }
+  return 0;
+}
 int Program::finish_capture(const Cue& cue, const CommitPlan& plan, bool starts_next) noexcept {
   Take& take = takes_[active_capture_.take];
   take.grid[active_capture_.bank].add(take.edge_capture ? query_position_ : take.end, take.cache[active_capture_.bank]->length());
@@ -1893,6 +1923,8 @@ int Program::finish_capture(const Cue& cue, const CommitPlan& plan, bool starts_
   if (cue.launch == PF_AUTOPLAY && take.latest >= 0) take.playback[take.latest]->stop();
   uint64_t completed_generation = active_capture_.generation;
   take.latest = active_capture_.bank;
+  if (take.preflight && immediate_preflight_play_[cue.button] >= 0)
+    take.immediate_onset[take.latest] = immediate_vocal_onset(*take.cache[take.latest], rate_);
   take.clock[take.latest] = {};
   take.filter[take.latest] = {};
   active_capture_ = {};
@@ -2005,16 +2037,16 @@ int Program::execute(int id, double frame) noexcept {
       gated_[cue.button] = id;
       int result = gate_press(cue.button, frame, true);
       if (result != PF_OK) return error_ = result;
-    } else if (cue.mode == PF_QUANTIZED_ONESHOT_MODE) {
+    } else if (cue.mode == PF_QUANTIZED_ONESHOT_MODE || cue.immediate_preflight) {
       if (!selection_ready(cue.selection, cue.voice)) return error_ = PF_NO_SAMPLE;
       const double onset = (cue.bar - 1) * beats_ + cue.execute;
-      const double counts_late = std::max(0., position(frame, bpm_) - onset);
+      const double counts_late = cue.immediate_preflight ? 0 : std::max(0., position(frame, bpm_) - onset);
       if (counts_late > quantized_one_shot_tolerance + epsilon) return error_ = PF_CUE_LATE;
       for (int member = 0; member < member_count_; ++member) if (members_[member].selection == cue.selection) {
         Take& take = takes_[members_[member].take];
         const int bank = take.latest;
         const auto& grid = take.grid[bank];
-        const double skip = grid.interpolate(take.begin + counts_late, false, rate_ * 60 / grid.initial_bpm);
+        const double skip = cue.immediate_preflight ? take.immediate_onset[bank] : grid.interpolate(take.begin + counts_late, false, rate_ * 60 / grid.initial_bpm);
         if (skip >= take.cache[bank]->length() || !take.playback[bank]->start_printed_once(uint32_t(std::max(0., std::round(skip))))) return error_ = PF_NO_SAMPLE;
         take.clock[bank] = {};
         take.active_selection = cue.selection;

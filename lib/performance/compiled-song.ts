@@ -248,6 +248,10 @@ function capturePhraseWindow(take: CompiledTake, range: NonNullable<SheetCue['pl
   const beginCount = first.index * beats, endCount = (last.index + 1) * beats;
   return { kind: 'slice', beginCount, endCount, loopCounts: endCount - beginCount };
 }
+function isImmediatePreflightPlay(cue: CompiledCue): boolean {
+  return cue.kind === 'play' && cue.bar > 0 && cue.playbackMode === 'one-shot' && cue.sourceName !== null
+    && cue.cueBeat === null && cue.execution.kind === 'now' && cue.groupId === null && !cue.tempoBeatHint;
+}
 function samePoint(a: typeof PointSchema.Type, b: typeof PointSchema.Type): boolean { return a.bar === b.bar && a.beat === b.beat; }
 function loopCounts(take: CompiledTake, beats: number): number | null { return take.loopEnd ? pointCount(take.loopEnd, beats) - pointCount(take.begin, beats) : null; }
 function overlappingCaptures(takes: readonly CompiledTake[], beats: number) {
@@ -627,9 +631,14 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
         || cue.execution.beat !== cue.cueBeat || selection?.window.kind !== 'full' || selection.takeIds.length !== 1)
         throw new Error('Invalid quantized one-shot cue.');
     }
-    if (cue.selectionId !== null && !isPreparationCue(cue) && cue.playbackMode !== 'quantized-one-shot'
-      && song.selections.some(selection => selection.id === cue.selectionId && selection.takeIds.some(id => preparedTakeIds.has(id))))
-      throw new Error('Pre-song captures require quantized one-shot playback.');
+    if (cue.selectionId !== null && !isPreparationCue(cue) && cue.playbackMode !== 'quantized-one-shot') {
+      const selection = song.selections.find(selection => selection.id === cue.selectionId);
+      if (selection?.takeIds.some(id => preparedTakeIds.has(id))
+        && !(isImmediatePreflightPlay(cue) && selection.window.kind === 'full' && selection.takeIds.length === 1
+          && preparation.some(entry => entry.takeId === selection.takeIds[0] && entry.buttonId === cue.buttonId))) {
+        throw new Error('Pre-song captures need quantized playback or an ungrouped, named one-shot on their recording pad.');
+      }
+    }
     if (cue.tempoBeatHint && (cue.kind !== 'play' || cue.execution.kind !== 'now' || cue.cueBeat !== 0)
       || cue.captureTail !== 'none' && cue.kind !== 'commit') throw new Error('Invalid executable compound cue.');
     if ((cue.kind === 'arm' || cue.kind === 'commit-arm') && cue.takeId === null
@@ -1570,8 +1579,10 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const voiceId = control?.voiceId ?? cue.voiceId;
     if (mapping.notationVersion === 'terse-v2' && cue.kind === 'play' && playbackMode === 'loop' && !control?.playbackMode && !binding)
       issue('playback-mode', 'Declare loop or one-shot playback for this control.', cue.source);
+    const immediatePreflight = isImmediatePreflightPlay({ ...cue, playbackMode });
     const available = takes.filter(take => take.voiceId === voiceId && take.captureEnd
       && (preparedTakeIds.has(take.id) ? playbackMode === 'quantized-one-shot'
+        || (immediatePreflight && preparation.some(entry => entry.takeId === take.id && entry.buttonId === cue.buttonId))
         : pointCount(take.captureEnd, mapping.meter.numerator) <= pointCount(boundary, mapping.meter.numerator)));
     const selectedSource = cue.sourceName ?? binding?.sourceName ?? null;
     let candidates = selectedSource === null ? available : available.filter(take => take.sourceName === selectedSource);

@@ -104,6 +104,7 @@ class Program {
   double note_press_begin_ = 0, note_press_end_ = 0;
   int previous_note_button_ = -1;
   int preflight_takes_[PF_COMPILED_MAX_TAKES]{}, preflight_count_ = 0;
+  int immediate_preflight_play_[PF_CHANNELS]{-1, -1, -1, -1};
   int preflight_reference_midi_ = -1, active_preflight_take_ = -1;
   TuningSetup tuning_setup_;
   InstrumentNote* due_note(int button) noexcept;
