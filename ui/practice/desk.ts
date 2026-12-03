@@ -1301,8 +1301,11 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     mountSignal.throwIfAborted();
     if (songChanging()) return;
     if ((remote ? remoteDesk?.snapshot().song.id : song?.id) === id) return;
-    if (remote && elements['song-select'].disabled) throw new Error('Wait for the hardware Desk to finish before switching songs.');
-    if (remote && isRunning()) {
+    const stopping = remoteDesk?.snapshot().audio.kind === 'stopping';
+    if (remote && (!remoteDesk || remoteDesk.connection.kind !== 'connected'))
+      throw new Error('Reconnect to the hardware Desk before switching songs.');
+    if (remote && !stopping && elements['song-select'].disabled) throw new Error('Wait for the hardware Desk to finish before switching songs.');
+    if (remote && !stopping && isRunning()) {
       if (!window.confirm('Switching songs stops the current performance and clears its captured samples. Continue?')) {
         elements['song-select'].value = remoteDesk?.snapshot().song.id ?? id;
         return;
@@ -1313,6 +1316,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     explicitlySelected = id;
     try {
       render(state);
+      if (stopping) await remoteDesk?.waitForStandby(mountSignal);
       await switchSong(id);
     } finally {
       explicitlySelected = undefined;

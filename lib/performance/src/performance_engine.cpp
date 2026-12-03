@@ -1237,10 +1237,10 @@ int pf_input_is_panic(const pf_engine* engine, uint32_t slot, double session, do
   const auto* producer = engine->inputs.producer(slot);
   if (!(producer->released & (1u << input)) || (producer->held & (1u << input))) return 0;
   if (producer->kind == PF_INPUT_PHYSICAL) {
-    if (input == performance_input::mushroom) return !tuner_waits_for_mushroom(engine) && !preflight_waits_for_mushroom(engine) && !mushroom_recovers_capture(engine);
+    if (input == performance_input::mushroom) return gesture_preflight_button(engine) < 0 && !tuner_waits_for_mushroom(engine) && !preflight_waits_for_mushroom(engine) && !mushroom_recovers_capture(engine);
     return input < PF_INPUT_SWITCHES && engine->inputs.binding(input).kind == PF_INPUT_PANIC;
   }
-  return input == 4 && !tuner_waits_for_mushroom(engine) && !preflight_waits_for_mushroom(engine);
+  return input == 4 && gesture_preflight_button(engine) < 0 && !tuner_waits_for_mushroom(engine) && !preflight_waits_for_mushroom(engine);
 }
 int pf_input_event(pf_engine* engine, uint32_t slot, double session, double generation,
   double sequence, uint32_t input, double value) {
@@ -1300,6 +1300,7 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
       return start_run(engine, run, -1, false);
     }
     if (mushroom && preflight_waits_for_mushroom(engine)) return start_preflight_step(engine);
+    if (mushroom && gesture_button >= 0) return accepted(engine);
     if (producer->kind == PF_INPUT_PHYSICAL && mushroom) {
       if (mushroom_recovers_capture(engine)) {
         engine->compiled->discard_capture();

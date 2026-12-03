@@ -122,6 +122,19 @@ test('role-only input commands preserve source fields and a replaced endpoint ca
   });
 });
 
+test('song selection can wait for asynchronous native audio shutdown', async () => {
+  await fixture(async ({ desk, publish }) => {
+    await publish({ type: 'desk', view: { ...off, revision: '4', audio: { kind: 'stopping', attempt: 'attempt' } } });
+    let completed = false;
+    const waiting = desk.waitForStandby(new AbortController().signal).then(() => { completed = true; });
+    await tick();
+    assert.equal(completed, false);
+    await publish({ type: 'desk', view: { ...off, revision: '5' } });
+    await waiting;
+    assert.equal(desk.snapshot().audio.kind, 'off');
+  });
+});
+
 test('native patches retain song, reject old revisions and filter stale attempt events', async () => {
   await fixture(async ({ desk, publish }) => {
     await publish({ type: 'desk', view: ready });
