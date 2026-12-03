@@ -48,6 +48,8 @@ List the cells for essential breaks in the mapping's `guaranteedStops`. Each lis
 
 Write one `pre(name)4&~2b` cue in the Lead-in cell on each vocal button row. The pickup is counted from the final count-in beat. Write `pre(name)1` to start on the first downbeat after the count-in. The default length is two complete bars, plus the pickup if written. Use `~1b` through `~4b` to specify the number of complete bars. An optional `ref(E4)` before the first `pre` plays one reference note. For example, write `ref(E4) pre(ahoh)4&~2b` on R1 and `pre(lala)4e~2b` on R2.
 
+Write `pre(name)u~2b` for a manual take. Hold the named pad, release it to start recording, then press it again to commit. The written number of bars is the automatic limit measured from release at the setup tempo. Manual takes bypass the count-in and click.
+
 Start opens the setup while a take is missing. Each mushroom press advances one waiting step, top to bottom. The reference plays once without a pitch confirmation. Each take gets its own click count-in and stores automatically. After the last take saves, the Desk waits for a fresh mushroom press to start the song count-in. The mushroom cancels setup while a reference, count-in, or recording is active. Completed takes survive Stop and a restart of the same song.
 
 For immediate playback, write `p(ahoh)` or `p(lala)` in the song on the same pad row as its preflight capture. The marked bars guide the performer. The pad can trigger its take throughout playback. Each press starts a one-shot and skips a detected quiet lead-in. The full pickup and recording remain available in exported samples.
