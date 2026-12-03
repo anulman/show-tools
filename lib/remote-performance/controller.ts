@@ -124,7 +124,8 @@ export class PersistentDesk implements DeskController {
     const stopped = audio.kind === 'ready' && !audio.performance.state.preflightStage
       && (audio.performance.state.phase === 'idle' || audio.performance.state.phase === 'ended');
     const attempt = selecting && stopped ? this.attempt : undefined;
-    if (audio.kind !== 'off' && !attempt)
+    const recoveredSelection = selecting !== undefined && audio.kind === 'fault';
+    if (audio.kind !== 'off' && !attempt && !recoveredSelection)
       return rejected(selecting ? 'Stop practice before switching songs' : 'Switch to Standby before changing desk configuration');
     if (!/^(0|[1-9][0-9]{0,19})$/.test(expectedRevision)) return rejected('Invalid desk revision');
     const seen = BigInt(expectedRevision);
@@ -139,7 +140,7 @@ export class PersistentDesk implements DeskController {
       const candidate = await prepare();
       const song = Schema.decodeUnknownSync(SongSchema)(candidate.installed.song);
       if (this.closing) return rejected('Desk is shutting down; configuration was not committed');
-      let nextAudio = audio;
+      let nextAudio: DeskView['audio'] = recoveredSelection ? { kind: 'off' } : audio;
       if (attempt) {
         const instrument = attempt.instrument;
         if (!instrument || attempt !== this.attempt || attempt.abort.signal.aborted || audio.kind !== 'ready') return rejected('Hardware audio changed while loading the song');

@@ -501,9 +501,28 @@ test('installed catalog switches all three songs while stopped without replacing
     await bridge;
     assert.equal(bridgeFailure, undefined);
     await until(() => performance().inputRouting?.producers.length === 0 ? true : undefined, 'closing the original bridge revokes its retained native lease');
-    await app.close(); app = await serveProfile(configured);
+    const failingHost = join(directory, 'failing-host');
+    await writeFile(failingHost, '#!/bin/sh\nexit 42\n', { mode: 0o700 });
+    await app.close(); app = await serveProfile({ ...configured, native: { ...configured.native, executable: failingHost } });
     assert.deepEqual(app.controller.snapshot().song.compiled?.inputBindings, bindings, 'the next server reads the actual SQLite authoring record');
     assert.equal(app.controller.snapshot().audio.kind, 'off');
+
+    const fresh = decodeDeskBootstrap(await (await fetch(profile.origin + '/api/session', { headers })).json());
+    let recoverySequence = 0;
+    const recover = (route: string, body: object) => fetch(profile.origin + route, { method: 'POST', headers,
+      body: JSON.stringify({ sessionId: fresh.sessionId, sequence: ++recoverySequence, ...body }) }).then(response => response.json());
+    assert.equal((await recover('/api/audio', { goal: 'on' })).outcome, 'accepted');
+    const fault = await until(() => {
+      const view = app.controller.snapshot();
+      return view.audio.kind === 'fault' ? view : undefined;
+    });
+    const invalid = await recover('/api/song', { songId: 'not-installed', expectedRevision: fault.revision });
+    assert.equal(invalid.outcome, 'rejected');
+    assert.equal(app.controller.snapshot(), fault, 'an invalid selection preserves the reported fault');
+    const selected = await recover('/api/song', { songId: 'tribulations', expectedRevision: fault.revision });
+    assert.equal(selected.outcome, 'accepted');
+    assert.equal(selected.view.song.id, 'tribulations');
+    assert.equal(selected.view.audio.kind, 'off');
   } finally {
     abort.abort();
     await bridge;
