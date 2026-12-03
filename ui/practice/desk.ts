@@ -837,7 +837,11 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       const readDirection = (): TambourineDirection | undefined =>
         saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined;
       const trace = recorded ? createTambourineTrace() : undefined;
-      const accent = recorded || instrument ? createWristAccent() : undefined;
+      let openAudition: (() => Promise<boolean>) | undefined;
+      const accent = recorded || instrument ? createWristAccent(tambourine ? async () => {
+        try { return await (openAudition?.() ?? false); }
+        catch (error) { showError(error); return false; }
+      } : undefined) : undefined;
       const name = instrument?.name ?? (tambourine ? 'Tambourine' : source.voiceId);
       let auditionInstrument = auditionChoices[0];
       let auditionRevision = 0;
@@ -881,6 +885,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           let audition: PerformanceSession | undefined;
           let pendingHits = Promise.resolve();
           let ready = false;
+          let heardChartDownstroke = false;
           let downRevision: number | undefined;
           button.disabled = true;
           button.dataset.motion = 'pending';
@@ -909,8 +914,12 @@ export async function mountDesk(options: DeskMountOptions = {}) {
               tambourineTuning: () => calibrated?.tuning ?? readTuning(),
               tambourineDirection: () => calibrated ? calibrated.direction : readDirection(),
               tambourineCalibration: calibration?.read,
-              wristAccentThreshold: accent?.accentThreshold,
-              tambourineTrace: diagnostics ? entry => { diagnostics.record(entry); accent?.observeAccent(entry); } : undefined,
+              wristAccentThreshold: accent && (() => calibrated?.wristAccent ?? accent.accentThreshold()),
+              tambourineTrace: diagnostics || calibration ? entry => {
+                diagnostics?.record(entry);
+                if (diagnostics) accent?.observeAccent(entry);
+                calibration?.observe(entry);
+              } : undefined,
               signal: cancel.signal,
               current,
               hit: stroke => {
@@ -921,6 +930,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
                 const slot = selected ? selected.slots[stroke] : recorded ? stroke : source.slot;
                 if (slot === undefined) return;
                 if (!auditioning) {
+                  if (calibrated?.wristAccent !== undefined) {
+                    if (stroke < 2) heardChartDownstroke = true;
+                    else if (!heardChartDownstroke) return;
+                  }
                   const commandId = `phone-motion/${session}/${++sequence}`;
                   void instance.control({ id: 'external', slot }, { commandId }).catch(error => {
                     if (current() && audio === instance) showError(error);
@@ -987,6 +1000,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           }
         }
         if (!auditioning && (tambourine || instrument)) armPhoneMotionOnStart ??= () => enable(true);
+        if (auditioning) openAudition = () => enable(false);
         button.addEventListener('click', () => { void act(() => enable(false)); });
         group.append(button);
         return button;

@@ -1,5 +1,6 @@
-import type { MotionReading, TambourineTuning } from './phone-motion.js';
+import type { MotionReading, TambourineTrace, TambourineTuning } from './phone-motion.js';
 import { captureDownstrokeAxis, type TambourineDirection } from './tambourine-direction.js';
+import { fitWristAccent } from './wrist-accent.js';
 
 const stillMs = 120;
 const freshReadingMs = 120;
@@ -10,14 +11,17 @@ export function calibratePhoneShake(
   prompt: (text: string) => void, preserveTuning = false,
 ) {
   let accept: ((reading: MotionReading) => void) | undefined;
-  const wait = () => new Promise<{ tuning: TambourineTuning; direction: TambourineDirection | undefined } | undefined>((resolve, reject) => {
+  let observe: ((entry: TambourineTrace) => void) | undefined;
+  const wait = () => new Promise<{ tuning: TambourineTuning; direction: TambourineDirection | undefined; wristAccent?: number } | undefined>((resolve, reject) => {
     if (signal.aborted) { resolve(undefined); return; }
     const captureAxis = Array.isArray(direction) ? captureDownstrokeAxis() : undefined;
     let calibratedDirection = direction;
     let last = -Infinity, stillSince: number | undefined, peak = 0;
     let stage: 'still' | 'shake' | 'settle' = 'still';
+    let wristAccent: number | undefined;
     const finish = () => {
       accept = undefined;
+      observe = undefined;
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
     };
@@ -28,6 +32,25 @@ export function calibratePhoneShake(
     }, timeoutMs);
     signal.addEventListener('abort', abort, { once: true });
     prompt('Hold the phone still in your playing grip');
+    observe = entry => {
+      if (entry.decision === 'waiting-for-stillness') return;
+      if (wristAccent !== undefined) {
+        const quiet = entry.magnitude !== undefined && entry.magnitude <= 1.5
+          && Math.hypot(entry.reading.rotation?.x ?? 0, entry.reading.rotation?.y ?? 0, entry.reading.rotation?.z ?? 0) <= 40;
+        stillSince = quiet ? stillSince ?? entry.reading.time : undefined;
+        if (stillSince !== undefined && entry.reading.time - stillSince >= stillMs) {
+          finish();
+          resolve({ tuning, direction, wristAccent });
+        }
+      } else if (entry.downstrokeStrength !== undefined) {
+        wristAccent = fitWristAccent(entry.downstrokeStrength);
+        prompt(wristAccent === undefined ? 'Try a sharper main-beat downstroke' : 'Hold still before the count-in');
+        stillSince = undefined;
+      } else if (stage === 'still' && entry.decision === 'awaiting-downstroke') {
+        stage = 'shake';
+        prompt('Play one sharp main-beat downstroke, then hold still');
+      }
+    };
     accept = reading => {
       const { x, y, z, gravity, time, rotation } = reading;
       if (x === null || y === null || z === null || ![x, y, z, time].every(Number.isFinite) || time <= last) return;
@@ -63,6 +86,7 @@ export function calibratePhoneShake(
   });
   return {
     wait,
+    observe(entry: TambourineTrace) { observe?.(entry); },
     read(reading: MotionReading): boolean {
       if (!accept) return false;
       accept(reading);

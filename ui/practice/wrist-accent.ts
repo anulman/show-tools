@@ -3,7 +3,11 @@ import type { TambourineTrace } from './phone-motion.js';
 const DEFAULT_ACCENT_THRESHOLD = .8;
 const ACCENT_KEY = 'show-tools.tambourine-accent.v1';
 
-export function createWristAccent() {
+export function fitWristAccent(strength: number): number | undefined {
+  if (Number.isFinite(strength) && strength >= .5) return Math.min(3, Math.max(.35, strength * .72));
+}
+
+export function createWristAccent(openAudition?: () => Promise<boolean>) {
   let savedAccent: number | undefined;
   let accent = DEFAULT_ACCENT_THRESHOLD;
   try {
@@ -13,7 +17,7 @@ export function createWristAccent() {
 
   const root = document.createElement('div');
   root.className = 'tambourine-calibration';
-  root.hidden = true;
+  root.hidden = !openAudition;
   const arm = document.createElement('button');
   arm.type = 'button';
   arm.className = 'secondary';
@@ -22,6 +26,7 @@ export function createWristAccent() {
   status.setAttribute('role', 'status');
   root.append(arm, status);
   let armed: ReturnType<typeof setTimeout> | undefined;
+  let auditionActive = false;
 
   function finish(message = '') {
     if (armed !== undefined) clearTimeout(armed);
@@ -29,9 +34,14 @@ export function createWristAccent() {
     arm.textContent = 'Calibrate accent';
     status.textContent = message;
   }
-  arm.addEventListener('click', () => {
+  arm.addEventListener('click', async () => {
     if (root.hidden) return;
     if (armed !== undefined) { finish(); return; }
+    if (!auditionActive && openAudition) {
+      arm.disabled = true;
+      try { if (!await openAudition()) return; }
+      finally { arm.disabled = false; }
+    }
     arm.textContent = 'Cancel calibration';
     status.textContent = 'Hold still, then play one sharp downstroke.';
     armed = setTimeout(() => finish('No downstroke captured. Try again.'), 6000);
@@ -42,11 +52,12 @@ export function createWristAccent() {
     accentThreshold: () => accent,
     observeAccent(entry: TambourineTrace) {
       if (armed === undefined || entry.downstrokeStrength === undefined) return;
-      if (entry.downstrokeStrength < .5) {
+      const fitted = fitWristAccent(entry.downstrokeStrength);
+      if (fitted === undefined) {
         finish('That stroke was too soft. Try again with your main-beat snap.');
         return;
       }
-      accent = Math.min(3, Math.max(.35, entry.downstrokeStrength * .72));
+      accent = fitted;
       try {
         localStorage.setItem(ACCENT_KEY, String(accent));
         savedAccent = accent;
@@ -56,7 +67,8 @@ export function createWristAccent() {
       }
     },
     setAuditionActive(active: boolean) {
-      root.hidden = !active;
+      auditionActive = active;
+      root.hidden = !active && !openAudition;
       finish(active ? (savedAccent === accent ? 'Using saved accent calibration.' : 'Hold still briefly, then make a clear downstroke.') : '');
     },
   };

@@ -129,16 +129,13 @@ for (const song of [christmas, tribulations]) {
     await new Promise(resolve => setImmediate(resolve));
     const shake = readListener();
     assert(shake);
-    const read = (x: number, time: number) => shake({ x, y: 0, z: 0, time, gravity: false });
-    read(20, 0);
-    read(0, 40); read(0, 100); read(0, 170);
-    read(8, 200); read(0, 230);
+    let next = sendWrist(shake, 0, [...still, ...light, ...lift, ...accent]);
     assert.deepEqual(events, ['permission', 'permission'], 'the calibration stroke never sounds or starts the count-in');
-    read(0, 300); read(0, 360);
+    next = sendWrist(shake, next, [...lift, ...still, ...still]);
     await started;
     assert.deepEqual(events, ['permission', 'permission', 'count-in']);
     assert.equal(readingTuning?.(), savedTuning, 'the fallback keeps the saved audition settings after calibration');
-    sendWrist(shake, 380, [...still, ...accent, ...lift, ...light, ...lift]);
+    sendWrist(shake, next, [...still, ...accent, ...lift, ...light, ...lift]);
     assert.deepEqual(events.slice(3), ['external/1', 'external/2', 'external/0', 'external/2']);
     vm.runInContext('phoneMotionAbort.abort()', context);
     assert.equal(listener, undefined);
@@ -314,7 +311,7 @@ test('the approved wrist accent is restored on a fresh mount', async () => {
     localStorage: { getItem: (key: string) => stored.get(key), setItem: (key: string, value: string) => stored.set(key, value) },
     setTimeout, clearTimeout,
   });
-  vm.runInContext(source.replace('export function createWristAccent', 'function createWristAccent'), context);
+  vm.runInContext(source.replaceAll('export function ', 'function '), context);
   const calibration = vm.runInContext('createWristAccent()', context);
   assert.equal(calibration.accentThreshold(), .8);
   calibration.setAuditionActive(true);
@@ -323,4 +320,11 @@ test('the approved wrist accent is restored on a fresh mount', async () => {
   const remounted = vm.runInContext('createWristAccent()', context);
   assert(Math.abs(calibration.accentThreshold() - .9) < 1e-9);
   assert.equal(remounted.accentThreshold(), calibration.accentThreshold());
+  let opens = 0;
+  const direct = vm.runInContext('createWristAccent(open)', Object.assign(context, { open: async () => { opens++; return true; } }));
+  assert.equal(direct.root.hidden, false);
+  await direct.root.children[0].events.get('click')();
+  assert.equal(opens, 1);
+  direct.observeAccent({ decision: 'hit', downstrokeStrength: 1.5 });
+  assert.equal(direct.accentThreshold(), 1.08);
 });
