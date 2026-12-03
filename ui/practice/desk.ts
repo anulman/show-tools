@@ -1009,7 +1009,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     const cue = compiled?.preflight?.cues[index];
     const label = cue ? controlName(cue.buttonId).toUpperCase() : `TAKE ${index + 1}`;
     if (cue && compiled && parsePreflightCue(cue.source.text, compiled.meter.numerator)?.gesture) {
-      return stage % 2 ? `HOLD AND RELEASE ${label} TO RECORD` : `RECORDING ${label} · PRESS TO SAVE`;
+      return stage % 2 ? `HOLD ${label} FOR COUNT-IN · RELEASE TO RECORD` : `RECORDING ${label} · PRESS TO SAVE`;
     }
     if (stage % 2) return `PRESS MUSHROOM TO COUNT IN ${label}`;
     return state.phase === 'count-in'
