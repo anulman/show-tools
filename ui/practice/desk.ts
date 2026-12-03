@@ -7,7 +7,8 @@ import { chartBarLabel, chartBarOrdinal } from '../../lib/performance/chart-posi
 import { enablePhoneMotion, TAMBOURINE_DEFAULTS } from './phone-motion.js';
 import { calibratePhoneShake } from './phone-calibration.js';
 import { chartMotionInstrument } from './chart-motion-instrument.js';
-import { createTambourineTuning } from './tambourine-tuning.js';
+import { createTambourineTuning, readTambourineSettings } from './tambourine-tuning.js';
+import type { TambourineDirection } from './tambourine-direction.js';
 import { createTambourineTrace } from './tambourine-trace.js';
 import { audioMode, audioModeURL, defaultAudioMode, changeAudioMode, type AudioMode } from './audio-mode.js';
 import type { CatalogDocument } from '../../lib/voice-catalog/model.js';
@@ -825,6 +826,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       seen.add(motionSource);
       const recorded = tambourine && recordedTambourine;
       const tuning = recorded ? createTambourineTuning() : undefined;
+      const saved = instrument && !tuning ? readTambourineSettings() : undefined;
+      const readTuning = tuning?.read ?? (() => saved?.tuning ?? TAMBOURINE_DEFAULTS);
+      const readDirection = tuning?.direction ?? ((): TambourineDirection | undefined =>
+        saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined);
       const trace = recorded ? createTambourineTrace() : undefined;
       const name = instrument?.name ?? (tambourine ? 'Tambourine' : source.voiceId);
       const addMotionButton = (auditioning: boolean) => {
@@ -856,8 +861,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             status.textContent = 'Waiting for motion permission…';
             transport.before(status);
           }
-          const calibration = status && calibratePhoneShake(tuning?.read() ?? TAMBOURINE_DEFAULTS, tuning?.direction(), cancel.signal,
-            prompt => { status.textContent = prompt; });
+          const calibration = status && calibratePhoneShake(readTuning(), readDirection(), cancel.signal,
+            prompt => { status.textContent = prompt; }, tuning?.hasSavedTuning() ?? saved?.savedTuning);
           let calibrated: Awaited<ReturnType<NonNullable<typeof calibration>['wait']>>;
           const session = crypto.randomUUID();
           const current = () => !cancel.signal.aborted && generation === songGeneration && !switching
@@ -890,8 +895,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           try {
             const motion = enablePhoneMotion({
               sensor: recorded || instrument ? 'tambourine' : auditioning ? 'gyroscope' : 'shake',
-              tambourineTuning: () => calibrated?.tuning ?? tuning?.read() ?? TAMBOURINE_DEFAULTS,
-              tambourineDirection: () => calibrated ? calibrated.direction : tuning?.direction(),
+              tambourineTuning: () => calibrated?.tuning ?? readTuning(),
+              tambourineDirection: () => calibrated ? calibrated.direction : readDirection(),
               tambourineCalibration: auditioning ? tuning?.capture : calibration?.read,
               tambourineTrace: diagnostics?.record,
               signal: cancel.signal,

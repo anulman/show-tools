@@ -33,9 +33,14 @@ export function normalizeTambourineTuning(input: unknown): TambourineTuning {
   return result;
 }
 
-export function createTambourineTuning() {
+export function readTambourineSettings() {
   let tuning: TambourineTuning = TAMBOURINE_DEFAULTS;
-  try { tuning = normalizeTambourineTuning(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')); }
+  let savedTuning = false;
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+    tuning = normalizeTambourineTuning(saved);
+    savedTuning = typeof saved === 'object' && saved !== null && !Array.isArray(saved);
+  }
   catch { /* Private browsing and invalid saved JSON leave the defaults available. */ }
 
   let axis: DownstrokeAxis | undefined;
@@ -52,6 +57,11 @@ export function createTambourineTuning() {
     }
   } catch { /* Motion settings are still available when storage is disabled. */ }
 
+  return { tuning, savedTuning, axis, mode };
+}
+
+export function createTambourineTuning() {
+  let { tuning, savedTuning, axis, mode } = readTambourineSettings();
   const root = document.createElement('details');
   root.className = 'tambourine-tuning';
   const summary = document.createElement('summary');
@@ -105,6 +115,7 @@ export function createTambourineTuning() {
     const next = normalizeTambourineTuning(value);
     if (next.hitsEnabled !== tuning.hitsEnabled || controls.some(({ key }) => next[key] !== tuning[key])) {
       tuning = next;
+      savedTuning = true;
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tuning)); } catch { /* Still live for this page. */ }
     }
     render();
@@ -171,6 +182,7 @@ export function createTambourineTuning() {
   return {
     root,
     read: () => tuning,
+    hasSavedTuning: () => savedTuning,
     direction: (): TambourineDirection | undefined => mode === 'gravity' ? 'gravity' : mode === 'wrist' ? axis : undefined,
     setAuditionActive(active: boolean) {
       auditionActive = active;

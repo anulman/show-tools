@@ -66,7 +66,9 @@ for (const song of [christmas, tribulations]) {
     const events: string[] = [];
     let grant: (result: string) => void = () => assert.fail('Start did not request motion');
     let listener: ((reading: MotionReading) => void) | undefined;
+    let readingTuning: (() => unknown) | undefined;
     const readListener = () => listener;
+    const savedTuning = { ...TAMBOURINE_DEFAULTS, shake: 11, hitsEnabled: true };
     const surface: MotionSurface = { secure: true, available: true,
       permission() { events.push('permission'); return new Promise(resolve => { grant = resolve; }); },
       listen(receive) { listener = receive; return () => { listener = undefined; }; }, hide() { return () => {}; } };
@@ -83,14 +85,19 @@ for (const song of [christmas, tribulations]) {
       chartBarOrdinal: () => 10, playableBars: () => 200,
       phoneMotionAbort: undefined, phoneMotionStartAbort: undefined, armPhoneMotionOnStart: undefined,
       chartMotionInstrument, chartBarLabel, createTambourineTrace, calibratePhoneShake, TAMBOURINE_DEFAULTS,
-      createTambourineTuning: () => ({ root: new Node(), read: () => undefined, direction: () => undefined }),
+      readTambourineSettings: () => ({ tuning: savedTuning, savedTuning: true, mode: 'all' }),
+      createTambourineTuning: () => ({ root: new Node(), read: () => savedTuning,
+        hasSavedTuning: () => true, direction: () => undefined }),
       transport: { before() {} },
       window: { matchMedia: () => ({ matches: true }) },
       document: { getElementById: () => null, createElement: () => new Node() },
       crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
       elements: { bpm: { value: '120' }, 'start-section': { value: '1' }, 'end-bar': { value: '10' },
         'count-in': { value: '1' }, loop: { checked: false }, 'live-voices': { insertAdjacentElement() {} } },
-      enablePhoneMotion: (options: Parameters<typeof enablePhoneMotion>[0]) => enablePhoneMotion({ ...options, surface }),
+      enablePhoneMotion: (options: Parameters<typeof enablePhoneMotion>[0]) => {
+        readingTuning = options.tambourineTuning;
+        return enablePhoneMotion({ ...options, surface });
+      },
     };
     vm.createContext(context);
     vm.runInContext(source.slice(source.indexOf('async function startPractice()'), source.indexOf('async function stopPerformance(')), context);
@@ -115,6 +122,7 @@ for (const song of [christmas, tribulations]) {
     read(0, 300); read(0, 360);
     await started;
     assert.deepEqual(events, ['permission', 'permission', 'count-in']);
+    assert.equal(readingTuning?.(), savedTuning, 'the run uses the saved audition thresholds and hit setting after calibration');
     read(0, 380); read(16, 400);
     assert.match(events.at(-1) ?? '', /^external\/\d+$/);
     vm.runInContext('phoneMotionAbort.abort()', context);
