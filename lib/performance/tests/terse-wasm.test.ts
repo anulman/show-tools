@@ -590,6 +590,14 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
     assert.equal(native.state().startBar, 4);
     assert.equal(native.state().endBar, 8);
     assert.deepEqual(native.tuningBankState().midi, targetNotes);
+    assert.equal(native.state().tunerAwaitingDismissal, true);
+    const press = ++sequence;
+    assert.equal(native.call('pf_input_is_panic', native.handle, source.producer, source.session, bindingGeneration, press, 5, 1), 0);
+    native.inputEvent({ ...source, sequence: press, input: 5, value: 1 });
+    assert.equal(native.state().tunerAwaitingDismissal, false);
+    assert.equal(native.state().phase, 'count-in', 'dismissing the tuner preserves the running count-in');
+    native.inputEvent({ ...source, sequence: ++sequence, input: 5, value: 0 });
+    assert.equal(native.call('pf_input_is_panic', native.handle, source.producer, source.session, bindingGeneration, sequence + 1, 5, 1), 1);
     native.stop();
     native.start({ ...request, startBar: 1 });
     assert.equal(native.state().preflightStage, 0, 'a completed bank remains available for restart');

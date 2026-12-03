@@ -130,6 +130,7 @@ export interface PracticeState extends TransportState {
   compiledTakes?: readonly CompiledTakeState[];
   inputRouting?: InputRoutingState;
   preflightStage?: number;
+  tunerAwaitingDismissal?: boolean;
 }
 export interface StartOptions {
   bpm?: number;

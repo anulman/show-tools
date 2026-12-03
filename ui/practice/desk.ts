@@ -367,7 +367,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     tunerDialog.showModal();
   }, { signal: mountSignal });
   function syncRequiredTuner() {
-    const active = Boolean(audio && state.preflightStage === PF.PREFLIGHT_TUNING);
+    const active = Boolean(audio && (state.preflightStage === PF.PREFLIGHT_TUNING || state.tunerAwaitingDismissal));
+    requiredElement('#close-tuner', HTMLButtonElement).textContent = state.tunerAwaitingDismissal ? 'Mushroom' : 'Close tuner';
     if (active === requiredTuner) return;
     requiredTuner = active;
     tunerPanel?.dispose();
@@ -402,6 +403,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   function dismissTuner() {
+    if (state.tunerAwaitingDismissal) return;
     if (requiredTuner) { void act(() => stopPerformance('stop')); return; }
     void act(async () => {
       await tunerPanel?.close();
@@ -411,7 +413,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       tunerDialog.close();
     });
   }
-  requiredElement('#close-tuner', HTMLButtonElement).addEventListener('click', dismissTuner, { signal: mountSignal });
+  requiredElement('#close-tuner', HTMLButtonElement).addEventListener('click', () => {
+    if (state.tunerAwaitingDismissal) void act(() => pressMushroom('pointer'));
+    else dismissTuner();
+  }, { signal: mountSignal });
   dismissOnBackdrop(tunerDialog, dismissTuner);
   tunerDialog.addEventListener('cancel', event => { event.preventDefault(); dismissTuner(); }, { signal: mountSignal });
 
@@ -646,7 +651,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   function panic() { return stopPerformance('panic'); }
 
   async function pressMushroom(source: 'keyboard' | 'pointer') {
-    if (!audio?.snapshot().preflightStage) return panic();
+    const snapshot = audio?.snapshot();
+    if (!snapshot?.preflightStage && !snapshot?.tunerAwaitingDismissal) return panic();
     const producer = source === 'keyboard' ? keyboardProducer : pointerProducer;
     try { await producer.event(4, 1); }
     finally { await producer.event(4, 0); }

@@ -40,6 +40,7 @@ const state = Schema.Struct({ phase: Schema.Literals(['idle', 'count-in', 'playi
   microphone: Schema.Boolean, inputPeak: Schema.optionalKey(finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))), error: Schema.NullOr(text), lifecycle: Schema.optionalKey(text),
   inputRouting: Schema.optionalKey(InputRoutingStateSchema),
   preflightStage: Schema.optionalKey(count),
+  tunerAwaitingDismissal: Schema.optionalKey(Schema.Boolean),
   chart: Schema.optionalKey(Schema.Struct({ spreadsheetId: text, sheetId: count, columns: list(count, 4096), leadInColumn: count })),
   liveEffects: Schema.optionalKey(Schema.Struct({ prepared: Schema.Boolean, active: Schema.Boolean, revision: count, stageCount: count, captureSupported: Schema.Boolean })),
   voiceEffects: Schema.optionalKey(voiceProfiles(voice)),
