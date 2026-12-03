@@ -794,7 +794,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       return !take || !selection || selection.voiceId !== track.voiceId || selection.takeIds.length !== 1
         || preparedTakeIds.has(take.id) || commit?.selectionId !== selectionId || commit.playbackMode !== 'loop'
         || !loopFollowBody(take, selection.window, beats) || !selectionReady(selectionId, at);
-    }) || loopFollowConflict(track, song.cues)) throw new Error('Invalid compiled loop follow event.');
+    }) || loopFollowConflict(track, song.cues, beats)) throw new Error('Invalid compiled loop follow event.');
   }
   for (const track of song.rhythmFollowTracks ?? []) {
     const { row, column } = coordinate(track.source.a1);
@@ -920,20 +920,23 @@ function normalizedPhrase(text: string): string { return text.trim().replace(/'/
 function loopFollowBody(take: CompiledTake, window: typeof SelectionWindowSchema.Type, beats: number) {
   if (!take.sourceName || take.retention !== 'variant' || take.phraseAnchorTakeId !== take.id
     || !take.captureEnd || !take.loopEnd) return;
-  if (window.kind === 'full' && take.begin.beat === 0 && take.loopEnd.beat === 0 && take.captureEnd.bar > take.begin.bar)
-    return { first: take.begin.bar, end: take.captureEnd.bar };
+  if (window.kind === 'full' && completeCapturedBars(take, beats, true) && samePoint(take.captureEnd, take.loopEnd)) {
+    const pickup = Number(take.begin.beat > 0);
+    return { first: take.begin.bar + pickup, end: take.captureEnd.bar + pickup };
+  }
   if (window.kind !== 'intro-loop' || (take.begin.beat !== 0 && !window.overlapFinalEighth)) return;
   const first = take.begin.bar + Number(Boolean(window.overlapFinalEighth)) + window.repeatBeginCount / beats;
   const end = first + (window.endCount - window.repeatBeginCount) / beats;
   if (Number.isInteger(first) && Number.isInteger(end) && end > first && end <= take.captureEnd.bar) return { first, end };
 }
 
-function loopFollowConflict(track: typeof FollowTrackSchema.Type, cues: readonly CompiledCue[]) {
+function loopFollowConflict(track: typeof FollowTrackSchema.Type, cues: readonly CompiledCue[], beats: number) {
   return cues.find(cue => {
     if (cue.voiceId !== track.voiceId || cue.kind === 'arm'
       || (cue.kind === 'commit' || cue.kind === 'commit-arm') && cue.launchPolicy === 'store') return false;
     const boundary = cueBoundary(cue);
-    const selectionId = track.events.findLast(event => event.at.bar <= boundary.bar)?.selectionId ?? null;
+    const destination = boundary.bar + Number(cue.kind === 'commit' && boundary.beat >= beats - 1);
+    const selectionId = track.events.findLast(event => event.at.bar <= destination)?.selectionId ?? null;
     if (cue.kind === 'stop') return selectionId !== null && (cue.selectionId === null || cue.selectionId === selectionId);
     return cue.selectionId !== selectionId || cue.playbackMode !== 'loop';
   });
@@ -1160,7 +1163,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   type StagedFollow = { kind: 'piano' | 'guitar' | 'marked'; beat: number; restarts: number[]; stop?: typeof PointSchema.Type };
   const stagedFollow = new Map<string, StagedFollow>();
   const stagedLoopFollow = new Map<string, typeof SourceRefSchema.Type>();
-  for (const { buttonId, voiceId, cueRow, follow, rhythmFollow } of mapping.controls) {
+  for (const { buttonId, voiceId, cueRow, follow, rhythmFollow, playbackMode } of mapping.controls) {
     const loopDirectives = (source.values[cueRow - 1] ?? []).flatMap((text, index) =>
       text.trim() === 'follow' ? [ref(cueRow, index + 1)] : []);
     if (loopDirectives.length) {
@@ -1180,7 +1183,9 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const beat = followBeat(directive.text, mapping.meter.numerator);
     if (follow && (mapping.notationVersion !== 'terse-v2' || beat === null))
       issue('follow-directive', 'Use follow(count) in the lead-in for this mapped arrangement row.', directive);
-    const kind = follow ?? (combinedArm ? 'marked' : null);
+    const markedFollow = combinedArm || (beat !== null && !rhythmFollow
+      && playbackMode === 'loop' && mapping.notationVersion === 'terse-v2');
+    const kind = follow ?? (markedFollow ? 'marked' : null);
     const track: StagedFollow | null = kind && beat !== null ? { kind, beat, restarts: [] } : null;
     if (track) stagedFollow.set(buttonId, track);
     const noteBank = noteBanks.find(bank => bank.buttonId === buttonId);
@@ -1761,7 +1766,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       continue;
     }
     const track = { buttonId, voiceId, source: directive, events };
-    const conflictingCue = loopFollowConflict(track, cues);
+    const conflictingCue = loopFollowConflict(track, cues, mapping.meter.numerator);
     if (conflictingCue) issue('loop-follow-cue', 'This cue selects different playback from the followed voice row.', conflictingCue.source);
     loopFollowTracks.push(track);
   }
