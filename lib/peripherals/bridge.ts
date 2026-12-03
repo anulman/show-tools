@@ -381,7 +381,8 @@ async function attachNativeSession(config: PeripheralBridgeConfig, signal: Abort
 		if (stopped || finishing) return;
 		if (config.jiggle !== null) {
 			const configured = decodeNativeOutcome(await link.json('/api/command', { sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'configureJiggle', args: config.jiggle }));
-			if (configured.outcome !== 'applied' || configured.hostEpoch !== target.hostEpoch) throw new Error('Jiggle setup was not acknowledged by the current engine');
+			if (configured.outcome === 'rejected' && configured.error === 'Invalid jiggle thresholds') throw new Error(configured.error);
+			if (configured.outcome !== 'applied' || configured.hostEpoch !== target.hostEpoch) throw new PeripheralRetry('Jiggle setup was not acknowledged by the current engine');
 		}
 		releaseRequired = true;
 		const admission = decodeInputAttachOutcome(await link.json('/api/command', { sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'inputAttach', args: { kind: 'physical', bindingGeneration, ...physicalReadyMasks(initial), intentId } }));
