@@ -5,7 +5,8 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Readable } from 'node:stream';
 import { Schema } from 'effect';
-import { decodeDeskBootstrap, decodeDeskPublication, decodeNativeOutcome, decodeInputAttachOutcome, decodeInputIntentStatus, DeskViewSchema, type InputLeaseReceipt, type InputIntentStatus, type NativePerformance, type NativeTarget } from '../remote-performance/session-schema.js';
+import { decodeNativeOutcome, decodeInputAttachOutcome, decodeInputIntentStatus, type InputLeaseReceipt, type InputIntentStatus, type NativePerformance, type NativeTarget } from '../remote-performance/session-schema.js';
+import { decodePeripheralBootstrap, decodePeripheralPublication, decodePeripheralView } from './desk-protocol.js';
 import { PHYSICAL_SWITCH_IDS } from '../performance/model.js';
 import { decodeBrowserInput, physicalReadyMasks, type HelperInput, type HelperReady } from './browser-protocol.js';
 import { DESK_HEARTBEAT_MS, DESK_STREAM_IDLE_MS } from '../remote-performance/event-liveness.js';
@@ -65,7 +66,6 @@ export const PeripheralBridgeConfigSchema = Schema.Struct({
 export type PeripheralBridgeConfig = typeof PeripheralBridgeConfigSchema.Type;
 export const decodePeripheralBridgeConfig = Schema.decodeUnknownSync(PeripheralBridgeConfigSchema, { onExcessProperty: 'error' });
 const decodeInput = decodeBrowserInput;
-const decodeView = Schema.decodeUnknownSync(DeskViewSchema);
 
 export function peripheralHelperArgs(session: number, map: PeripheralInputMap): string[] {
 	const args = [String(session), '--map-version', '2'];
@@ -300,7 +300,7 @@ async function nativeContext(config: PeripheralBridgeConfig, signal: AbortSignal
 	signal.throwIfAborted();
 	const abort = new AbortController();
 	const link = await connection(config, abort.signal);
-	const bootstrap = decodeDeskBootstrap(await link.json('/api/session'));
+	const bootstrap = decodePeripheralBootstrap(await link.json('/api/session'));
 	signal.throwIfAborted();
 	const audio = bootstrap.view.audio;
 	if (audio.kind !== 'ready') throw new PeripheralRetry('Hardware audio is off; physical feedback remains independent');
@@ -389,14 +389,14 @@ async function attachNativeSession(config: PeripheralBridgeConfig, signal: Abort
 		const admitted = admission.receipt;
 		if (admitted.target.attempt !== target.attempt || admitted.target.hostEpoch !== target.hostEpoch || admitted.kind !== 'physical' || admitted.bindingGeneration !== bindingGeneration || admitted.admissionRevision !== admission.revision || admission.state.inputRouting?.bindingGeneration !== bindingGeneration || !admission.state.inputRouting.producers.some(value => value.producer === admitted.producer && value.session === admitted.session && value.kind === 'physical')) throw new Error('Physical input admission receipt does not match this attachment');
 		receipt = admitted; relay.start();
-		const fresh = decodeView(await link.json('/api/status'));
+		const fresh = decodePeripheralView(await link.json('/api/status'));
 		if (fresh.serverEpoch !== bootstrap.view.serverEpoch || fresh.audio.kind !== 'ready' || fresh.audio.attempt !== target.attempt || fresh.audio.performance.hostEpoch !== target.hostEpoch) throw new PeripheralRetry('Hardware audio changed during I-PAC attachment');
 		light(fresh.audio.performance);
 		const response = await link.open('/api/events', undefined, { 'x-session-id': bootstrap.sessionId });
 		for await (const line of liveEventLines(response)) {
 			if (!line.startsWith('data: ')) continue;
 			if (line.length > 8 * 1024 * 1024) throw new Error('Peripheral publication is oversized');
-			const event = decodeDeskPublication(JSON.parse(line.slice(6)));
+			const event = decodePeripheralPublication(JSON.parse(line.slice(6)));
 			if (event.type === 'gap') throw new PeripheralRetry('Native publication gap');
 			if (event.type === 'event') continue;
 			if (event.type === 'desk') {

@@ -38,12 +38,15 @@ export const DeskViewSchema = Schema.Struct({
   defaultVoiceEffects: Schema.optionalKey(VoiceEffectConfigurationsSchema),
   audio: AudioStateSchema,
 });
-export const DeskPublicationSchema = Schema.Union([
-  Schema.Struct({ type: Schema.Literal('desk'), view: DeskViewSchema }),
+export const NativeDeskPublicationSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal('native'), serverEpoch: ServerEpochSchema, revision: DeskRevisionSchema,
     attempt: AttemptSchema, performance: NativePerformanceSchema }),
   Schema.Struct({ type: Schema.Literal('event'), attempt: AttemptSchema, event: NativeEventSchema }),
   Schema.Struct({ type: Schema.Literal('gap') }),
+]);
+export const DeskPublicationSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('desk'), view: DeskViewSchema }),
+  ...NativeDeskPublicationSchema.members,
 ]);
 const songPackageDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 export const SongChoicesSchema = Schema.Struct({ songs: Schema.NonEmptyArray(Schema.Struct({

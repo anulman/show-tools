@@ -2,10 +2,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connection, openPeripheralDevice, PeripheralHelperUnavailable, PeripheralHttpError, PeripheralOwnershipUnconfirmed, PeripheralRetry, runPeripheralBridge, type PeripheralBridgeConfig } from './bridge.js';
-import { DeskViewSchema } from '../remote-performance/session-schema.js';
-import { Schema } from 'effect';
-
-const decodeView = Schema.decodeUnknownSync(DeskViewSchema);
+import { decodePeripheralView } from './desk-protocol.js';
 
 export async function peripheralPresent(directory = '/sys/bus/usb/devices'): Promise<boolean> {
 	let count = 0;
@@ -99,7 +96,7 @@ export async function servePeripheral(config: PeripheralBridgeConfig, signal: Ab
 						if (musicalFailure) { publish({ kind: 'physical-only', reason: musicalFailure }); await delay(retryMs, undefined, { signal }); continue; }
 						try {
 							const link = await connection(config, signal);
-							const view = decodeView(await link.json('/api/status'));
+							const view = decodePeripheralView(await link.json('/api/status'));
 							if (view.audio.kind !== 'ready') publish({ kind: 'physical-only', reason: 'Audio is off or unavailable. Button LEDs still follow physical holds.' });
 							else await runPeripheralBridge(config, signal, device);
 						} catch (error) {
