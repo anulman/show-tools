@@ -75,7 +75,6 @@ struct pf_engine {
   std::unique_ptr<patches::ShakePercussion> percussion;
   bool tambourine_armed = false, required_tuning = false, tuning_complete = false, tuner_output = true;
   std::optional<RunRequest> tuning_run;
-  bool tuner_awaiting_dismissal = false;
   VocalPreflight preflight;
   bt_tracker* tracker = nullptr;
   st_engine* sampler = nullptr;
@@ -130,6 +129,9 @@ bool recording(const pf_engine* engine, int id) {
 }
 bool running(const pf_engine* engine) {
   return engine->phase == PF_COUNT_IN || engine->phase == PF_PLAYING || engine->finishing_printed_run;
+}
+bool tuner_waits_for_mushroom(const pf_engine* engine) {
+  return engine->tuning_run.has_value() && engine->tuning_complete;
 }
 bool preflight_waits_for_mushroom(const pf_engine* engine) {
   return engine->preflight.stage > 0 && engine->preflight.stage % 2 == 1;
@@ -265,12 +267,11 @@ void reset_tambourine(pf_engine* engine) {
 }
 void cancel_required_tuning(pf_engine* engine) {
   engine->tuning_run.reset();
-  engine->tuner_awaiting_dismissal = false;
   if (!engine->required_tuning) return;
   engine->required_tuning = false;
   engine->compiled->discard_tuning_bank();
 }
-int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events, bool keep_tuner_open = false);
+int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events);
 int advance_tuning_note(pf_engine* engine) {
   const auto state = engine->tuning->snapshot();
   const bool capturing = engine->compiled && engine->compiled->tuning_bank_configured();
@@ -285,10 +286,8 @@ int advance_tuning_note(pf_engine* engine) {
       engine->required_tuning = false;
       engine->tuning->close();
       if (engine->tuning_run) {
-        const RunRequest run = *engine->tuning_run;
-        engine->tuning_run.reset();
         engine->tuning_complete = true;
-        return start_run(engine, run, -1, false, true);
+        emit(engine, PF_STATE, engine->processed);
       }
     } else engine->tuning->cue();
   }
@@ -517,7 +516,7 @@ void reset_epoch(pf_engine* engine, double epoch, double beat_id) {
   engine->clock_beat = beat_id; engine->click_origin = beat_id;
   engine->telemetry_head = engine->telemetry_count = 0;
 }
-int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events, bool keep_tuner_open) {
+int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool reset_events) {
   double snapshot[BT_S_COUNT]; bt_snapshot(engine->tracker, snapshot);
   double sequence = engine->clock_sequence + 1;
   if (bt_command(engine->tracker, BT_SELECT_MANUAL, 0, snapshot[BT_S_FRAME], sequence, snapshot[BT_S_EPOCH]) != BT_OK) return fail(engine, PF_INVALID_START);
@@ -530,7 +529,6 @@ int start_run(pf_engine* engine, const RunRequest& run, int preflight_step, bool
   engine->phase = run.count ? PF_COUNT_IN : PF_PLAYING; engine->bar = engine->beat = -1; engine->last_beat = engine->run_epoch = -1;
   engine->error_code = PF_OK; engine->error = ""; engine->trigger_count = 0;
   silence(engine, 3, preflight_step >= 0);
-  engine->tuner_awaiting_dismissal = keep_tuner_open;
   ++engine->light_run;
   for (bool& suppressed : engine->suppressed) suppressed = false;
   engine->live_authorized = engine->mode == PF_PRACTICE && engine->microphone && bool(engine->profiles[PF_DEFAULT_PROFILE].rack);
@@ -731,7 +729,7 @@ int pf_prepare_tuning_bank(pf_engine* engine, uint32_t profile, const double* sl
 }
 int pf_begin_tuning_bank(pf_engine* engine, uint32_t profile, const double* slots, uint32_t count,
   int root, int scale) {
-  if (!engine || !engine->compiled || running(engine) || engine->required_tuning || engine->preflight.stage)
+  if (!engine || !engine->compiled || running(engine) || engine->required_tuning || tuner_waits_for_mushroom(engine) || engine->preflight.stage)
     return fail(engine, PF_INVALID_PROGRAM, "Begin a tuning bank while stopped");
   if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
   const auto target_scale = static_cast<tuner::Scale>(scale);
@@ -859,6 +857,7 @@ int pf_start(pf_engine* engine, double bpm, int count, int start, int end, int l
   if (!engine) return -1;
   if (running(engine) || engine->preflight.stage) return fail(engine, PF_INVALID_START, "Stop before starting another run");
   if (engine->required_tuning) return fail(engine, PF_INVALID_START, "Lock every note before starting");
+  if (tuner_waits_for_mushroom(engine)) return fail(engine, PF_INVALID_START, "Press Mushroom to start the count-in");
   if (!std::isfinite(bpm) || bpm < 40 || bpm > 240 || count < 0 || count > 4 || start < 1 || end < start || end > engine->song->bars || !flag(loop) || !flag(automatic)) return fail(engine, PF_INVALID_START);
   const RunRequest run{bpm, count, start, end, loop, automatic};
   if (engine->compiled && !engine->tuning_complete) {
@@ -900,6 +899,8 @@ int pf_tuner_command_apply(pf_engine* engine, int command, uint32_t expected, in
   if (engine->tuning->snapshot().commandRevision != expected) return fail(engine, PF_COMMAND_CONFLICT, "Tuner changed. Refresh its state and retry.");
   if (engine->preflight.stage) return fail(engine, PF_ACTION_FAILED, "The vocal setup owns the reference tone");
   if (command != PF_TUNER_CLOSE && command != PF_TUNER_SILENCE && running(engine)) return fail(engine, PF_ACTION_FAILED, "Stop the performance before using the tuner.");
+  if (tuner_waits_for_mushroom(engine) && command != PF_TUNER_CLOSE)
+    return fail(engine, PF_ACTION_FAILED, "Press Mushroom to start the count-in");
   if (engine->required_tuning && command != PF_TUNER_CLOSE)
     return fail(engine, PF_ACTION_FAILED, "Sing the note and turn clockwise then counterclockwise to lock it");
   bool applied = false;
@@ -1196,10 +1197,10 @@ int pf_input_is_panic(const pf_engine* engine, uint32_t slot, double session, do
   const auto* producer = engine->inputs.producer(slot);
   if (!(producer->released & (1u << input)) || (producer->held & (1u << input))) return 0;
   if (producer->kind == PF_INPUT_PHYSICAL) {
-    if (input == performance_input::mushroom) return !engine->tuner_awaiting_dismissal && !preflight_waits_for_mushroom(engine) && !mushroom_recovers_capture(engine);
+    if (input == performance_input::mushroom) return !tuner_waits_for_mushroom(engine) && !preflight_waits_for_mushroom(engine) && !mushroom_recovers_capture(engine);
     return input < PF_INPUT_SWITCHES && engine->inputs.binding(input).kind == PF_INPUT_PANIC;
   }
-  return input == 4 && !engine->tuner_awaiting_dismissal && !preflight_waits_for_mushroom(engine);
+  return input == 4 && !tuner_waits_for_mushroom(engine) && !preflight_waits_for_mushroom(engine);
 }
 int pf_input_event(pf_engine* engine, uint32_t slot, double session, double generation,
   double sequence, uint32_t input, double value) {
@@ -1236,10 +1237,9 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
         input < 4 ? 1u << input : input == 7 ? 15u : 0u};
     producer->ownership[input] = engine->inputs.ownership();
     const bool mushroom = input == (producer->kind == PF_INPUT_PHYSICAL ? performance_input::mushroom : 4u);
-    if (mushroom && engine->tuner_awaiting_dismissal) {
-      engine->tuner_awaiting_dismissal = false;
-      emit(engine, PF_STATE, engine->processed);
-      return accepted(engine);
+    if (mushroom && tuner_waits_for_mushroom(engine)) {
+      const RunRequest run = *engine->tuning_run;
+      return start_run(engine, run, -1, false);
     }
     if (mushroom && preflight_waits_for_mushroom(engine)) return start_preflight_step(engine);
     if (producer->kind == PF_INPUT_PHYSICAL && mushroom) {
@@ -1595,7 +1595,7 @@ void pf_light_output(pf_engine* engine, double* out) {
       playing_rows = playing_rows || channel[PF_CHANNEL_LOOPING] != 0;
     }
     double baseline = 0;
-    if (input == performance_input::mushroom && (engine->tuner_awaiting_dismissal || preflight_waits_for_mushroom(engine))) baseline = .7;
+    if (input == performance_input::mushroom && (tuner_waits_for_mushroom(engine) || preflight_waits_for_mushroom(engine))) baseline = .7;
     else if (recording_rows || (rows && engine->compiled && engine->compiled->cue_warning(engine->end, rows)))
       baseline = .7 * (1 + std::cos(6.2831853071795864769 * clock[BT_S_PHASE])) / 2;
     else if (playing_rows) baseline = .7;
@@ -1632,7 +1632,7 @@ void pf_snapshot(const pf_engine* engine, double* out) {
   out[PF_CLOCK_BEAT_ID] = engine->clock_beat; out[PF_CLOCK_BEAT_FRAME] = engine->clock_frame;
   out[PF_ERROR] = engine->error_code; out[PF_CLICK_ENABLED] = click_enabled(engine);
   out[PF_TRACKER_DROPS] = engine->telemetry_drops; out[PF_EVENT_DROPS] = engine->event_drops;
-  out[PF_PREFLIGHT_STAGE] = engine->tuner_awaiting_dismissal ? PF_TUNER_AWAITING_DISMISSAL : pf_preflight_stage(engine);
+  out[PF_PREFLIGHT_STAGE] = tuner_waits_for_mushroom(engine) ? PF_TUNER_AWAITING_DISMISSAL : pf_preflight_stage(engine);
 }
 void pf_channel_info(const pf_engine* engine, int id, double* out) {
   if (!out) return;

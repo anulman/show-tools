@@ -999,6 +999,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   function preflightLabel(stage: number) {
+    if (state.tunerAwaitingDismissal) return 'PRESS MUSHROOM TO START';
     if (stage === PF.PREFLIGHT_TUNING) return 'TUNE THE REQUIRED NOTES';
     if (stage === 1) return 'PRESS MUSHROOM TO HEAR REFERENCE';
     if (stage === 2) return 'PLAYING REFERENCE';

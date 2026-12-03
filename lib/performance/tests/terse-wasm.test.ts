@@ -585,17 +585,25 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
       assert.equal(native.tuningBankState().step, index + 1);
       assert.equal(native.tuningBankState().ready, false, 'the next note requires a fresh sung sample');
     }
-    assert.equal(native.state().phase, 'count-in');
-    assert.equal(native.state().preflightStage, 0);
-    assert.equal(native.state().startBar, 4);
-    assert.equal(native.state().endBar, 8);
+    assert.equal(native.state().phase, 'idle', 'the last note must not start count-in');
     assert.deepEqual(native.tuningBankState().midi, targetNotes);
+    assert.equal(native.tunerState().complete, true);
+    assert.equal(native.state().tunerAwaitingDismissal, true);
+    assert.throws(() => native.start(request), /[Mm]ushroom/);
+    for (let block = 0; block < 60; block++) {
+      assert(render(native, 1024, 0).every(sample => sample === 0));
+    }
+    assert.equal(native.state().phase, 'idle', 'waiting longer than the count-in cannot advance the transport');
     assert.equal(native.state().tunerAwaitingDismissal, true);
     const press = ++sequence;
     assert.equal(native.call('pf_input_is_panic', native.handle, source.producer, source.session, bindingGeneration, press, 5, 1), 0);
     native.inputEvent({ ...source, sequence: press, input: 5, value: 1 });
     assert.equal(native.state().tunerAwaitingDismissal, false);
-    assert.equal(native.state().phase, 'count-in', 'dismissing the tuner preserves the running count-in');
+    assert.equal(native.state().phase, 'count-in', 'Mushroom starts the requested count-in');
+    assert.equal(native.state().preflightStage, 0);
+    assert.equal(native.state().startBar, 4);
+    assert.equal(native.state().endBar, 8);
+    assert.equal(native.state().countInRemaining, 4);
     native.inputEvent({ ...source, sequence: ++sequence, input: 5, value: 0 });
     assert.equal(native.call('pf_input_is_panic', native.handle, source.producer, source.session, bindingGeneration, sequence + 1, 5, 1), 1);
     native.stop();
@@ -647,6 +655,9 @@ test('press-driven tuned pads sound off-grid and use only the preceding pad for 
       native.control({ id: 'knob', value: 4 });
       native.control({ id: 'knob', value: -4 });
     }
+    const bindingGeneration = native.inputRouting().bindingGeneration;
+    native.inputAttach({ producer: 0, session: 1, bindingGeneration, kind: 'physical', releasedMask: 63, heldMask: 0 });
+    native.inputEvent({ producer: 0, session: 1, bindingGeneration, sequence: 1, input: 5, value: 1 });
     until(native, 12, 2);
     native.control({ id: 'L2' });
     assert(render(native, 2000, 0).every(value => value === 0), 'early sections do not trigger tuned samples');

@@ -183,7 +183,7 @@ export function mountTuner(root: HTMLElement, options: TunerPanelOptions): Tuner
     confirm.disabled ||= !current || state?.complete === true;
     reset.disabled ||= !state?.targets.length;
     target.textContent = current ? noteLabel(current) : '—';
-    progress.textContent = state?.complete ? (options.required ? 'Scale captured. Press Mushroom to close the tuner.' : 'Scale complete. Reset to practice again.')
+    progress.textContent = state?.complete ? (options.required ? 'Scale captured. Press Mushroom to start the count-in.' : 'Scale complete. Reset to practice again.')
       : current && state ? `Note ${state.step + 1} of ${state.targets.length}` : options.required ? 'Preparing the tuning scale…' : 'Set a scale to begin.';
     confirm.textContent = state && state.step === state.targets.length - 1 ? 'Confirm & finish' : 'Confirm';
     const preview = state?.preview;
