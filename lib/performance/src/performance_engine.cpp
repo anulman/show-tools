@@ -361,17 +361,18 @@ int tempo_hit(pf_engine* engine, int hint, int source, bool pedal = false) {
   double bpm = engine->bpm;
   if (pedal) {
     bt_snapshot(engine->tracker, clock);
-    const double downbeat = engine->beat < 1
+    const int counts_per_tempo_boundary = engine->beats_per_bar == 6 ? 3 : engine->beats_per_bar;
+    const double boundary = engine->beat < 1
       ? clock[BT_S_BEAT_ID] + 1
-      : engine->last_beat + engine->beats_per_bar - engine->beat + 1;
+      : engine->last_beat + counts_per_tempo_boundary - (engine->beat - 1) % counts_per_tempo_boundary;
     double estimate = 0;
-    const int result = bt_pedal_tempo_hit(engine->tracker, engine->processed, downbeat, &estimate);
+    const int result = bt_pedal_tempo_hit(engine->tracker, engine->processed, boundary, &estimate);
     if (result != BT_OK) return PF_TEMPO_REJECTED;
     if (estimate < 0) return PF_OK;
     if (estimate > 0) {
       estimated = 1;
       bpm = estimate;
-      engine->pedal_tempo_beat = downbeat;
+      engine->pedal_tempo_beat = boundary;
     }
   } else {
     if (bt_tempo_hit(engine->tracker, engine->processed, &estimated) != BT_OK) return PF_TEMPO_REJECTED;

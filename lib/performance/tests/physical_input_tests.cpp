@@ -250,6 +250,50 @@ void six_eighth_note_pedal_taps_keep_the_written_bar() {
   }
   require(state[PF_BEATS_PER_BAR] == 6, "each written bar retains six counts");
 }
+void six_eighth_tempo_applies_on_the_next_pulse(int count_in, bool second_half, bool loop) {
+  Engine engine;
+  load(engine, empty_program({}, 6));
+  attach(engine, 0, 1, PF_INPUT_PHYSICAL, 63);
+  ok(engine, pf_start(engine, 98, count_in, 1, loop ? 1 : 6, loop, 0));
+  auto advance = [&](uint32_t frames) {
+    while (frames) {
+      const auto size = std::min(frames, 128u);
+      render(engine, size);
+      frames -= size;
+    }
+  };
+  const uint32_t first_tap = second_half ? 20000 : 6000;
+  advance(first_tap);
+  event(engine, 0, 1, 1, 4, 1);
+  event(engine, 0, 1, 2, 4, 0);
+  advance(5000);
+  event(engine, 0, 1, 3, 4, 1);
+  event(engine, 0, 1, 4, 4, 0);
+
+  std::array<double, PF_FIELDS> state{};
+  std::array<double, BT_S_COUNT> clock{};
+  const double crossing = (second_half ? 7 : 4) * 8000.0 * 60 / 98;
+  advance(uint32_t(std::floor(crossing)) - first_tap - 5000);
+  pf_snapshot(engine, state.data());
+  bt_snapshot(pf_tracker(engine), clock.data());
+  const double epoch = clock[BT_S_EPOCH];
+  const double beat_id = state[PF_CLOCK_BEAT_ID];
+  require(state[PF_BEAT_NUMBER] == (second_half ? 6 : 3) && state[PF_BPM] == 98,
+    "6/8 keeps its old tempo up to the next dotted-quarter pulse");
+
+  advance(1);
+  pf_snapshot(engine, state.data());
+  bt_snapshot(pf_tracker(engine), clock.data());
+  require(state[PF_BEAT_NUMBER] == (second_half ? 1 : 4) && state[PF_BPM] == 96 && clock[BT_S_BPM] == 96,
+    "6/8 applies the pedal estimate on count four or the following count one");
+  require(clock[BT_S_EPOCH] == epoch && state[PF_CLOCK_BEAT_ID] == beat_id + 1,
+    "applying the estimate does not reset the epoch or skip a count");
+  require(state[PF_PHASE] == (count_in && !second_half ? PF_COUNT_IN : PF_PLAYING)
+    && state[PF_BAR_NUMBER] == (count_in ? (second_half ? 1 : -1) : (second_half && !loop ? 2 : 1)),
+    "the tempo boundary preserves the count-in, written measure, and loop wrap");
+  require(std::abs(clock[BT_S_NEXT_BEAT_FRAME] - (crossing + 5000)) < 1e-7,
+    "the following eighth note is one full interval at the new tempo");
+}
 void mushroom_capture_checks(bool pending, bool second_press) {
   Engine engine;
   load(engine, held_program(false));
@@ -774,6 +818,11 @@ int main() {
   pedal_tempo_waits_for_the_next_downbeat(2, false);
   pedal_tempo_waits_for_the_next_downbeat(1, true);
   six_eighth_note_pedal_taps_keep_the_written_bar();
+  six_eighth_tempo_applies_on_the_next_pulse(0, false, false);
+  six_eighth_tempo_applies_on_the_next_pulse(0, true, false);
+  six_eighth_tempo_applies_on_the_next_pulse(0, true, true);
+  six_eighth_tempo_applies_on_the_next_pulse(1, false, false);
+  six_eighth_tempo_applies_on_the_next_pulse(1, true, false);
   mushroom_capture_checks(true, false);
   mushroom_capture_checks(false, false);
   mushroom_capture_checks(false, true);
