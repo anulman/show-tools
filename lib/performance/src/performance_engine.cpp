@@ -46,7 +46,7 @@ struct Pending { bool present = false; Cue cue; double target = 0; };
 struct Dedup { bool present = false; uint16_t id[200]{}; uint32_t length = 0; int control = 0; double value = 0; };
 struct ClockCommand { bool present = false; double client = 0, epoch = 0, native = 0; };
 struct RunRequest { double bpm; int count, start, end, loop, automatic; };
-struct VocalPreflight { RunRequest run{}; int stage = 0; uint64_t held = 0; };
+struct VocalPreflight { RunRequest run{}; int stage = 0; uint64_t held = 0; double hold_frame = 0; };
 constexpr int waiting_reference = 1, playing_reference = 2, waiting_first_take = 3;
 
 bool integer(double value) { return std::isfinite(value) && std::floor(value) == value && std::abs(value) <= safe_frame; }
@@ -486,11 +486,21 @@ void render_segment(pf_engine* engine, const float* input, float* left, float* r
       }
     }
   }
-  if (click_enabled(engine)) {
-    const float* click = engine->clicks[engine->click_accent];
+  const bool vocal_count = engine->preflight.held != 0;
+  if (vocal_count || click_enabled(engine)) {
+    const double vocal_beat_frames = vocal_count ? engine->rate * 60 / engine->preflight.run.bpm : 0;
     for (unsigned index = 0; index < count; ++index) {
       double age = start + index - engine->click_start;
+      bool accent = engine->click_accent;
+      if (vocal_count) {
+        const double elapsed = start + index - engine->preflight.hold_frame;
+        const double beat = std::floor(elapsed / vocal_beat_frames);
+        if (beat < 0 || beat >= engine->beats_per_bar) continue;
+        age = elapsed - beat * vocal_beat_frames;
+        accent = beat == 0;
+      }
       if (age < 0 || age >= engine->click_length - 1) continue;
+      const float* click = engine->clicks[accent];
       unsigned base = unsigned(std::floor(age));
       double value = (click[base] + (age - base) * (click[base + 1] - click[base])) * engine->click_gain;
       if (left) left[index] = float(left[index] + value);
@@ -1285,7 +1295,10 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
     if (gesture_button >= 0 && target.kind == PF_INPUT_CUES) {
       if (target.rows == (1u << gesture_button)) {
         if (engine->preflight.stage % 2) {
-          if (!engine->preflight.held) engine->preflight.held = producer->ownership[input];
+          if (!engine->preflight.held) {
+            engine->preflight.held = producer->ownership[input];
+            engine->preflight.hold_frame = engine->processed;
+          }
         } else {
           const int code = engine->compiled->commit_gesture_preflight(engine->processed);
           if (code != PF_OK) return fail(engine, code);

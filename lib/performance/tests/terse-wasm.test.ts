@@ -840,13 +840,23 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
     assert.equal(native.state().preflightStage, 1);
     mushroom();
     advance(state => state.preflightStage === 3);
+    native.call('pf_set_click_gain', native.handle, .4);
+    const framesPerBeat = 8000 * 60 / song.chart.bpm;
+    const holdForCount = (pad: number) => {
+      edge(pad, 1);
+      const clicks = render(native, Math.ceil(4 * framesPerBeat) + 256, 0);
+      for (let beat = 0; beat < 4; beat++) {
+        const at = Math.ceil(beat * framesPerBeat);
+        assert(clicks.slice(at, at + 256).some(value => Math.abs(value) > .005), `count-in beat ${beat + 1}`);
+      }
+      assert(clicks.slice(Math.ceil(4 * framesPerBeat)).every(value => value === 0), 'one bar of click per hold');
+    };
     const ahoh = takeIndex('backup-vox-1'), lala = takeIndex('backup-vox-2');
     const edge = (pad: number, value: number) => native.inputEvent({ ...input, input: pad, value, sequence: ++sequence });
     edge(3, 1);
     edge(3, 0);
     assert.equal(native.state().preflightStage, 3, 'a different pad cannot start the current take');
-    edge(2, 1);
-    render(native, 512, .25);
+    holdForCount(2);
     assert.equal(native.compiledTake(ahoh).frames, 0, 'holding arms without recording');
     edge(2, 0);
     assert.equal(native.state().preflightStage, 4);
@@ -856,12 +866,11 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
     assert.equal(native.compiledTake(ahoh).frames, 2048, 'the press commits exactly the frames between gestures');
     assert.equal(native.state().preflightStage, 5);
     edge(2, 0);
-    edge(3, 1);
+    holdForCount(3);
     edge(3, 0);
     advance(state => state.preflightStage !== 6);
     assert.equal(native.state().phase, 'idle', 'saving the last vocal take must not start the song');
     assert(native.compiledTake(lala).ready, 'the second vocal take is saved at the fallback limit');
-    const framesPerBeat = 8000 * 60 / song.chart.bpm;
     assert.equal(native.compiledTake(lala).frames, Math.ceil(8 * framesPerBeat), 'timeout measures exactly two bars from release');
     const sample = native.takeAudio({ take: ahoh, offset: 0, frames: 2048, token: native.takeAudioToken() });
     const pcm = new Float32Array(sample.buffer, sample.byteOffset + 12);
@@ -873,6 +882,7 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
     mushroom();
     assert.equal(native.state().phase, 'count-in');
     assert.equal(native.state().startBar, bar('0.1'));
+    native.call('pf_set_click_gain', native.handle, 0);
     at('5', 1);
     for (const voice of ['backup-vox-1', 'backup-vox-2', 'piano'])
       assert(native.compiledTake(takeIndex(voice)).ready, voice);
