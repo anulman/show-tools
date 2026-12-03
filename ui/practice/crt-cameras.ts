@@ -5,6 +5,7 @@ type CameraDesk = Pick<RemoteDesk, 'cameraSnapshot' | 'cutCamera'>;
 type Connection = { desk: CameraDesk; lifetime: AbortController };
 type CameraView = CrtCameraSnapshot | { kind: 'unavailable'; cameras: readonly CrtCamera[] };
 const POLL_INTERVAL_MS = 1500;
+const CAMERA_SHORTCUTS = ['1', '2', '3'];
 
 export function mountCrtCameras(elements: {
   panel: HTMLElement;
@@ -34,10 +35,19 @@ export function mountCrtCameras(elements: {
     const cameras = view.kind === 'disabled' ? [] : view.cameras;
     if (cameras.length !== buttons.length || cameras.some((camera, index) =>
       camera.id !== buttons[index].camera.id || camera.label !== buttons[index].camera.label)) {
-      buttons = cameras.map(camera => {
+      buttons = cameras.map((camera, index) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'crt-camera-pad';
+        const shortcut = CAMERA_SHORTCUTS[index];
+        if (shortcut) {
+          const key = document.createElement('kbd');
+          key.className = 'crt-camera-key';
+          key.textContent = shortcut;
+          key.setAttribute('aria-hidden', 'true');
+          button.setAttribute('aria-keyshortcuts', shortcut);
+          button.append(key);
+        }
         const label = document.createElement('span');
         label.textContent = camera.label;
         const live = document.createElement('span');
@@ -138,6 +148,17 @@ export function mountCrtCameras(elements: {
     }
     render();
   }
+
+  window.addEventListener('keydown', event => {
+    if (!connection || view.kind !== 'ready' || pendingCut || event.defaultPrevented
+      || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const camera = view.cameras[CAMERA_SHORTCUTS.indexOf(event.key)];
+    if (!camera || document.querySelector('dialog[open]')) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input,select,textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')) return;
+    event.preventDefault();
+    void cut(camera);
+  }, { signal: lifetime });
 
   lifetime.addEventListener('abort', () => {
     setDesk(undefined);

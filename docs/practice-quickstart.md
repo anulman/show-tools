@@ -185,7 +185,7 @@ To replace the whole layout with a JSON array of assignments, run `practice bind
 
 ## Switch the CRT camera from the Desk
 
-Use **CRT cameras** in Hardware mode. The camera pads are at the top on a phone and below the main controls on desktop. The selected pad follows OBS. If a cut cannot be confirmed, check the connection message before pressing again.
+Use **CRT cameras** in Hardware mode. The camera pads are at the top on a phone and below the main controls on desktop. Press **1**, **2**, or **3** to cut to the camera with that number on its pad. Shortcuts work while the Hardware Desk has focus and no dialog or text field is active. The selected pad follows OBS. If a cut cannot be confirmed, check the connection message before pressing again.
 
 ### Connect OBS to the EliteDesk
 
