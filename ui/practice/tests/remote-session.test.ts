@@ -296,8 +296,10 @@ for (const reason of ['off', 'fault', 'disconnected']) {
       const root = new Node();
       let referenceStops = 0;
       let referenceDetaches = 0;
-      const context = vm.createContext({ root, audio: session, tunerSession: session, tunerPort: null, tunerPanel: null,
-        document: { createElement: () => new Node() }, isRunning: () => false, starting: false, outputCapture: 'idle',
+      const closeButton = new Node();
+      const context = vm.createContext({ root, state: {}, audio: session, tunerSession: session, tunerPort: null, tunerPanel: null,
+        requiredElement: (selector: string) => { assert.equal(selector, '#close-tuner'); return closeButton; },
+        HTMLButtonElement: Node, document: { createElement: () => new Node() }, isRunning: () => false, starting: false, outputCapture: 'idle',
         connected: reason !== 'disconnected', status: { kind: reason === 'fault' ? 'fault' : 'off' },
         createTunerDial: () => ({ element: new Node(), update() {}, dispose() { dialDisposals++; } }),
         transportGeneration: 0, phoneMotionAbort: undefined, releasePresses() {}, chartFollower: null, renderHardwareUnavailable() {},
@@ -314,6 +316,7 @@ for (const reason of ['off', 'fault', 'disconnected']) {
       vm.runInContext('disconnect()', context);
       assert.equal(referenceStops, 1);
       assert.equal(referenceDetaches, 1);
+      assert.equal(closeButton.textContent, 'Close tuner');
       const closed = closing ?? vm.runInContext('tunerPanel.close()', context);
       const result = await Promise.race([Promise.resolve(closed).then(() => 'closed'),
         new Promise(resolve => setTimeout(() => resolve('timeout'), 100))]);
