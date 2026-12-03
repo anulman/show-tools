@@ -579,7 +579,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     const hardware = remote ? remoteDesk?.performance() : undefined;
     if (remote && !hardware) throw new Error('Enable hardware audio first.');
     const generation = ++transportGeneration;
-    const motion = window.matchMedia('(any-pointer: coarse)').matches ? armPhoneMotionOnStart : undefined;
+    const motion = armPhoneMotionOnStart && window.matchMedia('(any-pointer: coarse)').matches ? armPhoneMotionOnStart : undefined;
     starting = true;
     // Invoke permission before the first await so Safari sees the Start gesture.
     const motionReady = motion?.();
