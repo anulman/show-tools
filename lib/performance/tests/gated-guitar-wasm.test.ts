@@ -17,7 +17,7 @@ const captureEnd = compiled.takes[guitarTake]?.captureEnd ?? assert.fail('the gu
 const gate = compiled.cues.find(cue => cue.playbackMode === 'gated' && cue.voiceId === 'guitar')
   ?? assert.fail('the chart includes a guitar gate');
 
-function guitarEngine(expression: boolean) {
+function guitarEngine(expression: boolean, rock: boolean) {
   let memory: WebAssembly.Memory;
   const instance = new WebAssembly.Instance(wasm, {
     env: { abort() { throw new Error('WASM aborted'); }, emscripten_notify_memory_growth() {} },
@@ -37,9 +37,10 @@ function guitarEngine(expression: boolean) {
   const program = encodeCompiledProgram({
     ...compiled,
     inputBindings: [{ controlId: 'blue', target: { kind: 'cue-rows', rows: [gate.buttonId] } }],
-    selections: compiled.selections.map(selection => !expression && selection.id === gate.selectionId
-      ? { ...selection, window: { kind: 'sustain' } }
-      : selection),
+    selections: compiled.selections.map(selection => {
+      if (selection.id !== gate.selectionId || rock) return selection;
+      return { ...selection, window: expression ? { kind: 'sustain', knobExpression: 'wah-bend' } : { kind: 'sustain' } };
+    }),
   });
   return new NativePerformance({ api: instance.exports, sampleRate: rate, mode: PF.PRACTICE,
     compiledProgram: Array.from(program), clickGain: 0,
@@ -57,24 +58,24 @@ function amplitude(pcm: Float32Array, hz: number) {
   return 4 * Math.hypot(cosine, sine) / pcm.length;
 }
 
-function readPitch(pcm: Float32Array) {
+function readPitch(pcm: Float32Array, minimum = .05) {
   let best = { hz: 0, amplitude: 0 };
   for (let hz = 190; hz <= 300; hz++) {
     const strength = amplitude(pcm, hz);
     if (strength > best.amplitude) best = { hz, amplitude: strength };
   }
-  assert(best.amplitude > .05, 'the guitar remains audible');
+  assert(best.amplitude > minimum, 'the guitar remains audible');
   return best.hz;
 }
 
-function expectPitch(pcm: Float32Array, semitones: number, label: string) {
+function expectPitch(pcm: Float32Array, semitones: number, label: string, minimum = .05) {
   const expected = fundamental * 2 ** (semitones / 12);
-  const actual = readPitch(pcm);
+  const actual = readPitch(pcm, minimum);
   assert(Math.abs(actual - expected) < 1.1, `${label}: expected ${expected.toFixed(1)} Hz, heard ${actual} Hz`);
 }
 
-function playGuitar(expression: boolean, check: (render: (frames: number) => Float32Array, edge: (value: 0 | 1) => void, rotate: (delta: number) => void) => void) {
-  const native = guitarEngine(expression);
+function playGuitar(expression: boolean, check: (render: (frames: number) => Float32Array, edge: (value: 0 | 1) => void, rotate: (delta: number) => void, phrase: Float32Array) => void, rock = false, amplitudeScale = 1) {
+  const native = guitarEngine(expression, rock);
   const { bpm } = song.chart;
   const framesPerBeat = rate * 60 / bpm;
   const at = (bar: number, beat = 0) => Math.ceil((1 + (bar - 1) * compiled.meter.numerator + beat) * framesPerBeat) + 64;
@@ -90,7 +91,7 @@ function playGuitar(expression: boolean, check: (render: (frames: number) => Flo
     const pcm = Float32Array.from({ length: frames }, (_, offset) => {
       if (!capture) return 0;
       const phase = 2 * Math.PI * fundamental * (frame + offset) / rate;
-      return .24 * Math.sin(phase) + lowerHarmonic * Math.sin(4 * phase) + upperHarmonic * Math.sin(7 * phase);
+      return amplitudeScale * (.24 * Math.sin(phase) + lowerHarmonic * Math.sin(4 * phase) + upperHarmonic * Math.sin(7 * phase));
     });
     native.process(pcm, [left, new Float32Array(frames)], frames);
     frame += frames;
@@ -106,11 +107,12 @@ function playGuitar(expression: boolean, check: (render: (frames: number) => Flo
     const endOfCapture = at(captureEnd.bar, captureEnd.beat);
     while (frame < endOfCapture) render(Math.min(2048, endOfCapture - frame), true);
     assert(native.compiledTake(guitarTake).ready, 'the authored guitar capture is ready before the hold');
+    const phrase = render(12000);
     const gateFrame = at(gate.bar, gate.cueBeat ?? 0);
     while (frame < gateFrame) render(Math.min(2048, gateFrame - frame));
     rotate(-24); render(6000);
     edge(1); render(12000);
-    check(render, edge, rotate);
+    check(render, edge, rotate, phrase);
   } finally {
     native.dispose();
   }
@@ -166,4 +168,25 @@ test('a guitar gate without the opt-in keeps its existing velocity bend', () => 
     assert.equal(second, first, 'equal velocity remains the same bend on an unconfigured gate');
     edge(0);
   });
+});
+
+test('Drunk Girls applies different rock voicings to loop playback and the held note', () => {
+  let dryPhrase = new Float32Array();
+  let dryHold = new Float32Array();
+  playGuitar(true, (render, edge, _, phrase) => {
+    dryPhrase = new Float32Array(phrase); dryHold = new Float32Array(render(12000)); edge(0);
+  }, false, .1);
+  playGuitar(true, (render, edge, rotate, phrase) => {
+    const root = render(12000);
+    // The input has no second harmonic. Both playback paths add amp harmonics.
+    assert(amplitude(phrase, 2 * fundamental) > .0002 + amplitude(dryPhrase, 2 * fundamental));
+    assert(amplitude(root, 2 * fundamental) > .0002 + amplitude(dryHold, 2 * fundamental));
+    const upperRatio = (pcm: Float32Array) => amplitude(pcm, 4 * fundamental) / amplitude(pcm, fundamental);
+    assert(Math.abs(upperRatio(phrase) - upperRatio(root)) > .01, 'the held note has its own amp voicing');
+    expectPitch(root, 0, 'rock guitar gate opens at root', .001);
+    rotate(12); render(12000); expectPitch(render(12000), 3, 'rock guitar retains full pitch bend', .001);
+    edge(0); assert(render(12000).every(sample => sample === 0));
+    edge(1); render(12000); expectPitch(render(12000), 0, 'rock guitar re-hit resets to root', .001);
+    edge(0);
+  }, true, .1);
 });

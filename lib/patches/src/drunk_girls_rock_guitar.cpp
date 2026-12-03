@@ -11,6 +11,7 @@ namespace {
 constexpr double tau = 6.2831853071795864769;
 constexpr double cabinet_rate = 48000;
 constexpr size_t cabinet_taps = std::size(drunk_girls::cabinet_impulse);
+constexpr size_t maximum_taps = cabinet_taps * 4;
 constexpr int oversampling = 4;
 
 struct Biquad {
@@ -102,28 +103,28 @@ struct Amp {
 struct Cabinet {
   explicit Cabinet(double rate) noexcept {
     const double ratio = cabinet_rate / rate;
-    for (size_t i = 0; i < cabinet_taps; ++i) {
+    for (size_t i = 0; i < maximum_taps; ++i) {
       const double source = i * ratio;
       const auto index = size_t(source);
       if (index + 1 >= cabinet_taps) break;
       const double left = drunk_girls::cabinet_impulse[index];
       const double right = drunk_girls::cabinet_impulse[index + 1];
-      taps[i] = float(ratio * (left + (source - index) * (right - left)));
+      taps[count++] = float(ratio * (left + (source - index) * (right - left)));
     }
   }
 
   float process(float input) noexcept {
-    history[position] = history[position + cabinet_taps] = input;
+    history[position] = history[position + count] = input;
     const float* samples = history.data() + position + 1;
     float sum = 0;
-    for (size_t i = 0; i < cabinet_taps; ++i) sum += samples[i] * taps[cabinet_taps - 1 - i];
-    if (++position == cabinet_taps) position = 0;
+    for (size_t i = 0; i < count; ++i) sum += samples[i] * taps[count - 1 - i];
+    if (++position == count) position = 0;
     return sum;
   }
 
-  std::array<float, cabinet_taps> taps{};
-  std::array<float, cabinet_taps * 2> history{};
-  size_t position = 0;
+  std::array<float, maximum_taps> taps{};
+  std::array<float, maximum_taps * 2> history{};
+  size_t position = 0, count = 0;
 };
 
 struct Pick {
@@ -174,7 +175,7 @@ class DrunkGirlsRockGuitar final : public Effect {
  public:
   DrunkGirlsRockGuitar(double rate, RockGuitarArticulation articulation, std::unique_ptr<Rack> strings) noexcept:
     descriptor_{articulation == RockGuitarArticulation::phrase ? "drunk_girls_rock_phrase" : "drunk_girls_rock_hold",
-      1, 0, strings->maximum_tail_frames() + cabinet_taps, nullptr, 0, true, true},
+      1, 0, (strings ? strings->maximum_tail_frames() : uint64_t(rate / 4)) + maximum_taps, nullptr, 0, true, true},
     rate_(rate), articulation_(articulation), strings_(std::move(strings)), amp_(rate), cabinet_(rate), pick_(rate),
     held_presence_(Response::peak, rate, 985, .67, 7) {}
 
@@ -195,7 +196,7 @@ class DrunkGirlsRockGuitar final : public Effect {
     const double clean_gain = held ? 7.5 : 5.5;
     double mic = cabinet_.process(float(driven + clean_gain * mono));
     const float string_input = float(std::clamp(5 * mono, -1., 1.));
-    const auto string = strings_->process({string_input, string_input});
+    const auto string = strings_ ? strings_->process({string_input, string_input}) : Stereo{};
     if (held) mic = pick_.process(mono, mic, amp_.input_power);
     double sample = .65 * mic + (held ? 1.1 : 2.8) * .5 * (string.left + string.right);
     if (held) sample = held_presence_.process(sample);
@@ -209,7 +210,7 @@ class DrunkGirlsRockGuitar final : public Effect {
     cabinet_.position = 0;
     pick_.reset();
     held_presence_.reset();
-    strings_->reset();
+    if (strings_) strings_->reset();
     silent_frames_ = 0;
   }
 
@@ -219,8 +220,8 @@ class DrunkGirlsRockGuitar final : public Effect {
   }
 
   std::unique_ptr<Effect> snapshot() const noexcept override {
-    auto strings = strings_->snapshot();
-    if (!strings) return nullptr;
+    auto strings = strings_ ? strings_->snapshot() : nullptr;
+    if (strings_ && !strings) return nullptr;
     auto result = std::unique_ptr<DrunkGirlsRockGuitar>(new (std::nothrow) DrunkGirlsRockGuitar(rate_, articulation_, std::move(strings)));
     if (!result) return nullptr;
     result->amp_ = amp_;
@@ -231,7 +232,7 @@ class DrunkGirlsRockGuitar final : public Effect {
     return result;
   }
 
-  size_t memory_bytes() const noexcept override { return sizeof(*this) + strings_->memory_bytes(); }
+  size_t memory_bytes() const noexcept override { return sizeof(*this) + (strings_ ? strings_->memory_bytes() : 0); }
 
  private:
   void copy_state(const Effect& other) noexcept override {
@@ -240,7 +241,7 @@ class DrunkGirlsRockGuitar final : public Effect {
     cabinet_ = source.cabinet_;
     pick_ = source.pick_;
     held_presence_ = source.held_presence_;
-    strings_->copy_state(*source.strings_);
+    if (strings_) strings_->copy_state(*source.strings_);
     silent_frames_ = source.silent_frames_;
   }
 
@@ -257,11 +258,14 @@ class DrunkGirlsRockGuitar final : public Effect {
 }
 
 std::unique_ptr<Effect> make_drunk_girls_rock_guitar(double rate, RockGuitarArticulation articulation) noexcept {
-  if ((rate != 44100 && rate != 48000)
+  if (!std::isfinite(rate) || rate < 8000 || rate > 192000
     || (articulation != RockGuitarArticulation::phrase && articulation != RockGuitarArticulation::held_note)) return nullptr;
-  std::unique_ptr<Effect> stage[]{make_tribulations_guitar(rate)};
-  auto strings = Rack::create(stage, 1);
-  if (!strings) return nullptr;
+  std::unique_ptr<Rack> strings;
+  if (rate >= 16000) {
+    std::unique_ptr<Effect> stage[]{make_tribulations_guitar(rate)};
+    strings = Rack::create(stage, 1);
+    if (!strings) return nullptr;
+  }
   return std::unique_ptr<Effect>(new (std::nothrow) DrunkGirlsRockGuitar(rate, articulation, std::move(strings)));
 }
 }
