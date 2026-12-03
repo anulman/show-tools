@@ -847,6 +847,9 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
     assert.equal(native.state().phase, 'idle', 'saving the last vocal take must not start the song');
     assert(native.compiledTake(takeIndex('backup-vox-2')).ready, 'the second vocal take is saved before dismissal');
     const ahoh = takeIndex('backup-vox-1'), lala = takeIndex('backup-vox-2');
+    const framesPerBeat = 8000 * 60 / song.chart.bpm;
+    assert(Math.abs(native.compiledTake(ahoh).frames - 8 * framesPerBeat) <= 2, 'ahoh records two bars from the first downbeat');
+    assert(Math.abs(native.compiledTake(lala).frames - 8.5 * framesPerBeat) <= 2, 'lala includes the 4& pickup and two bars');
     const sample = native.takeAudio({ take: ahoh, offset: 0, frames: 2400, token: native.takeAudioToken() });
     const pcm = new Float32Array(sample.buffer, sample.byteOffset + 12);
     const attack = pcm.findIndex(value => Math.abs(value) > .01) / 2;

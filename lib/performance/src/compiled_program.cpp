@@ -435,7 +435,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (!index(index_value, program->take_count_)) return nullptr;
     const int id = int(index_value);
     auto& take = program->takes_[id];
-    if (take.ready_layers || take.preflight || take.anchor != id || take.begin < -1 || take.begin >= 0 || take.end != take.loop_end
+    if (take.ready_layers || take.preflight || take.anchor != id || take.begin < -1 || take.begin > 0 || take.end != take.loop_end
       || take.end < program->beats_ || std::fmod(take.end, double(program->beats_)) != 0) return nullptr;
     take.preflight = true;
     program->preflight_takes_[step] = id;

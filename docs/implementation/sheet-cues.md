@@ -44,7 +44,7 @@ List the cells for essential breaks in the mapping's `guaranteedStops`. Each lis
 
 ## Counted pre-song vocal takes
 
-Write one `pre(name)4&~2b` cue in the Lead-in cell on each vocal button row. The pickup is counted from the final count-in beat. `~2b` stores the pickup plus two complete bars. An optional `ref(E4)` before the first `pre` plays one reference note. For example, write `ref(E4) pre(ahoh)4&~2b` on R1 and `pre(lala)4e~2b` on R2.
+Write one `pre(name)4&~2b` cue in the Lead-in cell on each vocal button row. The pickup is counted from the final count-in beat. Write `pre(name)1` to start on the first downbeat after the count-in. The default length is two complete bars, plus the pickup if written. Use `~1b` through `~4b` to specify the number of complete bars. An optional `ref(E4)` before the first `pre` plays one reference note. For example, write `ref(E4) pre(ahoh)4&~2b` on R1 and `pre(lala)4e~2b` on R2.
 
 Start opens the setup while a take is missing. Each mushroom press advances one waiting step, top to bottom. The reference plays once without a pitch confirmation. Each take gets its own click count-in and stores automatically. After the last take saves, the Desk waits for a fresh mushroom press to start the song count-in. The mushroom cancels setup while a reference, count-in, or recording is active. Completed takes survive Stop and a restart of the same song.
 

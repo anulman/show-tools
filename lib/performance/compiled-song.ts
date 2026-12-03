@@ -509,7 +509,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
         || (index === 0 ? parsed.referenceMidi !== song.preflight.referenceMidi : parsed.referenceMidi !== null)
         || entry.source.text.trim() !== song.chart.leadInCues[entry.buttonId]
         || !take || take.sourceName !== parsed.sourceName || take.retention !== 'variant' || take.phraseAnchorTakeId !== take.id
-        || !samePoint(take.begin, { bar: 0, beat: parsed.beat }) || !take.captureEnd || !samePoint(take.captureEnd, { bar: parsed.bars + 1, beat: 0 })
+        || !samePoint(take.begin, { bar: parsed.beat === 0 ? 1 : 0, beat: parsed.beat }) || !take.captureEnd || !samePoint(take.captureEnd, { bar: parsed.bars + 1, beat: 0 })
         || !arm || arm.kind !== 'arm' || arm.buttonId !== entry.buttonId || arm.cueBeat !== null || arm.playbackMode !== 'one-shot'
         || !commit || commit.kind !== 'commit' || commit.buttonId !== entry.buttonId || commit.cueBeat !== null || commit.launchPolicy !== 'store' || commit.playbackMode !== 'one-shot'
         || canonicalSongJson(arm.source) !== canonicalSongJson(entry.source) || canonicalSongJson(commit.source) !== canonicalSongJson(entry.source))
@@ -1383,7 +1383,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const cueFields = { buttonId, voiceId, sourceName, cueBeat: null, captureTail: 'none', tempoBeatHint: 0, playbackMode: 'one-shot',
       captureReplacement: false, groupId: null, selectionId: null, takeId: null, commitTakeId: null } satisfies Partial<CompiledCue>;
     const arm: CompiledCue = { ...cueFields, source, id: `${takeId}/arm`, kind: 'arm', bar: 0,
-      execution: { kind: 'beat', beat: spec.beat }, takeId, launchPolicy: 'autoplay' };
+      execution: spec.beat === 0 ? { kind: 'next-bar' } : { kind: 'beat', beat: spec.beat }, takeId, launchPolicy: 'autoplay' };
     const commit: CompiledCue = { ...cueFields, source, id: `${takeId}/commit`, kind: 'commit', bar: captureEnd.bar,
       execution: { kind: 'beat', beat: captureEnd.beat }, commitTakeId: takeId, launchPolicy: 'store' };
     const binding = mapping.sourceBindings?.find(binding => binding.buttonId === buttonId && binding.sourceName === sourceName);
