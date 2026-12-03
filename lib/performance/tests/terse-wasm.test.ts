@@ -829,7 +829,7 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
   try {
     native.prepareLiveEffects([]);
     native.setMicrophone(true);
-    const start = (label: string) => native.start({ runId: 'all-i-want', bpm: song.chart.bpm, countInBars: 1, startBar: bar(label), endBar: bar('Tail') });
+    const start = (label: string, bpm = song.chart.bpm) => native.start({ runId: 'all-i-want', bpm, countInBars: 1, startBar: bar(label), endBar: bar('Tail') });
     const input = { producer: 0, session: 1, bindingGeneration: native.inputRouting().bindingGeneration };
     native.inputAttach({ ...input, kind: 'pointer', releasedMask: (1 << 4) | (1 << 2) | (1 << 3), heldMask: 0 });
     let sequence = 0;
@@ -861,7 +861,9 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
     edge(2, 0);
     assert.equal(native.state().preflightStage, 4);
     render(native, 1024, 0);
-    render(native, 1024, .25);
+    const pitch = 200;
+    const tone = Float32Array.from({ length: 1024 }, (_, frame) => .25 * Math.sin(2 * Math.PI * pitch * frame / 8000));
+    native.process(tone, [new Float32Array(tone.length), new Float32Array(tone.length)], tone.length);
     edge(2, 1);
     assert.equal(native.compiledTake(ahoh).frames, 2048, 'the press commits exactly the frames between gestures');
     assert.equal(native.state().preflightStage, 5);
@@ -927,6 +929,32 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
     assert.equal(native.compiledTake(guitarTake).selectionIndex, selectionAt(guitar, '216'));
     at('217', 1);
     assert.equal(native.compiledTake(guitarTake).selectionIndex, null, 'release runs at the next downbeat');
+
+    native.setMicrophone(false);
+    for (const speed of [.75, 1.25]) {
+      native.stop();
+      start('0.1', song.chart.bpm * speed);
+      at('0.1', 2);
+      render(native, 319, 0);
+      vocalPad(2);
+      const pcm = Array.from(render(native, 8, 0));
+      assert.equal(native.compiledTake(ahoh).selectionIndex, firstAttack.selectionIndex, 'the off-grid press starts playback in the first block');
+      while (pcm.length < 1800) {
+        pcm.push(...render(native, 8, 0));
+        if (native.compiledTake(ahoh).selectionIndex === null) break;
+      }
+      const heard = pcm.findIndex(sample => Math.abs(sample) > .05);
+      const preroll = attack - firstAttack.phase + 1;
+      assert(heard >= 0 && heard <= Math.ceil(preroll / Math.min(speed, 1)) + 24, `at ${speed}x heard frame ${heard}, expected preroll around ${preroll / speed}`);
+      const sourceDuration = 2048 - (firstAttack.phase - 1);
+      assert(Math.abs(pcm.length - sourceDuration / speed) <= 9,
+        `at ${speed}x, played ${pcm.length} frames from ${sourceDuration} captured frames`);
+      const body = pcm.slice(heard + 160, -80);
+      const crossings = body.filter((sample, index) => sample >= 0 && body[index - 1] < 0).length;
+      const measured = crossings * 8000 / body.length;
+      assert(Math.abs(measured - pitch) < 22, `at ${speed}x, expected ${pitch} Hz and heard ${measured} Hz`);
+      assert.equal(native.compiledTake(ahoh).selectionIndex, null, 'tempo matching still plays only once');
+    }
   } finally { native.dispose(); }
 });
 
