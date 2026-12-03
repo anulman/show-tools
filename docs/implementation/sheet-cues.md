@@ -26,6 +26,8 @@ Use `p~2` or `p~1..2` to loop numbered phrases from one committed take. Label th
 
 Put bare `follow` in a Lead-in cell before the pad's mapped Lead-in column. Keep the arm and commit cues in their usual cells. Each named take supplies one marker through the identical marks on its fully recorded bars. A primed marker on the voice row switches to the corresponding recorded loop on the downbeat. The same marker on consecutive bars keeps the loop playing in phase. A blank or unprimed cell releases the loop.
 
+On a loop row, `follow r4&` records from the count-in pickup and selects one recorded bar per sampled mark at the preceding 4&. End that capture with `c4&` and end playback with `x4&`. In You Wanted a Hit, `-'` selects the first straight kick bar and `!'` selects the last captured bar, the fill.
+
 For All My Friends, Piano 1's `!'` selects `roll` and `-'` selects `straight`. Each track with bare `follow` selects one loop at a time.
 
 On a mapped follow row, put `follow(4)` or `follow(3&)` in the lead-in and use the same count on the row’s `r` and `c`. One continuous capture supplies all the slices. The commit stores it. The engine starts each slice at the written seam. Use one `x` with a written count or `xb` for the final automatic release.

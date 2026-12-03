@@ -415,7 +415,8 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       if (keys.has(key)) throw new Error('Duplicate authored cue cell.');
       keys.add(key);
       const shown = cell.bar === 0 ? song.chart.leadInCues[cell.buttonId] : song.chart.bars.find(bar => bar.bar === cell.bar)?.cues[cell.buttonId];
-      const parsed = parseSheetCues(cell.source.text, song.meter.numerator);
+      const arm = cell.bar === 0 ? markedFollowArm(cell.source.text, song.meter.numerator) : undefined;
+      const parsed = parseSheetCues(arm?.token ?? cell.source.text, song.meter.numerator);
       if (shown !== cell.source.text.trim() || parsed.kind !== 'parsed' || canonicalSongJson(parsed.actions) !== canonicalSongJson(cell.actions)) throw new Error('Authored cue display or semantics disagree.');
       if (song.executable) {
         const native = song.cues.filter(cue => cue.bar === cell.bar && cue.buttonId === cell.buttonId && !isPreparationCue(cue));
@@ -860,7 +861,18 @@ function writtenFollowAt(bar: number, cue: SheetCue) {
   if (cue.execution.kind === 'beat') return { bar: bar + cue.execution.barOffset, beat: cue.execution.beat };
   return null;
 }
+function markedFollowArm(text: string, beats: number) {
+  const match = /^follow\s+(r[1-9]\d*[e&a]?)$/.exec(text.trim());
+  if (!match) return undefined;
+  const token = match[1];
+  const parsed = parseSheetCues(token, beats);
+  const action = parsed.kind === 'parsed' ? parsed.actions[0] : undefined;
+  return action?.execution.kind === 'beat' && action.execution.beat >= beats - 1
+    ? { token, beat: action.execution.beat } : undefined;
+}
 function followBeat(text: string, beats: number): number | null {
+  const arm = markedFollowArm(text, beats);
+  if (arm) return arm.beat;
   const match = /^follow\(([1-9]\d*)([e&a]?)\)$/.exec(text.trim());
   if (!match) return null;
   const fraction = { e: .25, '&': .5, a: .75 }[match[2]] ?? 0;
@@ -1145,7 +1157,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       }
     }
   }
-  type StagedFollow = { beat: number; restarts: number[]; stop?: typeof PointSchema.Type };
+  type StagedFollow = { kind: 'piano' | 'guitar' | 'marked'; beat: number; restarts: number[]; stop?: typeof PointSchema.Type };
   const stagedFollow = new Map<string, StagedFollow>();
   const stagedLoopFollow = new Map<string, typeof SourceRefSchema.Type>();
   for (const { buttonId, voiceId, cueRow, follow, rhythmFollow } of mapping.controls) {
@@ -1162,23 +1174,27 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const directive = ref(cueRow, mapping.leadInColumn);
     if (rhythmFollow && (directive.text.trim() !== 'follow' || follow))
       issue('rhythm-follow-directive', 'Write bare follow in the lead-in for a rhythm-follow control.', directive);
+    const combinedArm = markedFollowArm(directive.text, mapping.meter.numerator);
+    if (combinedArm && (follow || rhythmFollow || mapping.notationVersion !== 'terse-v2'))
+      issue('follow-directive', 'Use the combined follow and pickup arm on an ordinary loop row.', directive);
     const beat = followBeat(directive.text, mapping.meter.numerator);
     if (follow && (mapping.notationVersion !== 'terse-v2' || beat === null))
       issue('follow-directive', 'Use follow(count) in the lead-in for this mapped arrangement row.', directive);
-    const track: StagedFollow | null = follow && beat !== null ? { beat, restarts: [] } : null;
+    const kind = follow ?? (combinedArm ? 'marked' : null);
+    const track: StagedFollow | null = kind && beat !== null ? { kind, beat, restarts: [] } : null;
     if (track) stagedFollow.set(buttonId, track);
     const noteBank = noteBanks.find(bank => bank.buttonId === buttonId);
     const binding = tunedNotes?.bindings.find(binding => binding.buttonId === buttonId);
     for (const [bar, column] of [[0, mapping.leadInColumn], ...chronological]) {
       const location = ref(cueRow, column), text = location.text.trim();
-      if (!text || (bar === 0 && (track || (text === 'follow' && stagedLoopFollow.has(buttonId))))) continue;
+      if (!text || (bar === 0 && ((track && !combinedArm) || (text === 'follow' && stagedLoopFollow.has(buttonId))))) continue;
       if (bar === 0 && mapping.notationVersion === 'terse-v2') {
         const spec = parsePreflightCue(text, mapping.meter.numerator);
         if (spec) { stagedPreparation.push({ buttonId, voiceId, source: location, spec }); continue; }
       }
       const override = mapping.overrides.find(o => o.a1 === location.a1);
       const migrated = mapping.notationVersion === 'dyc-v1' ? migrateDycCue(text) : { text, captureTail: 'none', tempoBeatHint: 0 } satisfies ReturnType<typeof migrateDycCue>;
-      const parsed = parseSheetCues(migrated.text, mapping.meter.numerator);
+      const parsed = parseSheetCues((bar === 0 ? combinedArm?.token : undefined) ?? migrated.text, mapping.meter.numerator);
       if (override) {
         usedOverrides.add(override.a1);
         if (override.notation !== text) { issue('stale-override', `Override expects ${JSON.stringify(override.notation)}, but the current cell differs.`, location); continue; }
@@ -1644,7 +1660,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   const followTracks: NonNullable<CompiledSong['followTracks']> = [];
   for (const control of mapping.controls) {
     const track = stagedFollow.get(control.buttonId);
-    if (!control.follow || !track) continue;
+    if (!track) continue;
     const source = ref(control.cueRow, mapping.leadInColumn);
     const captures = takes.filter(take => take.voiceId === control.voiceId);
     const [take] = captures;
@@ -1654,7 +1670,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       continue;
     }
     const result = compileSheetFollow({
-      kind: control.follow, beat: track.beat, beatsPerBar: mapping.meter.numerator,
+      kind: track.kind, beat: track.beat, beatsPerBar: mapping.meter.numerator,
       bars: chronological.map(([bar, column]) => {
         const cell = ref(control.arrangementRow, column);
         return { bar, a1: cell.a1, text: cell.text };

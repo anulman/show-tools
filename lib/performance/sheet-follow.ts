@@ -2,7 +2,7 @@ type Point = { bar: number; beat: number };
 type SheetBar = { bar: number; text: string; a1: string };
 type Window = { beginCount: number; endCount: number; loopCounts: number };
 type Track = {
-  kind: 'piano' | 'guitar';
+  kind: 'piano' | 'guitar' | 'marked';
   beat: number;
   beatsPerBar: number;
   bars: readonly SheetBar[];
@@ -25,14 +25,44 @@ export function compileSheetFollow(track: Track): { events: Action[]; issues: Is
     return { beginCount, endCount: beginCount + track.beatsPerBar, loopCounts: track.beatsPerBar };
   }
   const { begin, end } = track.take;
+  const startsInCountIn = track.kind === 'marked' && begin.bar === 0;
   if (begin.beat !== track.beat || end.beat !== track.beat || begin.bar >= end.bar
-    || absolute(track.stop) <= absolute(end) || !byBar.has(begin.bar) || !byBar.has(end.bar)) {
+    || absolute(track.stop) <= absolute(end) || (!startsInCountIn && !byBar.has(begin.bar)) || !byBar.has(end.bar)) {
     report(begin.bar, 'Follow needs a captured source with matching bar seams and a later stop.');
     return { events: [], issues };
   }
-  const events = track.kind === 'piano' ? piano(track, window, report) : guitar(track, window, report);
+  const compile = { piano, guitar, marked }[track.kind];
+  const events = compile(track, window, report);
   if (events.length) events.push({ at: track.stop, window: null });
   return { events, issues };
+}
+
+function marked(track: Track, window: (bar: number) => Window, report: (bar: number, message: string) => void): Action[] {
+  const marks = new Map(track.bars.map(bar => [bar.bar, bar.text.trim()]));
+  const sources = new Map<string, Window>();
+  const destinationOffset = Number(track.beat > 0);
+  for (let bar = track.take.begin.bar; bar < track.take.end.bar; bar++) {
+    const destination = bar + destinationOffset;
+    const mark = marks.get(destination);
+    if (!mark || !/^[^'\s]+$/.test(mark)) {
+      report(destination, 'Mark each captured bar with its unsampled pattern.');
+      continue;
+    }
+    if (!sources.has(mark)) sources.set(mark, window(bar));
+  }
+  const events: Action[] = [];
+  for (let bar = track.take.end.bar; bar < track.stop.bar + Number(track.beat < track.stop.beat); bar++) {
+    const destination = bar + destinationOffset;
+    const mark = marks.get(destination);
+    if (!mark?.endsWith("'")) {
+      if (events.at(-1)?.window) events.push({ at: { bar, beat: track.beat }, window: null });
+      continue;
+    }
+    const view = sources.get(mark.slice(0, -1));
+    if (view) events.push({ at: { bar, beat: track.beat }, window: view });
+    else report(destination, `No captured bar matches the sampled mark ${mark}.`);
+  }
+  return events;
 }
 
 function piano(track: Track, window: (bar: number) => Window, report: (bar: number, message: string) => void): Action[] {

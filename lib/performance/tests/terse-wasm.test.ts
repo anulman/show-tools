@@ -910,6 +910,44 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
   } finally { native.dispose(); }
 });
 
+test('You Wanted a Hit follows the straight kick and the fill from one pickup-aligned take', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/you-wanted-a-hit.musicxml', import.meta.url), 'utf8'));
+  const kick = song.takes.findIndex(take => take.voiceId === 'kick-beat');
+  const track = song.followTracks?.find(candidate => candidate.voiceId === 'kick-beat');
+  assert(track && kick >= 0);
+  const selectionAt = (bar: number) => {
+    const event = track.events.find(entry => entry.at.bar === bar);
+    assert(event);
+    return song.selections.findIndex(selection => selection.id === event.selectionId);
+  };
+  const straight = selectionAt(4), fill = selectionAt(7);
+  assert(straight >= 0 && fill >= 0 && straight !== fill);
+  assert.deepEqual(song.selections[straight].window, { kind: 'slice', beginCount: 0, endCount: 4, loopCounts: 4 });
+  assert.deepEqual(song.selections[fill].window, { kind: 'slice', beginCount: 12, endCount: 16, loopCounts: 4 });
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const advanceTo = (bar: number) => {
+    for (let block = 0; block < 1500; block++) {
+      if (native.state().phase === 'playing' && native.state().bar === bar) return;
+      render(native, 1024);
+    }
+    assert.fail(`Did not reach bar ${bar}`);
+  };
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'kick-follow', bpm: song.chart.bpm, countInBars: 1, startBar: 1, endBar: 47 });
+    advanceTo(5);
+    assert(native.compiledTake(kick).ready);
+    assert.equal(native.compiledTake(kick).selectionIndex, straight);
+    advanceTo(8);
+    assert.equal(native.compiledTake(kick).selectionIndex, fill);
+    advanceTo(9);
+    assert.equal(native.compiledTake(kick).selectionIndex, straight);
+    advanceTo(47);
+    assert.equal(native.compiledTake(kick).selectionIndex, null);
+  } finally { native.dispose(); }
+});
+
 test('Tribulations uses the same four recorded samples for Audition and chart playback', async () => {
   assert(tribulations.compiled);
   const native = engine(Array.from(encodeCompiledProgram(tribulations.compiled)), undefined, 48000);
