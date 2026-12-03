@@ -32,6 +32,7 @@ type TuningContext = {
   readonly compiled: import('../performance/compiled-song.js').CompiledSong | undefined;
 };
 
+const transportRun = { expectedRunId: Schema.optionalKey(Schema.NonEmptyString) };
 const Commands = Schema.Union([
 	Schema.Struct({ command: Schema.Literal('inputAttach'), args: InputAttachSchema }),
 	Schema.Struct({ command: Schema.Literal('inputEvent'), args: InputEventSchema }),
@@ -39,8 +40,8 @@ const Commands = Schema.Union([
 	Schema.Struct({ command: Schema.Literal('tuner'), args: TunerCommandSchema }),
 	Schema.Struct({ command: Schema.Literal('beginRequiredTuning'), args: RequiredTuningBankSchema }),
 	Schema.Struct({ command: Schema.Literal('configureJiggle'), args: Schema.Struct({ minimumTravel: Finite, minimumReversal: Finite }) }),
-	Schema.Struct({ command: Schema.Literal('start'), args: Schema.Struct({ bpm: Schema.optionalKey(Finite), countInBars: Schema.optionalKey(Schema.Int), startBar: Schema.optionalKey(Schema.Int), endBar: Schema.optionalKey(Schema.Int), loop: Schema.optionalKey(Schema.Boolean), automatic: Schema.optionalKey(Schema.Boolean), recordDemo: Schema.optionalKey(Schema.Boolean), runId: Schema.optionalKey(Schema.String) }) }),
-	Schema.Struct({ command: Schema.Literal('stop'), args: Schema.Struct({}) }),
+	Schema.Struct({ command: Schema.Literal('start'), args: Schema.Struct({ ...transportRun, bpm: Schema.optionalKey(Finite), countInBars: Schema.optionalKey(Schema.Int), startBar: Schema.optionalKey(Schema.Int), endBar: Schema.optionalKey(Schema.Int), loop: Schema.optionalKey(Schema.Boolean), automatic: Schema.optionalKey(Schema.Boolean), recordDemo: Schema.optionalKey(Schema.Boolean), runId: Schema.optionalKey(Schema.String) }) }),
+	Schema.Struct({ command: Schema.Literal('stop'), args: Schema.Struct(transportRun) }),
 	Schema.Struct({ command: Schema.Literal('recordDemo'), args: Schema.Struct({ recording: Schema.Boolean }) }),
 	Schema.Struct({ command: Schema.Literal('auditionTambourine'), args: TambourineAudition }),
 	Schema.Struct({ command: Schema.Literal('audition'), args: Schema.Struct({ profile: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 }))) }) }),
@@ -123,6 +124,13 @@ export function encodeInitialProfiles(configurations: unknown) {
 
 export function encodeCommand(input: unknown, state: PracticeState, songId?: string, tuning?: TuningContext) {
 	const command = decode(input);
+	function transport(operation: Buffer, expectedRunId: string | undefined) {
+		if (expectedRunId === undefined) return operation;
+		if (!tuning || expectedRunId !== state.runId) throw new Error('Transport changed. Check the current song and try again.');
+		const suffix = Buffer.alloc(8);
+		suffix.writeBigUInt64LE(tuning.run);
+		return Buffer.concat([operation, suffix]);
+	}
 	switch (command.command) {
 		case 'inputAttach': {
 			const a = command.args;
@@ -153,9 +161,9 @@ export function encodeCommand(input: unknown, state: PracticeState, songId?: str
 		case 'start': {
 			const { bpm = state.bpm, countInBars = 1, startBar = 1, endBar = state.endBar, loop = false, automatic = false } = command.args;
 			if (bpm < 40 || bpm > 240 || countInBars < 0 || countInBars > 4 || startBar < 1 || endBar < startBar) throw new Error('Invalid start options');
-			return numeric(command.args.recordDemo ? 21 : 1, [bpm, countInBars, startBar, endBar, Number(loop), Number(automatic)]);
+			return transport(numeric(command.args.recordDemo ? 21 : 1, [bpm, countInBars, startBar, endBar, Number(loop), Number(automatic)]), command.args.expectedRunId);
 		}
-		case 'stop': return numeric(2);
+		case 'stop': return transport(numeric(2), command.args.expectedRunId);
 		case 'recordDemo': return numeric(command.args.recording ? 19 : 20);
 		case 'audition': return numeric(22, [command.args.profile ?? -1]);
 		case 'auditionTambourine':

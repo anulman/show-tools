@@ -60,6 +60,7 @@ export class NativeInstrument implements Instrument {
 		const status = result.readUInt32LE(0);
 		const code = result.readInt32LE(4);
 		const revision = result.readBigUInt64LE(8);
+		if (status === 4) return { outcome: 'rejected', error: 'Transport changed. Check the current song and try again.' };
 		if (status > 3) throw new Error('Invalid host result status');
 		if (status !== 0) return { outcome: 'rejected', error: status === 3 ? 'Host is busy' : `Native command rejected (${code})` };
 		const readback = await this.waitForRevision(connection, revision);

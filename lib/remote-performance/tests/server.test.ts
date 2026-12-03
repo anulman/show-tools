@@ -465,7 +465,16 @@ test('installed catalog switches all three songs while stopped without replacing
       if (songId === 'tribulations') {
         const strum = tribulations.compiled?.takes.findIndex(take => take.id === 'tribulations/guitar/take-1');
         assert.ok(strum !== undefined && strum >= 0);
-        assert.equal((await command('start', { bpm: 240, startBar: 13, endBar: 21, countInBars: 0 })).outcome, 'applied');
+        assert.ok(previous.audio.kind === 'ready');
+        const oldStart = await command('start', { expectedRunId: previous.audio.performance.state.runId });
+        assert.equal(oldStart.outcome, 'rejected');
+        assert.match(oldStart.error, /transport changed/i);
+        const expectedRunId = performance().runId;
+        assert.equal((await command('start', { bpm: 240, startBar: 13, endBar: 21, countInBars: 0, expectedRunId })).outcome, 'applied');
+        const oldStop = await command('stop', { expectedRunId });
+        assert.equal(oldStop.outcome, 'rejected');
+        assert.match(oldStop.error, /transport changed/i);
+        assert.equal(performance().phase, 'playing');
         assert.equal((await command('configureJiggle', { minimumTravel: 8, minimumReversal: 3 })).outcome, 'applied',
           'the board’s calibrated thresholds survive replacement');
         await until(() => performance().compiledTakes?.[strum]?.ready ? true : undefined,

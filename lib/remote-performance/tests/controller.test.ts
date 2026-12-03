@@ -161,7 +161,13 @@ test('physical mushroom cannot panic during All I Want gesture capture', async (
       return current.performance.state.preflightStage === expected ? current.performance.state : undefined;
     });
     assert.equal((await command('inputAttach', { ...identity, kind: 'physical', releasedMask: 63, heldMask: 0 })).outcome, 'applied');
-    assert.equal((await command('start', { bpm: 240, startBar: 1, endBar: 10, countInBars: 1 })).outcome, 'applied');
+    const startOptions = { bpm: 240, startBar: 1, endBar: 10, countInBars: 1 };
+    assert.equal((await command('start', startOptions)).outcome, 'applied');
+    const preflight = await stage(1);
+    const stopped = await command('stop', { expectedRunId: preflight.runId });
+    assert.equal(stopped.outcome, 'applied');
+    assert.equal(stopped.state.preflightStage, 0);
+    assert.equal((await command('start', { ...startOptions, expectedRunId: stopped.state.runId })).outcome, 'applied');
     await stage(1);
     await tap(5);
     await stage(3);

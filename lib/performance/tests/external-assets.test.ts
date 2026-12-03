@@ -51,7 +51,7 @@ test('asset hash, URI, container and native manifest limits fail before preparat
   const externalSamples = [{ slot: 0, voiceId: 'tambourine', begin: { bar: 2, beat: 0 }, end: { bar: 4, beat: 0 }, asset: { ...asset, sha256: '0'.repeat(64) } }];
   const prepared = packageFixture(decodeCompiledSong({ ...song, externalSamples }));
   assert.throws(() => validateInstalledPackage(prepared.manifest, prepared.packet, prepared.configurations), /SHA-256/);
-  assert.throws(() => validateInstalledPackage(Buffer.alloc(1024 * 1024 + 1), prepared.packet, prepared.configurations), /1 MiB/);
+  assert.throws(() => validateInstalledPackage(Buffer.alloc(2 * 1024 * 1024 + 1), prepared.packet, prepared.configurations), /2 MiB/);
   assert.throws(() => decodeCompiledSong({ ...song, externalSamples, noteBanks: [{ buttonId: 'R2', toleranceMs: 25, notes: [{ slot: 0, at: { bar: 2, beat: 0 } }] }] }), /cannot own the same slot/);
 });
 
@@ -103,7 +103,7 @@ test('deferred asset verification cancellation creates no engine and overlapping
   await current.dispose();
 });
 
-test('asset preparation waits for stopped host acknowledgments before completing the package', async () => {
+test('asset preparation waits for the host to acknowledge the bundled WAV', { timeout: 8000 }, async () => {
   const { once } = await import('node:events');
   const { createServer } = await import('node:net');
   const { mkdtemp, rm } = await import('node:fs/promises');
@@ -119,7 +119,7 @@ test('asset preparation waits for stopped host acknowledgments before completing
   const directory = await mkdtemp(join(tmpdir(), 'external-package-'));
   const path = join(directory, 'host.sock');
   const operations: number[] = [];
-  const received = deferred<void>();
+  const received = deferred<Buffer>();
   const release = deferred<void>();
   const sockets = new Set<import('node:net').Socket>();
   const server = createServer(socket => {
@@ -133,11 +133,8 @@ test('asset preparation waits for stopped host acknowledgments before completing
         if (frame.tag !== 3) continue;
         const opcode = frame.payload.readUInt16LE(32); operations.push(opcode);
         const acknowledge = () => socket.write(encodeFrame({ tag: 4, sequence: frame.sequence, payload: Buffer.alloc(16) }));
-        if (opcode === 15) {
-          assert.equal(frame.payload.readUInt32LE(34), 0); assert.equal(frame.payload.readUInt32LE(38), bytes.length);
-          assert.deepEqual(frame.payload.subarray(42), bytes);
-          received.resolve(); void release.promise.then(acknowledge);
-        } else acknowledge();
+        received.resolve(frame.payload.subarray(32));
+        void release.promise.then(acknowledge);
       }
     });
   });
@@ -145,9 +142,19 @@ test('asset preparation waits for stopped host acknowledgments before completing
     server.listen(path); await once(server, 'listening');
     let ready = false;
     const preparing = prepareInstalledPackage(path, installed).then(() => { ready = true; });
-    await received.promise; assert.equal(ready, false, 'Ready waits for the asset preparation acknowledgment');
-    assert.deepEqual(operations, [9, 15]); release.resolve(); await preparing; assert.equal(ready, true);
+    const operation = await Promise.race([received.promise, preparing.then(() => { throw new Error('Host never received the package'); })]);
+    assert.equal(ready, false, 'Ready waits for the asset preparation acknowledgment');
+    assert.equal(operation.readUInt16LE(0), 9);
+    const headerBytes = 2 + 4 + 4 + 4 + 2 * PF.VOICE_PROFILES * 4 + 32;
+    const assetOffset = headerBytes + operation.readUInt32LE(2) + operation.readUInt32LE(6) + operation.readUInt32LE(10) * PF.EFFECT_BYTES;
+    assert.equal(operation.readUInt16LE(assetOffset), 15);
+    assert.equal(operation.readUInt32LE(assetOffset + 2), 0);
+    assert.equal(operation.readUInt32LE(assetOffset + 6), bytes.length);
+    assert.deepEqual(operation.subarray(assetOffset + 10), bytes);
+    release.resolve(); await preparing; assert.equal(ready, true);
+    assert.deepEqual(operations, [9]);
   } finally {
+    release.resolve();
     for (const socket of sockets) socket.destroy();
     if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await rm(directory, { recursive: true, force: true });

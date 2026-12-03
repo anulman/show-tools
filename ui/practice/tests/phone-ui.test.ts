@@ -89,8 +89,10 @@ for (const song of [christmas, tribulations]) {
     const surface: MotionSurface = { secure: true, available: true,
       permission() { events.push('permission'); return new Promise(resolve => { grant = resolve; }); },
       listen(receive) { listener = receive; return () => { listener = undefined; }; }, hide() { return () => {}; } };
+    let currentRun = 'before-permission';
     const audio = {
-      async start() { assert(listener); events.push('count-in'); context.running = true; },
+      snapshot: () => ({ runId: currentRun }),
+      async start(_options: unknown, expectedRunId: string) { assert(listener); assert.equal(expectedRunId, 'before-permission'); events.push('count-in'); context.running = true; },
       async control({ id, slot }: { id: string; slot: number }) { events.push(`${id}/${slot}`); },
     };
     const context = {
@@ -125,6 +127,7 @@ for (const song of [christmas, tribulations]) {
     assert.equal(listener, undefined);
     const started = vm.runInContext('startPractice()', context);
     assert.deepEqual(events, ['permission', 'permission']);
+    currentRun = 'changed-while-calibrating';
     grant('granted');
     await new Promise(resolve => setImmediate(resolve));
     const shake = readListener();

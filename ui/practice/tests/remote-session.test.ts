@@ -84,6 +84,44 @@ test('camera cuts use authenticated readback independently of hardware audio com
   assert.equal(cameraRequest?.aborted, true);
 });
 
+for (const outcome of ['applied', 'rejected', 'unknown']) test(`Stop during an outstanding Start tracks only that Start (${outcome})`, async () => {
+  await fixture(async ({ desk, publish }) => {
+    const configured = { ...performance, state: { ...state, runId: 'host:40' } };
+    await publish({ type: 'desk', view: { ...ready, audio: { ...ready.audio, performance: configured } } });
+    const session = desk.performance();
+    let answer!: (value: Response) => void;
+    const request = new Promise<Response>(resolve => { answer = resolve; });
+    const requests: { command: string; args: { expectedRunId: string } }[] = [];
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      requests.push(body);
+      return body.command === 'start' ? request : Response.json({ outcome: 'rejected', error: 'Transport changed' });
+    };
+    try {
+      const start = session.start();
+      const stop = session.stop();
+      assert.deepEqual(requests.map(request => request.command), ['start']);
+      // SSE from another desk has already advanced past the run created by this Start.
+      await publish({ type: 'native', serverEpoch: 'server', revision: '5', attempt: 'attempt', performance: {
+        ...configured, revision: '3', state: { ...state, runId: 'host:42', phase: 'playing' },
+      } });
+      answer(Response.json(outcome === 'applied'
+        ? { ...configured, outcome, revision: '2', state: { ...state, runId: 'host:41' } }
+        : { outcome, error: 'Start did not confirm' }));
+      if (outcome === 'applied') {
+        await start;
+        await assert.rejects(stop, /Transport changed/);
+        assert.deepEqual(requests.map(request => request.args.expectedRunId), ['host:40', 'host:41']);
+        assert.equal(session.snapshot().runId, 'host:42');
+      } else {
+        await Promise.all([assert.rejects(start), assert.rejects(stop)]);
+        assert.equal(requests.length, 1);
+      }
+    } finally { globalThis.fetch = fetch; }
+  });
+});
+
 test('off desk enables without transport start and shares command sequencing across lifecycle cycles', async () => {
   await fixture(async ({ desk, calls, publish }) => {
     assert.equal(desk.snapshot().audio.kind, 'off');
@@ -100,6 +138,8 @@ test('off desk enables without transport start and shares command sequencing acr
     await publish({ type: 'desk', view: { ...ready, revision: '7', audio: { ...ready.audio, attempt: 'next', performance: { ...performance, hostEpoch: 'next-host' } } } });
     assert.notEqual(desk.performance(), session);
     assert.deepEqual(calls.map(call => [call.url, call.body.sequence]), [['/api/audio', 1], ['/api/command', 2], ['/api/command', 3], ['/api/audio', 4], ['/api/audio', 5]]);
+    assert.deepEqual(calls[1]?.body.args, { bpm: 120, expectedRunId: state.runId });
+    assert.deepEqual(calls[2]?.body.args, { expectedRunId: state.runId });
     assert.deepEqual(calls[1]?.body.target, { attempt: 'attempt', hostEpoch: 'host' });
   });
 });

@@ -273,6 +273,7 @@ export class RemoteSession {
   readonly monitoringRelationship = 'unknown' as const;
   readonly requiresInputRetirementProof = true;
   private readonly inputAttempts = new Map<InputAttachArgs['kind'], { intentId: string; args: InputAttachArgs; status: InputIntentStatus }>();
+  private pendingStart?: { before: string; result: Promise<PracticeState> };
   private valid = true;
   private latest: NativePerformance;
   constructor(private readonly desk: RemoteDesk, private readonly target: NativeTarget, performance: NativePerformance, private chart: ChartMetadata) {
@@ -307,8 +308,26 @@ export class RemoteSession {
     if (!this.valid) return Promise.reject(new Error('Hardware audio session is stale.'));
     return this.desk.command(this, this.target, command, args);
   }
-  start(options: StartOptions = {}) { return this.command('start', { ...options, ...(this.demoState() === undefined ? {} : { recordDemo: true }) }); }
-  stop() { return this.command('stop'); }
+  async start(options: StartOptions = {}, expectedRunId = this.latest.state.runId) {
+    const result = this.command('start', { ...options, expectedRunId, ...(this.demoState() === undefined ? {} : { recordDemo: true }) });
+    const pending = { before: expectedRunId, result };
+    this.pendingStart = pending;
+    try { return await result; }
+    finally { if (this.pendingStart === pending) this.pendingStart = undefined; }
+  }
+  async stop() {
+    const pending = this.pendingStart;
+    let expectedRunId = this.latest.state.runId;
+    if (pending) {
+      await pending.result;
+      // A guarded Start advances its accepted run exactly once. Readback may already describe another desk's run.
+      const prefix = this.target.hostEpoch + ':';
+      const run = pending.before.slice(prefix.length);
+      if (!pending.before.startsWith(prefix) || !/^(0|[1-9][0-9]{0,19})$/.test(run)) throw new Error('Hardware Start run is unknown.');
+      expectedRunId = prefix + (BigInt(run) + 1n);
+    }
+    return this.command('stop', { expectedRunId });
+  }
   demoState() { return this.latest.demo; }
   auditionProfile() { return this.latest.audition; }
   auditionTambourine(velocity: number, slot?: number) { return this.command('auditionTambourine', { velocity, slot }); }
