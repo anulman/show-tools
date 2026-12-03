@@ -1,4 +1,5 @@
 #include "patch_engine.h"
+#include "drunk_girls_rock_guitar.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -938,7 +939,45 @@ void warped_loop_preserves_pitch_and_source_cutoff() {
   }
 }
 
+void rock_guitar_rack_preserves_state() {
+  fixture.reserve(fixture.size() + 1024);
+  for (const double rate : {44100., 48000.}) {
+    for (const auto style : {RockGuitarArticulation::phrase, RockGuitarArticulation::held_note}) {
+      std::unique_ptr<Effect> stages[]{make_drunk_girls_rock_guitar(rate, style)};
+      auto rack = Rack::create(stages, 1);
+      require(rack && rack->supports_capture(), "rock guitar admits the capture rack contract");
+      auto destination = rack->snapshot();
+      require(bool(destination), "rock guitar rack snapshot");
+      const auto note = [rate](int frame) {
+        const double phase = 6.283185307179586 * 160 * frame / rate;
+        const float sample = float(.018 * (std::sin(phase) + .20 * std::sin(3 * phase)));
+        return Stereo{sample, sample};
+      };
+      double energy = 0;
+      NoHeap guard;
+      for (int i = 0; i < 4096; ++i) rack->process(note(i));
+      require(destination->copy_state(*rack), "rock guitar transfers a running note");
+      for (int i = 4096; i < 8192; ++i) {
+        const auto sample = rack->process(note(i));
+        require(std::isfinite(sample.left) && std::abs(sample.left) <= 1, "rock amp has bounded output");
+        close(sample.left, sample.right, "single amp output is centered");
+        equal(sample, destination->process(note(i)), "transferred rock amp renders the same continuation");
+        energy += sample.left * sample.left;
+        if (i % 16 == 0) fixture.push_back(sample);
+      }
+      require(energy > 10, "quiet captured guitar drives the amp");
+      for (uint64_t i = 0; i < rack->maximum_tail_frames(); ++i) rack->process({});
+      equal(rack->process({}), {}, "rock amp returns to silence after the release");
+      rack->reset();
+      destination->reset();
+      for (int i = 0; i < 4096; ++i)
+        equal(rack->process(note(i)), destination->process(note(i)), "new note starts from the reset circuit state");
+    }
+  }
+}
+
 int main(int argc, char** argv) {
+  rock_guitar_rack_preserves_state();
   sustain_loop_blends_the_seam_and_attacks_once();
   coherent_sustain_holds_a_fractional_cycle_without_pulsing();
   warped_loop_preserves_pitch_and_source_cutoff();

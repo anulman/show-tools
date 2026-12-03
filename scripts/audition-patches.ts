@@ -14,13 +14,15 @@ export class AuditionError extends Error {
   constructor(readonly code: string, cause: string, readonly nextStep: string, readonly status: 'blocked' | 'needs-chief' = 'blocked') { super(cause); }
 }
 function fail(code: string, cause: string, nextStep: string, status: 'blocked' | 'needs-chief' = 'blocked'): never { throw new AuditionError(code, cause, nextStep, status); }
-type Patch = 'tribulations-guitar' | 'slapback' | 'chorus';
+const patchNames = ['tribulations-guitar', 'drunk-girls-rock-phrase', 'drunk-girls-rock-hold', 'slapback', 'chorus'] as const;
+const decodePatchName = Schema.decodeUnknownOption(Schema.Literals(patchNames));
+type Patch = typeof patchNames[number];
 type Rate = 44100 | 48000;
 type Source = { kind: 'synthetic'; rate: Rate } | { kind: 'file'; path: string };
 export interface AuditionOptions { source: Source; patch: Patch; inputGain: number; outputGain: number; out: string }
 const help = `Usage: node --import tsx scripts/audition-patches.ts
   --source synthetic --rate 44100|48000 | --input INPUT.wav
-  --patch tribulations-guitar|slapback|chorus
+  --patch ${patchNames.join('|')}
   --input-gain NUMBER --output-gain NUMBER --out NEW_DIRECTORY [--json]
 
 Produces source.wav, A.wav (dry), B.wav (patch), C.wav (exact B duplicate), and manifest.json.
@@ -42,9 +44,9 @@ export function parseArguments(args: readonly string[]): AuditionOptions {
       fail('INVALID_ARGUMENTS', `Unknown, repeated, or incomplete option: ${key}`, 'Run with --help and supply each option once.');
     values.set(key, value);
   }
-  const selected = values.get('--patch');
-  if (selected !== 'tribulations-guitar' && selected !== 'slapback' && selected !== 'chorus')
-    fail('UNKNOWN_PATCH', 'Choose an existing canonical patch.', 'Set --patch tribulations-guitar, slapback, or chorus.');
+  const selected = decodePatchName(values.get('--patch'));
+  if (selected._tag === 'None')
+    fail('UNKNOWN_PATCH', 'Choose an existing patch.', `Set --patch to one of ${patchNames.join(', ')}.`);
   let source: Source;
   const input = values.get('--input');
   if (input !== undefined && input.length > 0 && !values.has('--source') && !values.has('--rate')) source = { kind: 'file', path: resolve(input) };
@@ -55,7 +57,7 @@ export function parseArguments(args: readonly string[]): AuditionOptions {
   } else fail('INVALID_SOURCE', 'Choose exactly one source. File input retains its own rate.', 'Supply --source synthetic --rate 48000, or --input INPUT.wav without --rate.');
   const out = values.get('--out');
   if (!out?.trim()) fail('MISSING_OUTPUT', 'No output directory was selected.', 'Supply --out with a new directory path.');
-  return { source, patch: selected, inputGain: gain(values.get('--input-gain'), 'input-gain'), outputGain: gain(values.get('--output-gain'), 'output-gain'), out: resolve(out) };
+  return { source, patch: selected.value, inputGain: gain(values.get('--input-gain'), 'input-gain'), outputGain: gain(values.get('--output-gain'), 'output-gain'), out: resolve(out) };
 }
 function invalidWave(cause: string): never {
   fail('INVALID_WAV', cause, 'Export a nonempty mono/stereo PCM16 or float32 RIFF WAV at 44100 or 48000 Hz, at most 30 seconds. No file was substituted.');
@@ -89,7 +91,7 @@ export function readRegularFile(path: string, limit: number, kind: 'input' | 're
     return reject(`Cannot read the selected file: ${error instanceof Error ? error.message : String(error)}`);
   } finally { if (descriptor !== undefined) closeSync(descriptor); }
 }
-const descriptorSchema = Schema.Struct({ type: Schema.Literals(['tribulations_guitar', 'slapback', 'chorus']),
+const descriptorSchema = Schema.Struct({ type: Schema.Literals(['tribulations_guitar', 'drunk_girls_rock_phrase', 'drunk_girls_rock_hold', 'slapback', 'chorus']),
   version: Schema.Literal(1), maximumTailFrames: Schema.Int });
 const decodeDescriptor = Schema.decodeUnknownSync(descriptorSchema);
 export function decodeWave(bytes: Buffer) {
@@ -192,7 +194,7 @@ export function audition(options: AuditionOptions) {
       if (error instanceof AuditionError) throw error;
       fail('INVALID_RENDER', 'Renderer returned an invalid shared-effect descriptor.', 'The Chief must repair the renderer protocol and rerun; no audition was published.', 'needs-chief');
     }
-    const expectedType = options.patch === 'tribulations-guitar' ? 'tribulations_guitar' : options.patch;
+    const expectedType = options.patch.replaceAll('-', '_');
     if (descriptor.type !== expectedType || descriptor.maximumTailFrames < 0 || descriptor.maximumTailFrames > rate * 12)
       fail('INVALID_RENDER', 'Renderer descriptor does not match the requested patch or tail limit.', 'The Chief must repair the renderer protocol and rerun; no audition was published.', 'needs-chief');
     const expectedSourceFrames = decoded?.frames ?? rate * 2;

@@ -1,4 +1,5 @@
 #include "patch_engine.h"
+#include "drunk_girls_rock_guitar.h"
 #include "tribulations_guitar.h"
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,10 @@ bool number(const char* text, double& value) {
 }
 std::unique_ptr<patches::Effect> prepare(double rate, const char* patch) {
   if (std::strcmp(patch, "tribulations-guitar") == 0) return patches::make_tribulations_guitar(rate);
+  if (std::strcmp(patch, "drunk-girls-rock-phrase") == 0)
+    return patches::make_drunk_girls_rock_guitar(rate, patches::RockGuitarArticulation::phrase);
+  if (std::strcmp(patch, "drunk-girls-rock-hold") == 0)
+    return patches::make_drunk_girls_rock_guitar(rate, patches::RockGuitarArticulation::held_note);
   if (std::strcmp(patch, "slapback") == 0) return patches::make_slapback(rate);
   if (std::strcmp(patch, "chorus") == 0) return patches::make_chorus(rate);
   return nullptr;
