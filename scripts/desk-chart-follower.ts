@@ -3,14 +3,49 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { chartMetadata } from '../lib/performance/chart.js';
+import { Schema } from 'effect';
+import { ChartSchema } from '../lib/performance/compiled-song.js';
 import { DESK_STREAM_IDLE_MS } from '../lib/remote-performance/event-liveness.js';
-import { decodeDeskBootstrap, decodeDeskPublication, type DeskPublication, type DeskView } from '../lib/remote-performance/session-schema.js';
+import { NativeEventSchema, NativeStateSchema } from '../lib/remote-performance/native-schema.js';
+import { AttemptSchema, DeskBootstrapSchema, NativeEpochSchema, ServerEpochSchema } from '../lib/remote-performance/session-schema.js';
 import { selectionFromEvent, type ChartSelection } from '../ui/practice/sheets-extension/selection.js';
 import type { openChart } from './open-chart.js';
 
 const MESSAGE_LIMIT = 8 * 1024 * 1024;
 const TOKEN_LIMIT = 4096;
+
+const { phase, bar, chart: stateChart, seq, runId } = NativeStateSchema.fields;
+const PositionState = Schema.Struct({ phase, bar, chart: stateChart });
+const TrackableState = Schema.Struct({ ...PositionState.fields, seq, runId });
+const { spreadsheetId, sheetId, leadInColumn } = ChartSchema.fields;
+const SheetChart = Schema.Struct({ spreadsheetId, sheetId, leadInColumn,
+  bars: Schema.Array(Schema.Struct({ column: Schema.Int })).check(Schema.isMaxLength(4096)) });
+const FollowerView = Schema.Struct({
+  serverEpoch: ServerEpochSchema,
+  song: Schema.Struct({ chart: SheetChart }),
+  audio: Schema.Union([
+    Schema.Struct({ kind: Schema.Literals(['off', 'starting', 'stopping', 'fault']) }),
+    Schema.Struct({ kind: Schema.Literal('ready'), attempt: AttemptSchema,
+      performance: Schema.Struct({ hostEpoch: NativeEpochSchema, state: TrackableState }) }),
+  ]),
+});
+const FollowerPublication = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('desk'), view: FollowerView }),
+  Schema.Struct({ type: Schema.Literal('native'), serverEpoch: ServerEpochSchema, attempt: AttemptSchema,
+    performance: Schema.Struct({ hostEpoch: NativeEpochSchema, state: Schema.Struct({ phase }) }) }),
+  Schema.Struct({ type: Schema.Literal('event'), attempt: AttemptSchema, event: Schema.Struct({
+    v: NativeEventSchema.fields.v, seq, runId, type: Schema.NonEmptyString, state: PositionState,
+  }) }),
+  Schema.Struct({ type: Schema.Literal('gap') }),
+]);
+const decodeFollowerBootstrap = Schema.decodeUnknownSync(Schema.Struct({
+  sessionId: DeskBootstrapSchema.fields.sessionId, view: FollowerView,
+}));
+const decodeFollowerPublication = Schema.decodeUnknownSync(FollowerPublication);
+
+function sheetPosition({ spreadsheetId, sheetId, leadInColumn, bars }: typeof SheetChart.Type) {
+  return { spreadsheetId, sheetId, leadInColumn, columns: bars.map(bar => bar.column) };
+}
 
 export async function configureDeskChartSource(env: NodeJS.ProcessEnv) {
   const origin = env.SHOW_TOOLS_DESK_ORIGIN;
@@ -59,7 +94,7 @@ async function readBootstrap(response: Response, signal: AbortSignal) {
     if (bytes > MESSAGE_LIMIT) throw new DeskProtocolError('The EliteDesk session exceeds the size limit.');
     chunks.push(chunk);
   }
-  try { return decodeDeskBootstrap(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+  try { return decodeFollowerBootstrap(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
   catch { throw new DeskProtocolError('The EliteDesk returned an invalid session.'); }
 }
 
@@ -128,7 +163,7 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
     }
     return response;
   }
-  function followSnapshot(view: DeskView, chart: ReturnType<typeof chartMetadata>) {
+  function followSnapshot(view: typeof FollowerView.Type, chart: ReturnType<typeof sheetPosition>) {
     const state = view.audio.kind === 'ready' ? view.audio.performance.state : undefined;
     if (state && (state.phase === 'playing' || state.phase === 'count-in')) {
       receive({ v: 1, seq: state.seq, runId: state.runId, state: { ...state, chart: state.chart ?? chart } });
@@ -149,7 +184,7 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
         const admission = AbortSignal.any([connected, AbortSignal.timeout(DESK_STREAM_IDLE_MS)]);
         const bootstrap = await readBootstrap(await get('/api/session', admission), admission);
         let view = bootstrap.view;
-        let chart = chartMetadata(view.song.chart);
+        let chart = sheetPosition(view.song.chart);
         expectData();
         const stream = await get('/api/events', connected, bootstrap.sessionId);
         if (!stream.body || !stream.headers.get('content-type')?.startsWith('text/event-stream')) {
@@ -173,15 +208,14 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
             buffer = buffer.slice(end + 2);
             if (message.length > MESSAGE_LIMIT) throw new DeskProtocolError('An EliteDesk event exceeds the size limit.');
             if (!message.startsWith('data: ')) continue;
-            let publication: DeskPublication;
-            try { publication = decodeDeskPublication(JSON.parse(message.slice(6))); }
+            let publication: typeof FollowerPublication.Type;
+            try { publication = decodeFollowerPublication(JSON.parse(message.slice(6))); }
             catch { throw new DeskProtocolError('The EliteDesk sent an invalid event.'); }
             if (publication.type === 'gap') throw new Error('The EliteDesk reported dropped events.');
             if (publication.type === 'desk') {
               if (publication.view.serverEpoch !== view.serverEpoch) throw new Error('The EliteDesk server restarted.');
-              if (publication.view.song.id !== view.song.id || publication.view.song.compiled?.source.digest !== view.song.compiled?.source.digest)
-                chart = chartMetadata(publication.view.song.chart);
               view = publication.view;
+              chart = sheetPosition(view.song.chart);
               followSnapshot(view, chart);
             } else if (publication.type === 'native' && publication.serverEpoch === view.serverEpoch && view.audio.kind === 'ready'
               && publication.attempt === view.audio.attempt && publication.performance.hostEpoch === view.audio.performance.hostEpoch) {

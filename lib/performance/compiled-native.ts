@@ -31,7 +31,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const profileRows = song.takes.flatMap((take, index) => take.profile === undefined || take.profile === indexOf(voices, take.voiceId) ? [] : [index, take.profile]);
   const profiles = profileRows.length ? [PF.COMPILED_PROFILES_MAGIC, profileRows.length / PF.COMPILED_PROFILES_FIELDS, ...profileRows] : [];
   const legacy = song.inputBindings === undefined && !song.releaseCapturePairs?.length && !song.playbackPairs?.length && !profileRows.length && !song.readyLayerAnchorIds?.length && song.notationVersion === 'dyc-v1' && !song.externalSamples?.length && !song.noteBanks?.length && !song.knobCues?.length && !song.preflight && !song.tail && song.cues.every(cue =>
-    !cue.captureReplacement && cue.launchPolicy === 'autoplay' && cue.playbackMode === 'loop' && cue.groupId === null && cue.sourceName === null
+    !cue.captureReplacement && !cue.guaranteedStop && cue.launchPolicy === 'autoplay' && cue.playbackMode === 'loop' && cue.groupId === null && cue.sourceName === null
     && (cue.execution.kind !== 'beat' || !cue.execution.barOffset));
   const cueFields = legacy ? PF.COMPILED_LEGACY_CUE_FIELDS : PF.COMPILED_CUE_FIELDS;
   const header = [PF.COMPILED_MAGIC, legacy ? PF.COMPILED_LEGACY_VERSION : PF.COMPILED_VERSION, song.meter.numerator, song.chart.bars.length,
@@ -43,7 +43,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
       take.loopEnd.bar, take.loopEnd.beat, indexOf(takes, take.phraseAnchorTakeId)];
   });
   const cueRows = song.cues.flatMap(cue => [CONTROL_IDS.indexOf(cue.buttonId), indexOf(voices, cue.voiceId), cue.bar,
-    cue.cueBeat ?? -1, kinds[cue.kind], cue.execution.kind === 'now' ? 0 : cue.execution.kind === 'next-bar' ? 1 : 2,
+    cue.cueBeat ?? -1, kinds[cue.kind], cue.guaranteedStop ? PF.COMPILED_GUARANTEED_STOP_TIMING : cue.execution.kind === 'now' ? 0 : cue.execution.kind === 'next-bar' ? 1 : 2,
     cue.execution.kind === 'beat' ? cue.execution.beat : 0, optionalIndex(takes, cue.takeId),
     optionalIndex(takes, cue.commitTakeId), optionalIndex(selections, cue.selectionId), cue.tempoBeatHint,
     ...(legacy ? [] : [cue.launchPolicy === 'store' ? 1 : 0, { loop: 0, 'one-shot': 1, held: 2, gated: 3, 'quantized-one-shot': PF.QUANTIZED_ONESHOT_MODE }[cue.playbackMode],

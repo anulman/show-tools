@@ -607,7 +607,7 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
     native.inputEvent({ ...source, sequence: ++sequence, input: 5, value: 0 });
     assert.equal(native.call('pf_input_is_panic', native.handle, source.producer, source.session, bindingGeneration, sequence + 1, 5, 1), 1);
     native.stop();
-    native.start({ ...request, startBar: 1, endBar: 15 });
+    native.start({ ...request, startBar: 1, endBar: 66 });
     assert.equal(native.state().preflightStage, 0, 'a completed bank remains available for restart');
     assert.deepEqual(native.tuningBankState().midi, targetNotes);
     const backing = ['disco-beat', 'tom-toms'].map(voiceId => {
@@ -616,15 +616,20 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
       return index;
     });
     const playback = () => backing.map(index => native.state().compiledTakes?.[index]?.playback);
-    until(native, 12, 2);
-    assert.deepEqual(playback(), ['playing', 'playing']);
-    native.control({ id: 'R1' });
-    native.control({ id: 'L1' });
-    until(native, 12, 4);
-    assert.deepEqual(playback(), ['idle', 'idle'], 'both parts stay stopped through the break');
-    until(native, 13);
-    assert.deepEqual(playback(), ['playing', 'playing'], 'both parts resume on the downbeat without a turn');
-    assert(render(native, 64, 0).some(sample => sample !== 0));
+    for (const bar of [12, 64]) {
+      if (bar === 64) {
+        for (let block = 0; block < 10000 && (native.state().bar ?? 0) < 63; block++) render(native, 128);
+      }
+      until(native, bar);
+      assert.deepEqual(playback(), ['playing', 'playing'], `both parts enter bar ${bar} playing`);
+      until(native, bar, 2);
+      assert(playback().every(state => state !== 'playing'), `both parts stop on bar ${bar} beat 2 without a press`);
+      until(native, bar, 4);
+      assert.deepEqual(playback(), ['idle', 'idle'], `both parts stay stopped through bar ${bar}`);
+      until(native, bar + 1);
+      assert.deepEqual(playback(), ['playing', 'playing'], `both parts resume at bar ${bar + 1} without a turn`);
+      assert(render(native, 64, 0).some(sample => sample !== 0));
+    }
     native.stop();
     native.tunerCommand({ kind: 'close', expectedRevision: native.tunerState().revision });
     assert.deepEqual(native.tuningBankState().midi, targetNotes, 'closing the tuner retains completed samples');
