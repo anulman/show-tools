@@ -50,7 +50,8 @@ enum pf_compiled_extra {
 /* [magic, take count, reference MIDI or -1, take indices in capture order]. */
 enum { PF_COMPILED_PREFLIGHT_MAGIC = 0x50465631 };
 /* [magic, slot count, voice profile, root MIDI, tuner scale, ordered slots]. */
-enum { PF_COMPILED_TUNING_MAGIC = 0x50464e32, PF_PREFLIGHT_TUNING = 67, PF_TUNER_AWAITING_DISMISSAL = 68 };
+enum { PF_COMPILED_TUNING_MAGIC = 0x50464e32, PF_PREFLIGHT_TUNING = 67, PF_TUNER_AWAITING_DISMISSAL = 68,
+  PF_PREFLIGHT_AWAITING_START = 69 };
 enum { PF_COMPILED_NOTE_PRESS_MAGIC = 0x50464e33, PF_COMPILED_NOTE_PRESS_FIELDS = 4 };
 /* [magic, count, ...[bar, beat, voice, selection or -1]]. */
 enum { PF_COMPILED_FOLLOW_MAGIC = 0x50464631, PF_COMPILED_FOLLOW_FIELDS = 4 };
@@ -142,7 +143,7 @@ void pf_tempo_info(const pf_engine* engine, double* out);
 int pf_clock_command(pf_engine* engine, int type, double value, double frame, double client_sequence, double epoch);
 int pf_start(pf_engine* engine, double bpm, int count_in_bars, int start_bar, int end_bar, int loop, int automatic);
 void pf_stop(pf_engine* engine);
-/* 0 absent, 1/2 reference waiting/playing, 3+2*n waiting for take n, 4+2*n recording it, PF_PREFLIGHT_TUNING for required tuning. */
+/* 0 absent, 1/2 reference waiting/playing, 3+2*n waiting for take n, 4+2*n recording it, PF_PREFLIGHT_TUNING for required tuning, PF_PREFLIGHT_AWAITING_START for a completed vocal setup. */
 int pf_preflight_stage(const pf_engine* engine);
 /* Tuning borrows this engine's existing audio session while transport is stopped.
    Every mutation names the last observed control revision. Pitch telemetry does
