@@ -9,6 +9,7 @@ import type { PracticeEvent } from '../../../lib/performance/model.js';
 import { chartMotionInstrument } from '../chart-motion-instrument.js';
 import { initialVoiceEffects, backupVocalProfiles } from '../../../lib/performance/vocal-effects.js';
 import tribulations from '../../../songs/tribulations.js';
+import christmas from '../../../songs/christmas.js';
 
 const createTambourineTrace = () => ({ root: new Node(), start() {}, note() {}, record() {} });
 
@@ -31,7 +32,7 @@ test('actual shake UI enables input without audio startup and sends scoped typed
     listen(receive) { listener = receive; return () => { removed++; listener = undefined; }; }, hide() { return () => {}; } };
   const commands: unknown[] = [], errors: unknown[] = [];
   const context = { chartMotionInstrument, createTambourineTrace, createTambourineTuning: () => ({ root: new Node(), read: () => undefined, setAuditionActive() {} }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
-    phoneMotionAbort: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
+    phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
     document: { getElementById: () => null, createElement: () => new Node() },
     elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
     enablePhoneMotion: (options: Parameters<typeof enablePhoneMotion>[0]) => enablePhoneMotion({ ...options, surface }),
@@ -57,6 +58,61 @@ test('actual shake UI enables input without audio startup and sends scoped typed
   listener?.({ x: 12, y: 0, z: 0, time: 400, gravity: false });
   assert.equal(commands.length, 1); assert.equal(removed, 1); assert.equal(errors.length, 0);
 });
+
+for (const song of [christmas, tribulations]) {
+  test(`phone Start requests ${song.id} motion before count-in and routes the first shake`, async () => {
+    const source = await sourceForVM(new URL('../desk.ts', import.meta.url));
+    const events: string[] = [];
+    let grant: (result: string) => void = () => assert.fail('Start did not request motion');
+    let listener: ((reading: MotionReading) => void) | undefined;
+    const readListener = () => listener;
+    const surface: MotionSurface = { secure: true, available: true,
+      permission() { events.push('permission'); return new Promise(resolve => { grant = resolve; }); },
+      listen(receive) { listener = receive; return () => { listener = undefined; }; }, hide() { return () => {}; } };
+    const audio = {
+      async start() { assert(listener); events.push('count-in'); context.running = true; },
+      async control({ id, slot }: { id: string; slot: number }) { events.push(`${id}/${slot}`); },
+    };
+    const context = {
+      song, chart: song.chart, remote: true, audio, remoteDesk: { performance: () => audio },
+      songChanging: () => false, voiceCatalog: { busy: false }, effectsApplying: false,
+      auditionTimer: undefined, outputCapture: 'idle', transportGeneration: 0, songGeneration: 1,
+      switching: false, starting: false, running: false, state: {}, render() {},
+      isRunning: () => context.running, acceptsRouteInput: () => true,
+      chartBarOrdinal: () => 10, playableBars: () => 200,
+      phoneMotionAbort: undefined, phoneMotionStartAbort: undefined, armPhoneMotionOnStart: undefined,
+      chartMotionInstrument, chartBarLabel, createTambourineTrace,
+      createTambourineTuning: () => ({ root: new Node(), read: () => undefined }),
+      window: { matchMedia: () => ({ matches: true }) },
+      document: { getElementById: () => null, createElement: () => new Node() },
+      crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
+      elements: { bpm: { value: '120' }, 'start-section': { value: '1' }, 'end-bar': { value: '10' },
+        'count-in': { value: '1' }, loop: { checked: false }, 'live-voices': { insertAdjacentElement() {} } },
+      enablePhoneMotion: (options: Parameters<typeof enablePhoneMotion>[0]) => enablePhoneMotion({ ...options, surface }),
+    };
+    vm.createContext(context);
+    vm.runInContext(source.slice(source.indexOf('async function startPractice()'), source.indexOf('async function stopPerformance(')), context);
+    vm.runInContext(source.slice(source.indexOf('function mountPhoneMotion()'), source.indexOf('function browserModeBusy()')), context);
+    vm.runInContext('mountPhoneMotion()', context);
+    const denied = vm.runInContext('startPractice()', context);
+    assert.deepEqual(events, ['permission']);
+    grant('denied');
+    await assert.rejects(denied, /permission was not granted/);
+    assert.equal(listener, undefined);
+    const started = vm.runInContext('startPractice()', context);
+    assert.deepEqual(events, ['permission', 'permission']);
+    grant('granted');
+    await started;
+    assert.deepEqual(events, ['permission', 'permission', 'count-in']);
+    const shake = readListener();
+    assert(shake);
+    shake({ x: 0, y: 0, z: 0, time: 100, gravity: false });
+    shake({ x: 16, y: 0, z: 0, time: 120, gravity: false });
+    assert.match(events.at(-1) ?? '', /^external\/\d+$/);
+    vm.runInContext('phoneMotionAbort.abort()', context);
+    assert.equal(listener, undefined);
+  });
+}
 
 for (const { remote, running } of [{ remote: false, running: false }, { remote: false, running: true }, { remote: true, running: true }]) {
   test(`Tambourine audition routes to ${remote ? 'Hardware' : 'Browser'} audio when ${running ? 'playing' : 'stopped'}`, async () => {
@@ -92,7 +148,7 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
         recordClick(event: PracticeEvent, outputTime?: number) { clicks.push({ event, outputTime }); } }),
       createTambourineTuning: () => ({ root: new Node(), read: () => undefined, setAuditionActive() {} }),
       song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote, audio: remote || running ? audio : undefined,
-      phoneMotionAbort: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
+      phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
       document: { getElementById: () => null, createElement: () => new Node() },
       elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
       enablePhoneMotion: (options: Parameters<typeof enablePhoneMotion>[0]) => {
