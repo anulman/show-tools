@@ -171,13 +171,41 @@ struct Pick {
   bool last_audible = false;
 };
 
+struct PhraseRelease {
+  explicit PhraseRelease(double rate) noexcept:
+    low_cut(Response::highpass, rate, 95, .707),
+    smooth(-std::expm1(-1 / (.004 * rate))), peak_decay(std::exp(-1 / (.24 * rate))) {}
+
+  static double knee(double level, double closed, double open) noexcept {
+    const double gain = std::clamp((level - closed) / (open - closed), 0., 1.);
+    return gain * gain * (3 - 2 * gain);
+  }
+
+  double process(double input, double cabinet, double string) noexcept {
+    const double signal = low_cut.process(input);
+    power += smooth * (signal * signal - power);
+    peak = std::max(power, peak_decay * peak);
+    const double level = power / std::max(peak, .000025);
+    return knee(level, .018, .085) * cabinet + knee(level, .055, .30) * string;
+  }
+
+  void reset() noexcept {
+    low_cut.reset();
+    power = peak = 0;
+  }
+
+  Biquad low_cut;
+  double smooth, peak_decay;
+  double power = 0, peak = 0;
+};
+
 class DrunkGirlsRockGuitar final : public Effect {
  public:
   DrunkGirlsRockGuitar(double rate, RockGuitarArticulation articulation, std::unique_ptr<Rack> strings) noexcept:
     descriptor_{articulation == RockGuitarArticulation::phrase ? "drunk_girls_rock_phrase" : "drunk_girls_rock_hold",
       1, 0, (strings ? strings->maximum_tail_frames() : uint64_t(rate / 4)) + maximum_taps, nullptr, 0, true, true},
     rate_(rate), articulation_(articulation), strings_(std::move(strings)), amp_(rate), cabinet_(rate), pick_(rate),
-    held_presence_(Response::peak, rate, 985, .67, 7) {}
+    held_presence_(Response::peak, rate, 985, .67, 7), phrase_release_(rate) {}
 
   const EffectDescriptor& descriptor() const noexcept override { return descriptor_; }
 
@@ -194,12 +222,13 @@ class DrunkGirlsRockGuitar final : public Effect {
     const double driven = amp_.process(mono);
     const bool held = articulation_ == RockGuitarArticulation::held_note;
     const double clean_gain = held ? 7.5 : 5.5;
-    double mic = cabinet_.process(float(driven + clean_gain * mono));
+    const double mic = cabinet_.process(float(driven + clean_gain * mono));
     const float string_input = float(std::clamp(5 * mono, -1., 1.));
     const auto string = strings_ ? strings_->process({string_input, string_input}) : Stereo{};
-    if (held) mic = pick_.process(mono, mic, amp_.input_power);
-    double sample = .65 * mic + (held ? 1.1 : 2.8) * .5 * (string.left + string.right);
-    if (held) sample = held_presence_.process(sample);
+    const double strings = .5 * (string.left + string.right);
+    const double sample = held
+      ? held_presence_.process(.65 * pick_.process(mono, mic, amp_.input_power) + 1.1 * strings)
+      : phrase_release_.process(mono, .65 * mic, 2.8 * strings);
     const float output = float(std::clamp(sample, -.985, .985));
     return {output, output};
   }
@@ -210,6 +239,7 @@ class DrunkGirlsRockGuitar final : public Effect {
     cabinet_.position = 0;
     pick_.reset();
     held_presence_.reset();
+    phrase_release_.reset();
     if (strings_) strings_->reset();
     silent_frames_ = 0;
   }
@@ -228,6 +258,7 @@ class DrunkGirlsRockGuitar final : public Effect {
     result->cabinet_ = cabinet_;
     result->pick_ = pick_;
     result->held_presence_ = held_presence_;
+    result->phrase_release_ = phrase_release_;
     result->silent_frames_ = silent_frames_;
     return result;
   }
@@ -241,6 +272,7 @@ class DrunkGirlsRockGuitar final : public Effect {
     cabinet_ = source.cabinet_;
     pick_ = source.pick_;
     held_presence_ = source.held_presence_;
+    phrase_release_ = source.phrase_release_;
     if (strings_) strings_->copy_state(*source.strings_);
     silent_frames_ = source.silent_frames_;
   }
@@ -253,6 +285,7 @@ class DrunkGirlsRockGuitar final : public Effect {
   Cabinet cabinet_;
   Pick pick_;
   Biquad held_presence_;
+  PhraseRelease phrase_release_;
   uint64_t silent_frames_ = 0;
 };
 }

@@ -976,8 +976,28 @@ void rock_guitar_rack_preserves_state() {
   }
 }
 
+void rock_guitar_phrase_cuts_at_source_release() {
+  constexpr int rate = 48000;
+  auto phrase = make_drunk_girls_rock_guitar(rate, RockGuitarArticulation::phrase);
+  require(bool(phrase), "prepare riff voicing");
+  NoHeap guard;
+  double note_energy = 0, tail_energy = 0, pickup_energy = 0;
+  for (int frame = 0; frame < 36000; ++frame) {
+    const double tone = std::sin(6.283185307179586 * 160 * frame / rate);
+    const float input = float((frame < 16000 ? .018 : frame < 30000 ? .00055 : .005) * tone);
+    const auto sample = phrase->process({input, input});
+    if (frame >= 12000 && frame < 16000) note_energy += sample.left * sample.left;
+    if (frame >= 18400 && frame < 22400) tail_energy += sample.left * sample.left;
+    if (frame >= 32000) pickup_energy += sample.left * sample.left;
+  }
+  require(note_energy > 10, "riff retains the voiced note before its cutoff");
+  require(tail_energy < note_energy * 1e-4, "the cabinet and string ring stop over a quiet source tail");
+  require(pickup_energy > note_energy * .03, "the next softer attack opens the amp");
+}
+
 int main(int argc, char** argv) {
   rock_guitar_rack_preserves_state();
+  rock_guitar_phrase_cuts_at_source_release();
   sustain_loop_blends_the_seam_and_attacks_once();
   coherent_sustain_holds_a_fractional_cycle_without_pulsing();
   warped_loop_preserves_pitch_and_source_cutoff();
