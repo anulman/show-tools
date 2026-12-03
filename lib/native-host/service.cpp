@@ -74,8 +74,12 @@ void observe(Instrument& instrument,Observation& out,uint64_t revision) {
   pf_input_info(e,out.inputs.data());
 }
 struct Presentation { Bytes manifest; std::array<uint8_t,32> digest{}; };
-Bytes snapshot(const Observation& state,const Presentation& presentation) {
-  Bytes out; out.reserve(22000+presentation.manifest.size()); put64(out,state.revision); put64(out,state.run); put32(out,uint32_t(presentation.manifest.size())); out.insert(out.end(),presentation.manifest.begin(),presentation.manifest.end()); out.insert(out.end(),presentation.digest.begin(),presentation.digest.end());
+Bytes snapshot(const Observation& state,const Presentation& presentation,bool include_manifest) {
+  const size_t manifest_size=include_manifest ? presentation.manifest.size() : 0;
+  Bytes out; out.reserve(22000+manifest_size);
+  put64(out,state.revision); put64(out,state.run); put32(out,uint32_t(manifest_size));
+  if(include_manifest)out.insert(out.end(),presentation.manifest.begin(),presentation.manifest.end());
+  out.insert(out.end(),presentation.digest.begin(),presentation.digest.end());
   array(out,state.state); array(out,state.channels); array(out,state.voices); array(out,state.effects); array(out,state.live); array(out,state.takes); array(out,state.tempo); array(out,state.lights); array(out,state.tuner); array(out,state.inputs);
   if(state.demo || state.audition || state.input_peak) put32(out,state.demo);
   if(state.audition || state.input_peak) put32(out,state.audition);
@@ -217,10 +221,11 @@ bool parse(Request& request,const Bytes& data) {
 }
 namespace {
 struct Event { uint64_t run=0; std::array<double,PF_EVENT_FIELDS> fields{}; };
+constexpr size_t observation_queue_capacity=2;
 struct Shared {
   SpscQueue<Request*,256> commands,results;
   SpscQueue<Request*,1> stops,stop_results;
-  SpscQueue<Observation,2> observations;
+  SpscQueue<Observation,observation_queue_capacity> observations;
   SpscQueue<Event,256> events;
   std::atomic<uint64_t> dropped{0};
   std::atomic<bool> done{false}, device_failed{false};
@@ -508,14 +513,19 @@ namespace {
 std::atomic<bool> quit{false};
 void signal_stop(int) { quit.store(true,std::memory_order_relaxed); }
 void random_bytes(uint8_t* out,size_t n) { std::random_device random; for(size_t i=0;i<n;++i)out[i]=uint8_t(random()); }
-bool send_result(int fd,Request* request,const Presentation& presentation,uint64_t& published_revision) {
+bool send_snapshot(int fd,const Observation& observation,const Presentation& presentation,bool& manifest_pending) {
+  if(!send_frame(fd,5,0,snapshot(observation,presentation,manifest_pending)))return false;
+  manifest_pending=false;
+  return true;
+}
+bool send_result(int fd,Request* request,const Presentation& presentation,uint64_t& published_revision,bool& manifest_pending) {
   Bytes payload; put32(payload,uint32_t(request->status)); put32(payload,uint32_t(request->code)); put64(payload,request->observation.revision);
   if(request->op==18 && request->status==0)payload.insert(payload.end(),request->packet.begin(),request->packet.end());
   if(request->op && !send_frame(fd,4,request->sequence,payload))return false;
   if(request->op==audition_tambourine)return true;
   if(request->observation.revision<published_revision)return true;
   published_revision=request->observation.revision;
-  return send_frame(fd,5,0,snapshot(request->observation,presentation));
+  return send_snapshot(fd,request->observation,presentation,manifest_pending);
 }
 bool input_panic(const Request& request,const std::array<double,PF_INPUT_INFO_FIELDS>& routing) {
   if(request.op!=16 || request.args[5]!=1 || request.args[2]!=routing[PF_INPUT_GENERATION])return false;
@@ -540,7 +550,7 @@ void run_connection(int fd,Shared& shared,const std::array<uint8_t,16>& epoch,ui
   auto* bootstrap=new Request; bootstrap->connection=connection; bootstrap->order=++order;
   if(!shared.commands.push(bootstrap)) { delete bootstrap; return; }
   uint32_t highest=0; size_t outstanding=1, pending_bytes=0; bool stop_outstanding=false;
-  bool active=true, bootstrapped=false; uint64_t published_revision=0;
+  bool active=true, bootstrapped=false, manifest_pending=true; uint64_t published_revision=0;
   std::array<double,PF_INPUT_INFO_FIELDS> routing{};
   std::array<double,PF_INPUT_PRODUCERS> owned_sessions{};
   uint64_t routing_revision=0;
@@ -570,22 +580,34 @@ void run_connection(int fd,Shared& shared,const std::array<uint8_t,16>& epoch,ui
       if(result->connection==connection) {
         if(outstanding)--outstanding;
         pending_bytes-=result->wire_bytes;
-        if(result->op==9 && result->status==0) { presentation.manifest=std::move(result->manifest); presentation.digest=result->digest; }
+        if(result->op==9 && result->status==0) {
+          presentation.manifest=std::move(result->manifest);
+          presentation.digest=result->digest;
+          manifest_pending=true;
+        }
         if(result->op==0) bootstrapped=true;
         if(result->op!=audition_tambourine)update_routing(result->observation);
-        if(!send_result(fd,result,presentation,published_revision))active=false;
+        if(!send_result(fd,result,presentation,published_revision,manifest_pending))active=false;
       }
       delete result;
     }
     while(shared.stop_results.pop(result)) {
-      if(result->connection==connection) { stop_outstanding=false; update_routing(result->observation); if(!send_result(fd,result,presentation,published_revision))active=false; }
+      if(result->connection==connection) { stop_outstanding=false; update_routing(result->observation); if(!send_result(fd,result,presentation,published_revision,manifest_pending))active=false; }
       delete result;
     }
     Observation observation;
-    while(bootstrapped && shared.observations.pop(observation)) if(observation.revision>=published_revision) { published_revision=observation.revision; update_routing(observation); if(!send_frame(fd,5,0,snapshot(observation,presentation)))active=false; }
+    for(size_t count=0;active && bootstrapped && count<observation_queue_capacity && shared.observations.pop(observation);++count) {
+      if(observation.revision<published_revision)continue;
+      published_revision=observation.revision;
+      update_routing(observation);
+      active=send_snapshot(fd,observation,presentation,manifest_pending);
+    }
     Event event;
-    while(bootstrapped && shared.events.pop(event)) { Bytes payload; put64(payload,event.run); array(payload,event.fields); if(!send_frame(fd,6,0,payload))active=false; }
-    auto lost=bootstrapped ? shared.dropped.exchange(0,std::memory_order_relaxed) : 0;
+    while(active && bootstrapped && shared.events.pop(event)) {
+      Bytes payload; put64(payload,event.run); array(payload,event.fields);
+      active=send_frame(fd,6,0,payload);
+    }
+    auto lost=active && bootstrapped ? shared.dropped.exchange(0,std::memory_order_relaxed) : 0;
     if(lost) { Bytes payload; put64(payload,lost); if(!send_frame(fd,7,0,payload))active=false; }
     if(!active)break;
     if(!bootstrapped) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }

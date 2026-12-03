@@ -1,11 +1,11 @@
 import { encodeCommand, isPriorityCommand } from './commands.js';
 import { HostConnection } from './host-connection.js';
-import { decodeEvent, decodeSnapshot } from './observation.js';
+import { createSnapshotDecoder, decodeEvent } from './observation.js';
 import type { Instrument, Observation, Outcome } from './gateway.js';
 
 export class NativeInstrument implements Instrument {
 	private connection: HostConnection | null = null;
-	private current: ReturnType<typeof decodeSnapshot> = null;
+	private current: ReturnType<ReturnType<typeof createSnapshotDecoder>> = null;
 	private readonly listeners = new Set<(observation: Observation) => void>();
 	private readonly waiters = new Set<() => void>();
 	private closed = false;
@@ -13,12 +13,13 @@ export class NativeInstrument implements Instrument {
 	constructor(private readonly path: string, private readonly options: { disconnected?: () => void } = {}) { this.connect(); }
 	private connect() {
 		if (this.closed) return;
+		const decodeSnapshot = createSnapshotDecoder();
 		const connection = new HostConnection(this.path, (frame) => {
 			if (frame.tag === 5) {
 				const next = decodeSnapshot(frame.payload, connection.processEpoch);
 				if (!next) { this.current = null; this.notify(); return; }
 				if (this.current && next.revision <= this.current.revision) return;
-				const changed = !this.current || JSON.stringify(this.current.song) !== JSON.stringify(next.song);
+				const changed = this.current?.song !== next.song;
 				this.current = next;
 				this.publish(changed
 					? { type: 'session', song: next.song, state: next.state, lights: next.lights, tuner: next.tuner, demo: next.demo, audition: next.audition, revision: next.revision.toString(), hostEpoch: connection.processEpoch }

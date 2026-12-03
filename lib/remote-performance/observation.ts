@@ -74,7 +74,7 @@ export function parseManifestProgram(bytes: Buffer, digest: Buffer) {
 }
 
 const message = (code: number) => `Native error ${code}`;
-export function decodeSnapshot(payload: Buffer, runId: string) {
+function decodeSnapshot(payload: Buffer, runId: string, resolveManifest: (bytes: Buffer, digest: Buffer) => ReturnType<typeof parseManifest>) {
 	const reader = new Reader(payload);
 	const revision = reader.u64();
 	const run = reader.u64();
@@ -102,7 +102,7 @@ export function decodeSnapshot(payload: Buffer, runId: string) {
 	if (revision === 0n && manifestBytes.length === 0 && digest.every(byte => byte === 0)) return null;
 	const tuner = decodeTunerState(tunerData);
 	const lights = Schema.decodeUnknownSync(LightPublicationSchema)(Array.from(lightImage));
-	const manifest = parseManifest(manifestBytes, digest);
+	const manifest = resolveManifest(manifestBytes, digest);
 	const voiceRows = Array.from({ length: PF.VOICE_PROFILES }, (_, i) => voices.subarray(i * PF.VOICE_FIELDS, (i + 1) * PF.VOICE_FIELDS));
 	const effectRows = voiceRows.map((_, profile) => Array.from({ length: PF.MAX_LIVE_EFFECTS }, (_, stage) => {
 		const start = (profile * PF.MAX_LIVE_EFFECTS + stage) * PF.VOICE_EFFECT_FIELDS;
@@ -116,6 +116,21 @@ export function decodeSnapshot(payload: Buffer, runId: string) {
 	state.inputRouting = decodeNativeInputRouting(inputData);
 	if (inputPeak !== undefined) state.inputPeak = inputPeak;
 	return { revision, run, song: manifest.song, state, lights, tuner, demo, audition };
+}
+
+export function createSnapshotDecoder() {
+  let cached: { digest: Buffer; manifest: ReturnType<typeof parseManifest> } | undefined;
+  const resolveManifest = (bytes: Buffer, digest: Buffer) => {
+    if (bytes.length) {
+      const manifest = parseManifest(bytes, digest);
+      if (cached?.digest.equals(digest)) return cached.manifest;
+      cached = { digest: Buffer.from(digest), manifest };
+      return manifest;
+    }
+    if (!cached?.digest.equals(digest)) throw new Error('Native snapshot references an unknown song manifest');
+    return cached.manifest;
+  };
+  return (payload: Buffer, runId: string) => decodeSnapshot(payload, runId, resolveManifest);
 }
 
 export function decodeEvent(payload: Buffer, runId: string) {

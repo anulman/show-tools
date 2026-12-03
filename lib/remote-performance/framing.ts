@@ -1,5 +1,5 @@
 export const MAGIC = 0x31544853;
-export const VERSION = 1;
+export const VERSION = 2;
 export const MAX_PAYLOAD = 8 * 1024 * 1024;
 const HEADER = 16;
 
