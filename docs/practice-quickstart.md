@@ -185,7 +185,7 @@ To replace the whole layout with a JSON array of assignments, run `practice bind
 
 ## Switch the CRT camera from the Desk
 
-Use **CRT cameras** in Hardware mode. The camera pads are at the top on a phone and below the main controls on desktop. The selected pad follows OBS. If a cut cannot be confirmed, check the connection message before pressing again.
+Use **CRT cameras** in Hardware mode. The camera pads are at the top on a phone and below the main controls on desktop. Press **1**, **2**, or **3** to cut to the camera with that number on its pad. Shortcuts work while the Hardware Desk has focus and no dialog or text field is active. The selected pad follows OBS. If a cut cannot be confirmed, check the connection message before pressing again.
 
 ### Connect OBS to the EliteDesk
 
@@ -211,6 +211,29 @@ Use **CRT cameras** in Hardware mode. The camera pads are at the top on a phone 
 
 5. Apply the profile during the next Desk service restart. Open the Desk on the phone and desktop. Select each camera and check that the physical CRT and both selected pads follow the cut.
 6. To add a camera, add it to the OBS group and add a profile entry with a distinct ID. Configure its Source Record filter in OBS if you need a separate file.
+
+### Use OBS Program scenes for the CRT
+
+In the Program setup, the fullscreen **Program projector** sends the selected scene to the CRT. The camera pads cut to named Program scenes. A noncamera scene clears the pad selection. A camera cut during a cue puts that camera on Program immediately. Phone remotes and the Desk read the same Program selection.
+
+In the EliteDesk session profile, retain the existing OBS URL and password file. Set `mode` to `program-scenes`, remove the `group` field, and replace each camera's `sourceName` with its exact Program `sceneName`.
+
+```json
+{
+  "crtCameras": {
+    "url": "ws://obs-mac.example:4455",
+    "passwordFile": "/home/anulman/.config/show-tools/obs-password",
+    "sceneCollection": "Weekends Never Ended - Program",
+    "mode": "program-scenes",
+    "cameras": [
+      { "id": "phone", "label": "Phone", "sceneName": "Camera - Phone" },
+      { "id": "facecam", "label": "Facecam", "sceneName": "Camera - Facecam" }
+    ]
+  }
+}
+```
+
+Use the paired Program profile and collection in OBS. See the [show setup and operator handoff](../scripts/obs-show-fork/README.md).
 
 ## Test one capture before playing the whole song
 
