@@ -14,8 +14,8 @@ import type { openChart } from './open-chart.js';
 const MESSAGE_LIMIT = 8 * 1024 * 1024;
 const TOKEN_LIMIT = 4096;
 
-const { phase, bar, chart: stateChart, seq, runId } = NativeStateSchema.fields;
-const PositionState = Schema.Struct({ phase, bar, chart: stateChart });
+const { phase, bar, pendingBar, chart: stateChart, seq, runId } = NativeStateSchema.fields;
+const PositionState = Schema.Struct({ phase, bar, pendingBar, chart: stateChart });
 const TrackableState = Schema.Struct({ ...PositionState.fields, seq, runId });
 const { spreadsheetId, sheetId, leadInColumn } = ChartSchema.fields;
 const SheetChart = Schema.Struct({ spreadsheetId, sheetId, leadInColumn,
@@ -107,12 +107,14 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
   let selectedKey = '';
   let inFlightKey = '';
   let generation = 0;
+  let lastPosition: Pick<ChartSelection, 'runId' | 'seq'> | undefined;
   const stop = () => {
     generation++;
     active?.abort();
     pending = undefined;
     selectedKey = '';
     inFlightKey = '';
+    lastPosition = undefined;
   };
   const key = (selection: ChartSelection) => JSON.stringify([selection.runId, selection.spreadsheetId, selection.sheetId, selection.range]);
   async function drain() {
@@ -143,7 +145,8 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
   }
   function receive(event: Parameters<typeof selectionFromEvent>[0]) {
     const selection = selectionFromEvent(event);
-    if (!selection) return;
+    if (!selection || (lastPosition?.runId === selection.runId && selection.seq <= lastPosition.seq)) return;
+    lastPosition = selection;
     const next = key(selection);
     if (next === inFlightKey || (!inFlightKey && next === selectedKey)) {
       pending = undefined;

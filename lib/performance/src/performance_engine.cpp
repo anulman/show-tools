@@ -2,6 +2,7 @@
 #include "patch_engine.h"
 #include "compiled_program.h"
 #include "input_router.h"
+#include "bar_jump_gesture.h"
 #include "shake_percussion.h"
 #include "tuner.h"
 #include <cstddef>
@@ -71,6 +72,8 @@ struct BeatForecast {
 };
 struct pf_engine {
   performance_input::Router inputs;
+  performance_input::BarJumpGesture bar_jump;
+  int jump_on_crossing = 0;
   std::unique_ptr<tuner::Engine> tuning;
   std::unique_ptr<patches::ShakePercussion> percussion;
   bool tambourine_armed = false, required_tuning = false, tuning_complete = false, tuner_output = true;
@@ -300,6 +303,8 @@ int advance_tuning_note(pf_engine* engine) {
 }
 void silence(pf_engine* engine, int reason = 3, bool keep_preflight = false, bool finish_printed = false) {
   if (!keep_preflight) engine->preflight = {};
+  engine->bar_jump.reset();
+  engine->jump_on_crossing = 0;
   bt_cancel_pedal_tempo(engine->tracker);
   engine->pedal_tempo_beat = -1;
   engine->restart_at_end = false;
@@ -353,7 +358,7 @@ int execute(pf_engine* engine, int id, const Cue& cue, double when) {
   }
   return 0;
 }
-int tempo_hit(pf_engine* engine, int hint, int source, bool pedal = false) {
+int tempo_hit(pf_engine* engine, int hint, int source, bool pedal = false, double pressed_frame = -1) {
   if (engine->mode != PF_PRACTICE || !running(engine)) return PF_TEMPO_REJECTED;
   if (!pedal && engine->tempo_info[PF_TEMPO_COUNT] && engine->tempo_epoch == engine->epoch && engine->tempo_info[PF_TEMPO_FRAME] == engine->processed) return PF_OK;
   double clock[BT_S_COUNT];
@@ -366,7 +371,7 @@ int tempo_hit(pf_engine* engine, int hint, int source, bool pedal = false) {
       ? clock[BT_S_BEAT_ID] + 1
       : engine->last_beat + counts_per_tempo_boundary - (engine->beat - 1) % counts_per_tempo_boundary;
     double estimate = 0;
-    const int result = bt_pedal_tempo_hit(engine->tracker, engine->processed, boundary, &estimate);
+    const int result = bt_pedal_tempo_hit(engine->tracker, pressed_frame < 0 ? engine->processed : pressed_frame, boundary, &estimate);
     if (result != BT_OK) return PF_TEMPO_REJECTED;
     if (estimate < 0) return PF_OK;
     if (estimate > 0) {
@@ -387,6 +392,32 @@ int tempo_hit(pf_engine* engine, int hint, int source, bool pedal = false) {
   engine->tempo_epoch = engine->epoch;
   emit(engine, PF_TEMPO_HIT, engine->processed, estimated, source, hint);
   return PF_OK;
+}
+bool can_dial_bar(const pf_engine* engine) {
+  return engine->mode == PF_PRACTICE && engine->compiled && engine->phase == PF_PLAYING
+    && !engine->preflight.stage && engine->bar >= engine->start && engine->bar <= engine->end;
+}
+void finish_bar_jump(pf_engine* engine, const performance_input::BarJumpRelease& release) {
+  if (!can_dial_bar(engine)) return;
+  if (!release.target_bar) {
+    constexpr double max_tap_seconds = .35;
+    if (engine->processed - release.pressed_frame <= max_tap_seconds * engine->rate)
+      tempo_hit(engine, 0, 0, true, release.pressed_frame);
+    return;
+  }
+  pf_flush(engine);
+  if (!can_dial_bar(engine)) return;
+  if (engine->compiled->has_capture()) {
+    fail(engine, PF_CAPTURE_BUSY);
+    return;
+  }
+  if (bt_rephase_now(engine->tracker) != BT_OK) {
+    fail(engine, PF_ACTION_FAILED);
+    return;
+  }
+  engine->pedal_tempo_beat = -1;
+  engine->jump_on_crossing = *release.target_bar;
+  pf_flush(engine);
 }
 int chart_tempo_hit(void* context, int hint) { return tempo_hit(static_cast<pf_engine*>(context), hint, 1); }
 int press(pf_engine* engine, int id) {
@@ -586,7 +617,7 @@ const char* pf_message(int code) {
     case PF_INVALID_PROGRAM: return "Invalid performance program";
     case PF_INVALID_EFFECTS: return "Invalid live effects configuration";
     case PF_CAPTURE_EFFECTS_UNAVAILABLE: return "Sample capture with effects is not available in this build. Bypass effects to record samples.";
-    case PF_CAPTURE_BUSY: return "Another capture is armed or recording. Finish it before arming this voice.";
+    case PF_CAPTURE_BUSY: return "A capture is armed or recording. Finish it first.";
     case PF_TAKE_UNAVAILABLE: return "No reusable take bank is available. Wait for playback tails, or stop and prepare effects before recapturing after a venue edit.";
     case PF_INVALID_INPUT: return "Invalid identified input or producer state";
     case PF_STALE_INPUT: return "Identified input lease, generation or sequence is stale";
@@ -1235,6 +1266,7 @@ int pf_input_attach(pf_engine* engine, uint32_t slot, double session, double gen
   }
   const int code = engine->inputs.attach(slot, session, generation, kind, released, held);
   if (code != PF_OK) return fail(engine, code);
+  engine->bar_jump.cancel(previous[performance_input::pedal]);
   if (engine->compiled && previous_session) for (uint32_t input = 0; input < 8; ++input) {
     engine->compiled->cancel_input(input_source(slot, previous_session, input));
     if (engine->preflight.held == previous[input]) engine->preflight.held = 0;
@@ -1274,6 +1306,11 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
   if (edge == PP_RELEASE) {
     const uint64_t owner = producer->ownership[input];
     producer->ownership[input] = 0;
+    if (producer->kind == PF_INPUT_PHYSICAL && input == performance_input::pedal) {
+      if (const auto release = engine->bar_jump.release(owner)) finish_bar_jump(engine, *release);
+      emit(engine, PF_STATE, engine->processed);
+      return 0;
+    }
     if (owner && owner == engine->preflight.held && gesture_preflight_button(engine) >= 0) {
       const int result = release_gesture_preflight(engine);
       emit(engine, PF_STATE, engine->processed);
@@ -1284,6 +1321,13 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
       if (code != PF_OK) return fail(engine, code);
     }
   } else if (edge == PP_MOVEMENT) {
+    if (producer->kind == PF_INPUT_PHYSICAL) {
+      const auto previous = engine->bar_jump.preview_target();
+      if (engine->bar_jump.move(producer->ownership[performance_input::pedal], value, engine->start, engine->end)) {
+        if (previous != engine->bar_jump.preview_target()) emit(engine, PF_STATE, engine->processed);
+        return accepted(engine);
+      }
+    }
     if (producer->kind == PF_INPUT_PHYSICAL && input == performance_input::knob_observation) return accepted(engine);
     return pf_control(engine, 5, value, nullptr, 0);
   }
@@ -1326,7 +1370,8 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
       return pf_control(engine, 4, 1, nullptr, 0);
     }
     if (producer->kind == PF_INPUT_PHYSICAL && input == performance_input::pedal) {
-      if (!running(engine)) emit(engine, PF_STATE, engine->processed);
+      if (can_dial_bar(engine)) engine->bar_jump.begin(producer->ownership[input], engine->processed, engine->bar);
+      else if (!running(engine)) emit(engine, PF_STATE, engine->processed);
       else if (const int code = tempo_hit(engine, 0, 0, true); code != PF_OK) return fail(engine, code);
       return accepted(engine);
     }
@@ -1357,6 +1402,7 @@ int pf_input_revoke(pf_engine* engine, uint32_t slot, double session) {
   auto* producer = engine->inputs.producer(slot);
   if (!producer || !performance_input::identity(session)) return fail(engine, PF_INVALID_INPUT);
   if (producer->session != session) return fail(engine, PF_STALE_INPUT);
+  engine->bar_jump.cancel(producer->ownership[performance_input::pedal]);
   if (producer->active && engine->compiled) for (uint32_t input = 0; input < 8; ++input) {
     engine->compiled->cancel_input(input_source(slot, session, input));
     if (engine->preflight.held == producer->ownership[input]) engine->preflight.held = 0;
@@ -1385,6 +1431,8 @@ int pf_on_beat(pf_engine* engine, double id, double when, double epoch) {
   engine->error_code = PF_OK; engine->error = "";
   bool running = engine->mode == PF_PRACTICE && (engine->phase == PF_PLAYING || engine->phase == PF_COUNT_IN);
   bool stopped = false, downbeat = false;
+  const int destination = engine->jump_on_crossing;
+  engine->jump_on_crossing = 0;
   if (running) {
     if (engine->last_beat >= 0 && epoch != engine->run_epoch) { fail(engine, PF_CLOCK_RESTARTED); stopped = true; }
     else if (engine->last_beat >= 0 && id <= engine->last_beat) return 0;
@@ -1396,7 +1444,9 @@ int pf_on_beat(pf_engine* engine, double id, double when, double epoch) {
         engine->bar = -1; engine->beat = engine->count_elapsed % engine->beats_per_bar + 1;
         engine->count_remaining = engine->count_beats - engine->count_elapsed++; downbeat = engine->beat == 1;
       } else {
-        engine->phase = PF_PLAYING; engine->count_remaining = 0; ++engine->position;
+        engine->phase = PF_PLAYING; engine->count_remaining = 0;
+        if (destination) engine->position = (destination - engine->start) * engine->beats_per_bar;
+        else ++engine->position;
         if (engine->position == (engine->end - engine->start + 1) * engine->beats_per_bar) {
           if (engine->loop || engine->restart_at_end) {
             engine->position = 0;
@@ -1413,13 +1463,14 @@ int pf_on_beat(pf_engine* engine, double id, double when, double epoch) {
   }
   if (running && !stopped && downbeat) {
     for (int channel = 0; channel < PF_CHANNELS; ++channel) { engine->tap_position[channel] = 0; engine->used[channel] = false; }
-    if (engine->position == 0 || engine->count_elapsed == 1) sq_mark_one(engine->sequencer);
+    if (destination || engine->position == 0 || engine->count_elapsed == 1) sq_mark_one(engine->sequencer);
   }
   if (sequence_result(engine, sq_on_beat(engine->sequencer, id, when, epoch)) < 0) stopped = true;
   if (engine->compiled && running && (!stopped || engine->phase == PF_ENDED)) {
     const int bar = stopped ? engine->end + 1 : engine->bar;
     const int beat = stopped ? 1 : engine->beat;
-    engine->compiled->beat(engine->phase, bar, beat, engine->count_remaining, when, engine->bpm, live_active(engine));
+    if (destination && !stopped) engine->compiled->relocate(destination, when, engine->bpm, live_active(engine));
+    else engine->compiled->beat(engine->phase, bar, beat, engine->count_remaining, when, engine->bpm, live_active(engine));
     if (engine->compiled->error() != PF_OK) {
       int error = engine->compiled->error(); engine->compiled->clear_error();
       fail(engine, error); if (error != PF_LOOP_MISMATCH) stopped = true;
@@ -1697,6 +1748,7 @@ void pf_snapshot(const pf_engine* engine, double* out) {
   out[PF_ERROR] = engine->error_code; out[PF_CLICK_ENABLED] = click_enabled(engine);
   out[PF_TRACKER_DROPS] = engine->telemetry_drops; out[PF_EVENT_DROPS] = engine->event_drops;
   out[PF_PREFLIGHT_STAGE] = tuner_waits_for_mushroom(engine) ? PF_TUNER_AWAITING_DISMISSAL : pf_preflight_stage(engine);
+  out[PF_PENDING_BAR] = engine->bar_jump.preview_target().value_or(0);
 }
 void pf_channel_info(const pf_engine* engine, int id, double* out) {
   if (!out) return;

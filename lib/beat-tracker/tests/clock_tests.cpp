@@ -28,7 +28,43 @@ std::vector<double> run(unsigned chunk) {
     bt_destroy(t);
     return beats;
 }
+void rephases_a_running_manual_clock() {
+    auto* t = bt_create(48000);
+    require(bt_rephase_now(t) == BT_INVALID, "cannot rephase an unstarted clock");
+    require(bt_command(t, BT_APPLY_BPM, 120, 0, 1, 1) == BT_OK, "rephase test seeds manual clock");
+    bt_process(t, nullptr, 1000);
+    double estimate = -1;
+    require(bt_pedal_tempo_hit(t, 1001, 4, &estimate) == BT_INVALID, "future pedal press time rejected");
+    require(bt_pedal_tempo_hit(t, 500, 4, &estimate) == BT_OK && estimate == 0, "historical first pedal press accepted");
+    bt_process(t, nullptr, 20000);
+    require(bt_pedal_tempo_hit(t, 20500, 4, &estimate) == BT_OK && std::abs(estimate - 144) < 1e-9,
+        "tempo estimate uses historical press interval without release timing");
+    std::array<double, BT_E_COUNT * 8> events{};
+    bt_drain_events(t, events.data(), 8);
+    const auto before = state(t);
+    require(bt_rephase_now(t) == BT_OK, "explicit manual rephase accepted");
+    const auto after = state(t);
+    require(after[BT_S_FRAME] == before[BT_S_FRAME] && after[BT_S_EPOCH] == before[BT_S_EPOCH]
+        && after[BT_S_BPM] == before[BT_S_BPM] && after[BT_S_PHASE] == 0,
+        "rephase resets only the clock phase and keeps sample time, epoch and BPM");
+    require(bt_drain_events(t, events.data(), 8) == 1 && events[BT_E_TYPE] == BT_CLOCK
+        && events[BT_E_ID] == before[BT_S_BEAT_ID] + 1 && events[BT_E_FRAME] == before[BT_S_FRAME]
+        && events[BT_E_AVAILABLE_FRAME] == before[BT_S_FRAME], "new crossing is available on the current sample");
+    bt_process(t, nullptr, 23999);
+    require(bt_drain_events(t, events.data(), 8) == 0, "the old clock phase cannot emit another crossing");
+    bt_process(t, nullptr, 72002);
+    const unsigned count = bt_drain_events(t, events.data(), 8);
+    require(count == 4, "after the rephase, the live clock continues at its original rate");
+    for (unsigned i = 0; i < count; ++i) {
+        const auto* event = events.data() + i * BT_E_COUNT;
+        require(event[BT_E_TYPE] == BT_CLOCK && event[BT_E_ID] == after[BT_S_BEAT_ID] + i + 1
+            && std::abs(event[BT_E_FRAME] - (after[BT_S_FRAME] + (i + 1) * 24000)) < 1e-5
+            && event[BT_E_BPM] == before[BT_S_BPM], "pending pedal estimate cannot leak across relocation");
+    }
+    bt_destroy(t);
+}
 int main() {
+    rephases_a_running_manual_clock();
     require(bt_create(0) == nullptr, "invalid sample rate rejected");
     require(run(1) == run(127) && run(127) == run(2048), "sample times independent of chunk size");
     auto* t = bt_create(44100);

@@ -75,6 +75,58 @@ void until(pf_engine* engine, int bar, int beat = 1) {
   require(false, "transport reached requested bar and beat");
 }
 int press(pf_engine* engine, int button) { return pf_control(engine, button, 0, nullptr, 0); }
+void bar_relocation_cancels_old_actions_and_rephases_retained_loop() {
+  const std::vector<double> song{
+    PF_COMPILED_MAGIC, PF_COMPILED_LEGACY_VERSION, 4, 6, 120, 6, 25, 25, 1, 3, 1, 0, 0, 1, 2, 3,
+    0, 1, 0, 3, 0, 1, 3, 0, 0,
+    0, 0, 0, -1, PF_ARM, 1, 0, 0, -1, -1, 0,
+    0, 0, 2, -1, PF_COMMIT, 1, 0, -1, 0, 0, 0,
+    0, 0, 3, 1, PF_STOP, 2, 2, -1, -1, -1, 0,
+    0, 0, 1
+  };
+  auto dry = patches::Rack::create(nullptr, 0);
+  auto backup = patches::Rack::create(nullptr, 0);
+  auto program = compiled::Program::create(song.data(), song.size(), 8000, *dry, 1);
+  require(bool(program), "bar relocation fixture admits a two-bar loop");
+  program->start(1, 0, 0, 120);
+  std::array<float, 4000> source{}, left{}, right{}, live_left{}, live_right{};
+  for (int count = 0; count <= 9; ++count) {
+    program->beat(PF_PLAYING, 1 + count / 4, 1 + count % 4, 0, 4000 * count, 120);
+    if (count == 9) break;
+    source.fill(count < 4 ? .125f : count < 8 ? .5f : 0);
+    left.fill(0); right.fill(0); live_left.fill(0); live_right.fill(0);
+    program->render(source.data(), left.data(), right.data(), live_left.data(), live_right.data(),
+      source.size(), 4000 * count, 120, true, *dry, *backup);
+  }
+  std::array<double, PF_TAKE_FIELDS> captured{};
+  program->take_info(0, captured.data());
+  require(captured[PF_TAKE_READY] && captured[PF_TAKE_LENGTH] == 32000
+    && captured[PF_TAKE_PLAYBACK_STATE] == int(patches::PlaybackState::playing), "the compiled voice has a committed, playing take");
+  require(program->press(0, 36000, 120, true) == PF_OK, "the old bar schedules a stop on its next beat");
+  program->release(0);
+  heap_allocations = heap_frees = 0;
+  watch_heap = true;
+  program->relocate(4, 36100, 120, true);
+  watch_heap = false;
+  require(!heap_allocations && !heap_frees, "relocation performs no heap work");
+  left.front() = 0;
+  program->render(nullptr, left.data(), right.data(), live_left.data(), live_right.data(), 1, 36100, 120, true, *dry, *backup);
+  require(left.front() == .5f, "destination beat one plays the matching second bar of retained loop audio");
+  program->beat(PF_PLAYING, 4, 2, 0, 40100, 120);
+  program->take_info(0, captured.data());
+  require(captured[PF_TAKE_READY] && captured[PF_TAKE_LENGTH] == 32000
+    && captured[PF_TAKE_PLAYBACK_STATE] == int(patches::PlaybackState::playing), "a skipped stop does not survive relocation");
+  program->relocate(3, 40700, 120, true);
+  left.front() = 0;
+  program->render(nullptr, left.data(), right.data(), live_left.data(), live_right.data(), 1, 40700, 120, true, *dry, *backup);
+  require(left.front() == .125f, "backward relocation re-arms the visited chart grid without clearing the take");
+  program->beat(PF_PLAYING, 3, 2, 0, 44700, 120);
+  require(program->press(0, 44700, 120, true) == PF_OK, "the revisited stop takes a fresh press at the destination's timing");
+  program->beat(PF_PLAYING, 3, 3, 0, 48700, 120);
+  program->take_info(0, captured.data());
+  require(captured[PF_TAKE_PLAYBACK_STATE] != int(patches::PlaybackState::playing), "the newly scheduled stop takes effect");
+}
+
 void quantized_one_shot_starts_in_phase_and_ends_without_looping() {
   const std::vector<double> song{
     PF_COMPILED_MAGIC, PF_COMPILED_VERSION, 4, 8, 120, 8, 25, 25, 1, 3, 1, 0, 0, 1, 2, 3,
@@ -203,6 +255,9 @@ void written_backing_follows_sample_boundaries_and_resume() {
     for (uint32_t frame = 0; frame < output.size(); frame += block)
       program->render(source.data() + frame, output.data() + frame, nullptr, nullptr, nullptr,
         std::min(block, uint32_t(output.size()) - frame), frame, 120, true, *profile, *backup);
+    std::array<float, 32> relocated{};
+    program->relocate(3, 12500, 120, false);
+    program->render(nullptr, relocated.data(), nullptr, nullptr, nullptr, relocated.size(), 12500, 120, false, *profile, *backup);
     program->stop();
     std::array<float, 32> resumed{};
     program->start(3, 0, 16000, 120);
@@ -212,6 +267,7 @@ void written_backing_follows_sample_boundaries_and_resume() {
     require(output == expected, "written backing starts at commit, switches at a fractional beat, loops, and releases on exact samples");
     require(std::all_of(resumed.begin(), resumed.end(), [](float sample) { return sample == .375f; }),
       "mid-song playback resumes the active recorded slice at its elapsed phase");
+    require(relocated == resumed, "bar relocation reconstructs the destination follow slice and phase");
     require(!heap_allocations && !heap_frees, "backing dispatch and resume perform no heap work");
   }
 }
@@ -781,6 +837,7 @@ void pedal_bar_boundary_preserves_capture_at_device_rate() {
   render(engine, 168000 - 6); ok(engine, pf_input_event(engine, 0, 1, generation, 1, 4, 1));
   render(engine, 960); ok(engine, pf_input_event(engine, 0, 1, generation, 2, 4, 0));
   render(engine, 198636 - 168960); ok(engine, pf_input_event(engine, 0, 1, generation, 3, 4, 1));
+  render(engine, 960); ok(engine, pf_input_event(engine, 0, 1, generation, 4, 4, 0));
   require(state(engine)[PF_BPM] == 98 && channel(engine, 0)[PF_CHANNEL_STATUS] == PF_RECORDING,
     "physical estimate queues while the original bar is still recording");
   until(engine, 3);
@@ -1805,4 +1862,4 @@ void chart_knob_cues_and_tail() {
 }
 
 }
-int main() { final_printed_one_shot_drains_into_the_song_capture(); written_backing_follows_sample_boundaries_and_resume(); quantized_one_shot_starts_in_phase_and_ends_without_looping(); chart_knob_cues_and_tail(); tambourine_audition_uses_sample_output(); committed_sample_exports_are_bounded_and_owned(); jiggle_reconnect_preserves_partial_gesture_and_clock(); cue_warning_reads_preserve_state_without_heap_work(); song_lead_in_cue_belongs_to_bar_one(); jiggle_filters_small_motion_in_bounded_musical_buckets(); unified_button_reports_independent_failures(); unified_button_and_light_priority(); prefix_late_arm_zero_cut(); prefix_effected_source_oracle(); prefix_capture_maps_and_selection(); authored_capture_end_finishes_without_finish_press(); automatic_finish_matches_manual_pcm(); missing_play_and_stop_remain_manual(); guaranteed_stop_uses_one_authored_boundary(); early_capture_admission_has_bounded_source_capacity(); loop_wrap_discards_unfinished_capture_and_preserves_latest(); rotation_releases_after_inactivity(); rotation_refresh_at_boundary_has_continuous_pcm(); rotation_metadata_rejects_invalid_programs_atomically(); independent_profiles_and_reload_have_real_graphs(); rotation_graph_order_and_tail_pcm(); rotation_uses_musical_time_and_preserves_capture(); capture_layers_and_boundaries(); load_atomicity_and_six_counts(); malformed_capture_graphs_preserve_loaded_take(); stale_bank_rejection_preserves_looping_transport(); joined_capture_suffix_and_phase(); full_capture_plays_on_the_commit_frame(); actual_rate_quantization_join(); tempo_intent_proximity_and_ties(); pedal_bar_boundary_preserves_capture_at_device_rate(); tempo_change_preserves_layered_capture(); layer_can_join_after_returning_to_capture_tempo(); joined_path_and_tempo_have_no_heap_work(); tempo_provenance_retry_and_blank_cell(); tempo_hits_require_active_practice(); stopped_partial_capture_preserves_latest(); disjoint_reservation_handoff_both_orders(); missed_commit_finishes_before_reserved_start(); detached_tail_three_impulse_oracle(); crb_history_has_one_audible_owner(); commit_preflights_entire_selection_before_publication(); tempo_change_preserves_same_boundary_start(); crb_unavailable_start_preserves_old_capture(); independent_unavailable_arm_does_not_rollback_commit(); prepared_capture_reuses_banks_without_heap_work(); automatic_finish_preserves_same_voice_armed_route(); std::puts("Compiled native program tests passed."); return 0; }
+int main() { bar_relocation_cancels_old_actions_and_rephases_retained_loop(); final_printed_one_shot_drains_into_the_song_capture(); written_backing_follows_sample_boundaries_and_resume(); quantized_one_shot_starts_in_phase_and_ends_without_looping(); chart_knob_cues_and_tail(); tambourine_audition_uses_sample_output(); committed_sample_exports_are_bounded_and_owned(); jiggle_reconnect_preserves_partial_gesture_and_clock(); cue_warning_reads_preserve_state_without_heap_work(); song_lead_in_cue_belongs_to_bar_one(); jiggle_filters_small_motion_in_bounded_musical_buckets(); unified_button_reports_independent_failures(); unified_button_and_light_priority(); prefix_late_arm_zero_cut(); prefix_effected_source_oracle(); prefix_capture_maps_and_selection(); authored_capture_end_finishes_without_finish_press(); automatic_finish_matches_manual_pcm(); missing_play_and_stop_remain_manual(); guaranteed_stop_uses_one_authored_boundary(); early_capture_admission_has_bounded_source_capacity(); loop_wrap_discards_unfinished_capture_and_preserves_latest(); rotation_releases_after_inactivity(); rotation_refresh_at_boundary_has_continuous_pcm(); rotation_metadata_rejects_invalid_programs_atomically(); independent_profiles_and_reload_have_real_graphs(); rotation_graph_order_and_tail_pcm(); rotation_uses_musical_time_and_preserves_capture(); capture_layers_and_boundaries(); load_atomicity_and_six_counts(); malformed_capture_graphs_preserve_loaded_take(); stale_bank_rejection_preserves_looping_transport(); joined_capture_suffix_and_phase(); full_capture_plays_on_the_commit_frame(); actual_rate_quantization_join(); tempo_intent_proximity_and_ties(); pedal_bar_boundary_preserves_capture_at_device_rate(); tempo_change_preserves_layered_capture(); layer_can_join_after_returning_to_capture_tempo(); joined_path_and_tempo_have_no_heap_work(); tempo_provenance_retry_and_blank_cell(); tempo_hits_require_active_practice(); stopped_partial_capture_preserves_latest(); disjoint_reservation_handoff_both_orders(); missed_commit_finishes_before_reserved_start(); detached_tail_three_impulse_oracle(); crb_history_has_one_audible_owner(); commit_preflights_entire_selection_before_publication(); tempo_change_preserves_same_boundary_start(); crb_unavailable_start_preserves_old_capture(); independent_unavailable_arm_does_not_rollback_commit(); prepared_capture_reuses_banks_without_heap_work(); automatic_finish_preserves_same_voice_armed_route(); std::puts("Compiled native program tests passed."); return 0; }

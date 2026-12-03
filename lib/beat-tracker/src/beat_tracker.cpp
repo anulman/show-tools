@@ -98,8 +98,19 @@ int bt_tempo_hit(bt_tracker* t, double event_frame, int* estimated) {
     if (!t || !std::isfinite(event_frame) || event_frame != double(t->frame)) return BT_INVALID;
     return t->tap(event_frame, false, estimated);
 }
+int bt_rephase_now(bt_tracker* t) {
+    if (!t || t->mode != BT_MANUAL || !t->clock.running() || t->clock.serial >= 9007199254740991ULL) return BT_INVALID;
+    t->clock.start(t->clock.bpm, double(t->frame), double(t->frame));
+    bt_cancel_pedal_tempo(t);
+    ++t->clock.serial;
+    ++t->revision;
+    t->emit(BT_CLOCK, double(t->frame), t->clock.bpm);
+    return BT_OK;
+}
+
 int bt_pedal_tempo_hit(bt_tracker* t, double event_frame, double beat, double* estimate) {
-    if (!t || !estimate || event_frame != double(t->frame) || t->mode != BT_MANUAL || !t->clock.running()
+    if (!t || !estimate || !std::isfinite(event_frame) || event_frame < double(t->history_origin)
+        || event_frame > double(t->frame) || t->mode != BT_MANUAL || !t->clock.running()
         || !std::isfinite(beat) || std::floor(beat) != beat || beat < 1 || beat > 9007199254740991.0
         || beat <= double(t->clock.serial)) return BT_INVALID;
     const int result = t->pedal_taps.observe(event_frame, t->clock.sample_rate, *estimate);

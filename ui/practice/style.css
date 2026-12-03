@@ -264,3 +264,8 @@
   }
 }
 .tambourine-calibration small{margin-left:8px}
+
+.pending-bar{margin-top:7px;color:#ffda9e;font-size:12px}
+.pending-bar strong{display:inline-block;font-variant-numeric:tabular-nums;animation:bar-jump-preview 1s ease-in-out infinite alternate}
+@keyframes bar-jump-preview{from{opacity:1}to{opacity:.5}}
+@media(prefers-reduced-motion:reduce){.pending-bar strong{animation:none}}
