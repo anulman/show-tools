@@ -533,12 +533,17 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
       assert(output.every(channel => channel.every(value => value === 0)), 'muted reference and capture produce no venue PCM');
     }
   };
-  const lock = () => {
-    native.control({ id: 'knob', value: 4 });
-    native.control({ id: 'knob', value: -4 });
+  const bindingGeneration = native.inputRouting().bindingGeneration;
+  const source = { producer: 0, session: 1, bindingGeneration };
+  let sequence = 0;
+  const turn = (ticks: number) => {
+    for (let tick = 0; tick < Math.abs(ticks); tick++) native.inputEvent({ ...source, sequence: ++sequence, input: 6, value: Math.sign(ticks) });
   };
+  const lock = () => { turn(4); turn(-2); };
   try {
     native.prepareLiveEffects([]);
+    native.setJiggleThresholds(4, 2);
+    native.inputAttach({ ...source, kind: 'physical', releasedMask: 63, heldMask: 0 });
     assert.throws(() => native.start(request), /microphone/i);
     native.setMicrophone(true);
     native.call('pf_set_tuner_output', native.handle, 0);
@@ -571,7 +576,14 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
       const observation = Schema.decodeUnknownSync(TunerStateSchema)(native.tunerState());
       assert.deepEqual(observation.preview, { kind: 'note', step: index });
       assert.equal(observation.pitch.kind, 'pitched');
-      lock();
+      if (index % 2 === 0) turn(4);
+      render(native, 2000, 0);
+      assert.equal(native.tunerState().pitch.kind, 'unvoiced');
+      assert(native.tuningBankState().ready, 'a valid sung sample survives the breath before lock');
+      if (index % 2 !== 0) turn(4);
+      turn(-2);
+      assert.equal(native.tuningBankState().step, index + 1);
+      assert.equal(native.tuningBankState().ready, false, 'the next note requires a fresh sung sample');
     }
     assert.equal(native.state().phase, 'count-in');
     assert.equal(native.state().preflightStage, 0);

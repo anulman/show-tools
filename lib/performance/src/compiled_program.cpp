@@ -2448,8 +2448,9 @@ void Program::pause_tuning_bank() noexcept {
   clear_gesture();
 }
 void Program::process_tuning_bank(const float* input, uint32_t frames, bool eligible, double confidence,
-  double pitch_midi, double target_midi, uint32_t step) noexcept {
+  double pitch_midi, double target_midi, uint32_t step, bool retain_ready) noexcept {
   if (!note_capture_count_ || note_capture_step_ >= note_capture_count_) return;
+  if (retain_ready && tuning_bank_ready(step)) return;
   bool stable = phase_ == PF_IDLE && input && eligible && step == note_capture_step_
     && confidence >= note_capture_confidence_ && std::abs(pitch_midi - target_midi) * 100 <= note_capture_tolerance_;
   if (!stable) { pause_tuning_bank(); return; }

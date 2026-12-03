@@ -1453,7 +1453,7 @@ static int process_stems(pf_engine* engine, const float* input, float* left, flo
       const auto tuning = engine->tuning->snapshot();
       engine->compiled->process_tuning_bank(input ? input + offset : nullptr, length,
         engine->microphone && tuning.listening && !tuning.complete && tuning.detector.status == tuner::PitchStatus::Pitched,
-        tuning.detector.confidence, tuning.detector.midi, tuning.targets[tuning.step].midi, tuning.step);
+        tuning.detector.confidence, tuning.detector.midi, tuning.targets[tuning.step].midi, tuning.step, engine->required_tuning);
       tuning_changed = engine->required_tuning && (preview_before != tuning.previewKind
         || pitch_before != tuning.detector.status
         || tuning_ready_before != engine->compiled->tuning_bank_ready(tuning.step));

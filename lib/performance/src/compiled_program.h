@@ -57,7 +57,7 @@ class Program {
   VoiceInfo channel_info(int button, double bpm) const noexcept;
   bool prepare_tuning_bank(uint32_t profile, const double* slots, uint32_t count, uint32_t clip_frames,
     uint32_t stable_frames, double confidence, double tolerance_cents) noexcept;
-  void process_tuning_bank(const float* input, uint32_t frames, bool eligible, double confidence, double pitch_midi, double target_midi, uint32_t step) noexcept;
+  void process_tuning_bank(const float* input, uint32_t frames, bool eligible, double confidence, double pitch_midi, double target_midi, uint32_t step, bool retain_ready) noexcept;
   bool tuning_bank_configured() const noexcept { return note_capture_count_ > 0; }
   bool tuning_bank_ready(uint32_t step) const noexcept;
   bool lock_tuning_note(uint32_t step, double midi) noexcept;
