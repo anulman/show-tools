@@ -38,7 +38,7 @@ def package(source=SOURCE, omit=None, schema=2, runtime=ELF):
     files["runtime/node"] = runtime
     files["native/source-revision.txt"] = SOURCE.encode()
     sources = sorted(path.removeprefix("provenance/source/") for path in files if path.startswith("provenance/source/"))
-    files["provenance/source.json"] = json.dumps({"schemaVersion": 1, "source": {"revision": source, "tree": "a" * 40}, "reviewed": {"revision": source, "tree": "a" * 40}, "native": {"revision": SOURCE}, "runtime": {"nodeExecutableSha256": hashlib.sha256(runtime).hexdigest()}, "nativeSourcesEquivalent": True, "files": sources}).encode()
+    files["provenance/source.json"] = json.dumps({"schemaVersion": 1, "mainRevision": source, "source": {"revision": source, "tree": "a" * 40}, "reviewed": {"revision": source, "tree": "a" * 40}, "native": {"revision": SOURCE}, "runtime": {"nodeExecutableSha256": hashlib.sha256(runtime).hexdigest()}, "nativeSourcesEquivalent": True, "files": sources}).encode()
     if omit:
         del files[omit]
     records = [{"path": path, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for path, data in sorted(files.items())]
@@ -157,6 +157,18 @@ class StagingTests(unittest.TestCase):
 
     def test_valid_staging_and_idempotent_retry(self):
         self.execute(archive(), twice=True)
+
+    def test_missing_or_different_main_provenance_blocks_staging(self):
+        for proof in (None, "b" * 40):
+            files = package()
+            provenance = json.loads(files["provenance/source.json"])
+            if proof is None:
+                del provenance["mainRevision"]
+            else:
+                provenance["mainRevision"] = proof
+            files["provenance/source.json"] = json.dumps(provenance).encode()
+            with self.subTest(proof=proof), self.assertRaisesRegex(RuntimeError, "GitHub main provenance"):
+                self.execute(archive(reseal(files)))
 
     def test_all_bench_helpers_are_required_and_match_reviewed_source(self):
         for name in ("raw_keys.py", "publish_marker.py", "raw_motion.py"):

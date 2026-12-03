@@ -327,6 +327,8 @@ def validate_release(extracted, expected_source):
     provenance = read_json(extracted / "provenance/source.json")
     if not isinstance(provenance, dict):
         raise RuntimeError("Invalid source review provenance")
+    if provenance.get("mainRevision") != expected_source:
+        raise RuntimeError("Release lacks matching GitHub main provenance")
     source = provenance.get("source", {})
     reviewed = provenance.get("reviewed", {})
     if provenance.get("schemaVersion") != 1 or source.get("revision") != expected_source or not re.fullmatch(r"[a-f0-9]{40}", source.get("tree", "")) or source.get("tree") != reviewed.get("tree"):
