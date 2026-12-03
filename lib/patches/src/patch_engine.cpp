@@ -289,7 +289,7 @@ void Playback::finish() noexcept {
 bool Playback::start(bool loop, uint32_t start_frame) noexcept {
   if (start_frame >= take_.period_ || take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.initial_)) return false;
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
-  sustain_overlap_ = sustain_attack_ = 0;
+  sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   clear_source_end(); source_begin_ = 0; window_period_ = take_.period_; repeat_phase_ = 0; pickup_end_frame_ = 0; printed_history_valid_ = true; printed_once_ = false;
   grains_ = {}; phase_ = 0; rate_ = 1; iteration_ = 0; loop_ = loop; release_remaining_ = 0; state_ = PlaybackState::playing;
   seek_phase(start_frame); return true;
@@ -304,7 +304,7 @@ bool Playback::start_printed_once(uint32_t start_frame) noexcept {
 bool Playback::start_at_capture_end(bool loop) noexcept {
   if (take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.end_)) return false;
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
-  sustain_overlap_ = sustain_attack_ = 0;
+  sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   clear_source_end(); source_begin_ = 0; window_period_ = take_.period_; repeat_phase_ = 0; pickup_end_frame_ = 0; printed_history_valid_ = true; printed_once_ = false;
   grains_ = {}; phase_ = take_.length_; iteration_ = 1; loop_ = loop; release_remaining_ = 0; state_ = PlaybackState::playing; return true;
 }
@@ -316,18 +316,64 @@ bool Playback::start_window(bool loop, uint32_t begin, uint32_t end, uint32_t pe
   if (take_.state_ != TakeState::committed || begin > end || end > take_.length_ || !period || period < end - begin
     || !shadow_->copy_state(initial)) return false;
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
-  sustain_overlap_ = sustain_attack_ = 0;
+  sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   source_begin_ = begin; source_end_ = end; window_period_ = period; repeat_phase_ = 0; pickup_end_frame_ = 0;
   grains_ = {}; phase_ = 0; iteration_ = 0; loop_ = loop; release_remaining_ = 0; state_ = PlaybackState::playing;
   printed_history_valid_ = true; printed_once_ = false; return true;
 }
-bool Playback::start_sustain(uint32_t begin, uint32_t end, uint32_t overlap, uint32_t attack, const Rack& initial) noexcept {
+bool Playback::start_sustain(uint32_t begin, uint32_t end, uint32_t overlap, uint32_t attack,
+    const Rack& initial, double averaged_cycle) noexcept {
   if (end <= begin || !overlap || overlap > (end - begin) / 2
     || !start_window(true, begin, end, end - begin, initial)) return false;
   sustain_overlap_ = repeat_phase_ = overlap;
   sustain_attack_ = std::min(attack, end - begin - overlap);
+  if (averaged_cycle >= 2 && averaged_cycle <= (end - begin - 1) / 2.)
+    prepare_sustain_cycle(averaged_cycle);
   printed_history_valid_ = false;
   return true;
+}
+void Playback::prepare_sustain_cycle(double period) noexcept {
+  const uint32_t available = uint32_t((window_period_ - 1) / period);
+  if (available < 2) return;
+  const uint32_t cycles = std::min(available, 12u);
+  Stereo mean{};
+  double original_energy = 0;
+  for (uint32_t i = 0; i < sustain_table_size; ++i) {
+    Stereo combined{};
+    for (uint32_t cycle = 0; cycle < cycles; ++cycle) {
+      const uint32_t index = cycle * (available - 1) / (cycles - 1);
+      const auto sample = grain_sample(period * (index + double(i) / sustain_table_size));
+      combined.left += sample.left;
+      combined.right += sample.right;
+      original_energy += sample.left * sample.left + sample.right * sample.right;
+    }
+    sustain_table_[i] = {combined.left / cycles, combined.right / cycles};
+    mean.left += sustain_table_[i].left / sustain_table_size;
+    mean.right += sustain_table_[i].right / sustain_table_size;
+  }
+  double averaged_energy = 0;
+  for (auto& sample : sustain_table_) {
+    sample.left -= mean.left;
+    sample.right -= mean.right;
+    averaged_energy += sample.left * sample.left + sample.right * sample.right;
+  }
+  if (averaged_energy <= 0 || averaged_energy * cycles < original_energy * .5) return;
+  const float gain = float(std::sqrt(original_energy / (averaged_energy * cycles)));
+  for (auto& sample : sustain_table_) { sample.left *= gain; sample.right *= gain; }
+  sustain_cycle_ = period;
+  sustain_phase_ = 0;
+}
+Stereo Playback::averaged_sustain(Stereo source) noexcept {
+  const double at = sustain_phase_ * sustain_table_size / sustain_cycle_;
+  const uint32_t index = uint32_t(at);
+  const float fraction = float(at - index);
+  const Stereo before = sustain_table_[index % sustain_table_size], after = sustain_table_[(index + 1) % sustain_table_size];
+  sustain_phase_ += rate_;
+  if (sustain_phase_ >= sustain_cycle_) sustain_phase_ -= sustain_cycle_;
+  const Stereo average{before.left + (after.left - before.left) * fraction,
+    before.right + (after.right - before.right) * fraction};
+  const float mix = !iteration_ && sustain_attack_ ? float(std::min(1., phase_ / (sustain_attack_ * 5.))) : 1.f;
+  return {source.left + (average.left - source.left) * mix, source.right + (average.right - source.right) * mix};
 }
 bool Playback::set_window(uint32_t begin, uint32_t end, uint32_t period) noexcept {
   if (take_.state_ != TakeState::committed || begin > end || end > take_.length_ || !period || period < end - begin) return false;
@@ -336,7 +382,7 @@ bool Playback::set_window(uint32_t begin, uint32_t end, uint32_t period) noexcep
     grains_ = {};
   }
   if (window_period_ != period) phase_ = std::fmod(phase_, double(period));
-  sustain_overlap_ = sustain_attack_ = 0;
+  sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   source_begin_ = begin; source_end_ = end; window_period_ = period; repeat_phase_ = 0; pickup_end_frame_ = 0;
   return true;
 }
@@ -424,7 +470,8 @@ Stereo Playback::next() noexcept {
       source.left += float((after.left - source.left) * fraction);
       source.right += float((after.right - source.right) * fraction);
     }
-    if (sustain_overlap_ && phase_ >= window_period_ - sustain_overlap_) {
+    if (sustain_cycle_) source = averaged_sustain(source);
+    else if (sustain_overlap_ && phase_ >= window_period_ - sustain_overlap_) {
       const double head_phase = phase_ - (window_period_ - sustain_overlap_);
       const Stereo head = grain_sample(head_phase);
       const float progress = float(head_phase / sustain_overlap_);

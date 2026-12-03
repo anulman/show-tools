@@ -1647,7 +1647,8 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
         if (!player->set_window(uint32_t(view->start[bank]), uint32_t(view->cut[bank]), period)) return false;
       } else if (view->automatic && mode == PF_HELD_MODE) {
         if (!player->start_sustain(uint32_t(view->start[bank]), uint32_t(view->cut[bank]), view->sustain_period[bank],
-            uint32_t(std::ceil(rate_ * .003)), *view->initial[bank])) return false;
+            uint32_t(std::ceil(rate_ * .003)), *view->initial[bank],
+            cues_[take.commit_cue].mode == PF_LOOP_MODE ? view->coherent_cycle[bank] : 0)) return false;
       } else if (!player->start_window(mode != PF_ONESHOT_MODE, uint32_t(view->start[bank]), uint32_t(view->cut[bank]), period, *view->initial[bank])) return false;
     } else {
       if (!continuing && !player->start(mode != PF_ONESHOT_MODE)) return false;
@@ -1932,12 +1933,16 @@ void Program::observe_sustain(SelectionWindow& window) noexcept {
   double best = 1; uint32_t period = 0;
   const uint32_t minimum = std::max(2u, uint32_t(std::ceil(rate_ / stride / 1200)));
   const uint32_t maximum = std::min(samples - count, uint32_t(rate_ / stride / 50));
-  if (energy > count * .00001) for (uint32_t lag = minimum; lag <= maximum; ++lag) {
-    double difference = 0; for (uint32_t i = 0; i < count; ++i) {
+  const auto lag_error = [&](uint32_t lag) {
+    double difference = 0;
+    for (uint32_t i = 0; i < count; ++i) {
       double a = cache->source_sample(begin + i * stride).left, b = cache->source_sample(begin + (i + lag) * stride).left;
       difference += (a - b) * (a - b);
     }
-    double error = difference / (2 * energy);
+    return difference / (2 * energy);
+  };
+  if (energy > count * .00001) for (uint32_t lag = minimum; lag <= maximum; ++lag) {
+    const double error = lag_error(lag);
     if (error < best) { best = error; period = lag * stride; }
   }
   if (period && best < .15) {
@@ -1960,6 +1965,13 @@ void Program::observe_sustain(SelectionWindow& window) noexcept {
         window.start[bank] = begin;
         window.cut[bank] = window.finish[bank] = begin + cycles * period;
         window.sustain_period[bank] = period;
+        window.coherent_cycle[bank] = 0;
+        if (best < .04 && samples_per_cycle > minimum && samples_per_cycle < maximum) {
+          const double left = lag_error(samples_per_cycle - 1), right = lag_error(samples_per_cycle + 1);
+          const double curvature = left + right - 2 * best;
+          if (curvature > 0)
+            window.coherent_cycle[bank] = period + stride * .5 * (left - right) / curvature;
+        }
         window.quality[bank] = quality;
       }
     }
