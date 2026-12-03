@@ -209,6 +209,11 @@ test('the managed peripheral delivers knob and button events across newer chart 
   const abort = new AbortController();
   let running: Promise<void> | undefined;
   let publish: ((publication: DeskPublication) => void) | undefined;
+  const rotations: number[] = [];
+  const unsubscribe = controller.subscribe(publication => {
+    if (publication.type === 'event' && publication.event.identifiedInput?.edge === 'rotate')
+      rotations.push(publication.event.identifiedInput.value);
+  });
   const liveChartLight = 4321;
   const futureView = (view: DeskView, execution: string): DeskView => {
     const future = structuredClone(view);
@@ -293,12 +298,17 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }, 'Knob reversal and release did not reach the native engine after the chart update');
     assert.equal(released.heldMask, 0);
     assert.equal(released.session, held.session, 'Chart metadata changes preserve the input lease');
+    await until(() => rotations.length >= 2 || undefined, 'The engine did not observe both physical knob turns');
+    assert.deepEqual(rotations, [8, -5]);
   } finally {
     abort.abort();
-    await running;
-    server.closeAllConnections();
-    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
-    await controller.close();
-    await rm(directory, { recursive: true, force: true });
+    unsubscribe();
+    try { await running; }
+    finally {
+      server.closeAllConnections();
+      if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+      await controller.close();
+      await rm(directory, { recursive: true, force: true });
+    }
   }
 });
