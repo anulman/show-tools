@@ -180,7 +180,7 @@ bool parse(Request& request,const Bytes& data) {
   if(request.op==11) { if(left!=4)return false; request.args[0]=u32(p); return request.args[0]>=1 && request.args[0]<=1000000; }
   if(request.op!=9 && request.op!=10)return false;
   uint32_t manifest_size=0,packet_size=0;
-  if(request.op==9) { if(left<8)return false; manifest_size=u32(p); packet_size=u32(p+4); p+=8; left-=8; if(manifest_size>1024*1024 || packet_size==0)return false; }
+  if(request.op==9) { if(left<8)return false; manifest_size=u32(p); packet_size=u32(p+4); p+=8; left-=8; if(manifest_size>PF_MAX_SONG_MANIFEST_BYTES || packet_size==0)return false; }
   if(left<52)return false;
   uint32_t effect_count=u32(p); p+=4; left-=4;
   if(effect_count>PF_VOICE_PROFILES*PF_MAX_LIVE_EFFECTS)return false;

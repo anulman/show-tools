@@ -1,5 +1,6 @@
+import { tambourineWristGrooveDetector } from './tambourine-wrist-groove.js';
 import { tambourineGrooveDetector } from './tambourine-groove.js';
-import { downstrokeDetector, type TambourineDirection } from './tambourine-direction.js';
+import { angularVelocity, downstrokeDetector, gravityProjection, type TambourineDirection } from './tambourine-direction.js';
 
 interface MotionAxes { readonly x: number | null; readonly y: number | null; readonly z: number | null }
 export interface MotionReading extends MotionAxes {
@@ -112,6 +113,7 @@ export type TambourineTrace = {
   signedSpeed?: number;
   verticalAcceleration?: number;
   verticalVelocity?: number;
+  downstrokeStrength?: number;
   gravityMagnitude?: number;
   gesture?: 'hit' | 'downshake' | 'upshake';
   rearm?: 'release' | 'reversal' | 'upward' | 'still';
@@ -268,13 +270,14 @@ export function browserMotionSurface(sensor: MotionSensor = 'shake'): MotionSurf
 
 export async function enablePhoneMotion({
   sensor = 'shake', surface = browserMotionSurface(sensor), signal, current, hit, stopped = () => {}, settings, tambourineTuning, tambourineTrace,
-  tambourineDirection, tambourineCalibration,
+  tambourineDirection, tambourineCalibration, wristAccentThreshold,
 }: {
   sensor?: MotionSensor; surface?: MotionSurface; signal: AbortSignal; current: () => boolean;
   hit: (velocity: number) => void; stopped?: () => void; settings?: GyroscopeSettings; tambourineTuning?: () => TambourineTuning;
   tambourineTrace?: (entry: TambourineTrace) => void;
   tambourineDirection?: () => TambourineDirection | undefined;
   tambourineCalibration?: (reading: MotionReading) => boolean;
+  wristAccentThreshold?: () => number;
 }): Promise<{ stop(): void }> {
   if (!surface.secure) throw new Error('Phone motion needs HTTPS or localhost');
   if (!surface.available) throw new Error('This browser does not provide motion input');
@@ -289,6 +292,9 @@ export async function enablePhoneMotion({
   };
   const detectMotion = sensor === 'tambourine' ? undefined
     : sensor === 'gyroscope' ? gyroscopeDetector(settings) : shakeDetector(settings);
+  const wrist = wristAccentThreshold && tambourineWristGrooveDetector(hit, wristAccentThreshold, tambourineTrace);
+  let wristAvailable = false;
+  let firstReading: number | undefined;
   let detectTambourine = sensor === 'tambourine' ? makeTambourineDetector() : undefined;
   let active = true, unlisten = () => {}, unhide = () => {};
   const stop = () => {
@@ -312,6 +318,12 @@ export async function enablePhoneMotion({
         if (tambourineCalibration?.(reading)) {
           tambourineTrace?.({ reading, decision: 'calibrating', slots: [] });
           return;
+        }
+        if (wrist) {
+          wristAvailable ||= Boolean(angularVelocity(reading) && gravityProjection(reading));
+          if (wristAvailable) { wrist(reading); return; }
+          firstReading ??= reading.time;
+          if (reading.time - firstReading < 160) return;
         }
         const nextTuning = tambourineTuning?.() ?? TAMBOURINE_DEFAULTS;
         const nextDirection = tambourineDirection?.();

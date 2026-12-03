@@ -18,6 +18,7 @@ SET_SONG_IDS = frozenset({
     "daft-punk", "all-i-want", "you-wanted-a-hit", "all-my-friends", "home", "christmas", "new-york",
 })
 MAX_JSON = 1024 * 1024
+MAX_SONG_MANIFEST = 2 * 1024 * 1024
 MAX_CHECKSUMS = 128 * 1024
 CHUNK = 1024 * 1024
 NODE_SHA256 = "94efd062ed066c1a0b332e18249859c905e920eeada5df55d24c99b919629a90"
@@ -98,11 +99,14 @@ def canonical(path):
 def small_bytes(path, limit):
     if not path.is_file() or path.stat().st_size > limit:
         raise RuntimeError(f"Missing or oversized metadata: {path.name}")
+    data = bytearray()
     with path.open("rb") as source:
-        data = source.read(limit + 1)
-    if len(data) > limit:
-        raise RuntimeError(f"Oversized metadata: {path.name}")
-    return data
+        while len(data) <= limit:
+            block = source.read(min(CHUNK, limit + 1 - len(data)))
+            if not block:
+                return bytes(data)
+            data.extend(block)
+    raise RuntimeError(f"Oversized metadata: {path.name}")
 
 
 def unique_object(pairs):
@@ -114,8 +118,8 @@ def unique_object(pairs):
     return result
 
 
-def read_json(path):
-    return json.loads(small_bytes(path, MAX_JSON), object_pairs_hook=unique_object,
+def read_json(path, max_bytes=MAX_JSON):
+    return json.loads(small_bytes(path, max_bytes), object_pairs_hook=unique_object,
                       parse_constant=lambda value: (_ for _ in ()).throw(RuntimeError("Nonfinite JSON value")))
 
 
@@ -253,7 +257,7 @@ def validate_catalog(extracted, files):
         digest = hashlib.sha256(json.dumps(package, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
         if entry["packageDigest"] != digest:
             raise RuntimeError("Catalog package digest mismatch")
-        manifest = read_json(extracted / ("catalog/" + entry["path"] + "/manifest.json"))
+        manifest = read_json(extracted / ("catalog/" + entry["path"] + "/manifest.json"), MAX_SONG_MANIFEST)
         effects = read_json(extracted / ("catalog/" + entry["path"] + "/effects.json"))
         if not isinstance(manifest, dict) or manifest.get("id") != identity or not isinstance(effects, list):
             raise RuntimeError("Invalid catalog song JSON identity")

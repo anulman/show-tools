@@ -47,7 +47,7 @@ class Reader {
 }
 
 function readManifest(bytes: Buffer, digest: Buffer) {
-	if (bytes.length > 1024 * 1024 || digest.length !== 32 || !timingSafeEqual(createHash('sha256').update(bytes).digest(), digest)) throw new Error('Invalid manifest digest');
+	if (bytes.length > PF.MAX_SONG_MANIFEST_BYTES || digest.length !== 32 || !timingSafeEqual(createHash('sha256').update(bytes).digest(), digest)) throw new Error('Invalid manifest digest');
 	const manifest = decodeManifest(JSON.parse(bytes.toString('utf8')));
 	decodeManifestVersion(manifest.compiled);
 	return manifest;

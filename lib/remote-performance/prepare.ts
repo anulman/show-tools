@@ -8,7 +8,7 @@ import { PF } from '../performance/wasm-abi.js';
 import { parseManifestProgram } from './observation.js';
 
 export function validateInstalledPackage(manifest: Buffer, packet: Buffer, configurations: unknown) {
-	if (manifest.length > 1024 * 1024) throw new Error('Package manifest exceeds the native host 1 MiB limit');
+	if (manifest.length > PF.MAX_SONG_MANIFEST_BYTES) throw new Error('Package manifest exceeds the native host 2 MiB limit');
 	const digest = createHash('sha256').update(manifest).digest();
 	const metadata = parseManifestProgram(manifest, digest);
 	const prepared = prepareInitialProfiles(configurations);

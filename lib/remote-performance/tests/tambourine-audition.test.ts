@@ -94,6 +94,9 @@ test('the hardware desk admits Tribulations shake hits through the authenticated
         : await command('control', { control: { id: 'external', slot: 0 }, commandId: 'phone-motion/test/1' });
       assert.equal(hit.outcome, 'applied');
       assert.equal(hit.state.phase, 'playing');
+      if (preview) {
+        for (const slot of [32, 33, 34, 35]) assert.equal((await command('auditionTambourine', { velocity: 127, slot })).outcome, 'applied', 'prepared audition slot ' + slot);
+      }
       await until(() => {
         const active = controller.snapshot().audio;
         return active.kind === 'ready' && active.performance.state.beat !== hit.state.beat ? true : undefined;

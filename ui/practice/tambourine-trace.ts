@@ -11,7 +11,7 @@ const axes = (reading?: MotionReading['rotation']) =>
   `[${number(reading?.x)},${number(reading?.y)},${number(reading?.z)}]`;
 
 function formatTambourineTrace(entry: TambourineTrace): string {
-  const { reading, magnitude, comparedMs, turnDegrees, signedSpeed, verticalAcceleration, verticalVelocity, gravityMagnitude, rearm, decision, slots } = entry;
+  const { reading, magnitude, comparedMs, turnDegrees, signedSpeed, verticalAcceleration, verticalVelocity, downstrokeStrength, gravityMagnitude, rearm, decision, slots } = entry;
   const { rotation } = reading;
   const gesture = entry.gesture ? ` gesture=${entry.gesture}` : '';
   const source = reading.x === null || reading.y === null || reading.z === null ? 'missing' : reading.gravity ? 'gravity' : 'linear';
@@ -23,6 +23,7 @@ function formatTambourineTrace(entry: TambourineTrace): string {
     ...(verticalVelocity === undefined ? [] : [`g=${number(gravityMagnitude)} aDown=${number(verticalAcceleration)} vDown=${number(verticalVelocity)}`]),
     ...(signedSpeed !== undefined ? [`down=${number(signedSpeed)}°/s`]
       : verticalVelocity === undefined ? [`turn=${number(turnDegrees)}deg anchor=${number(comparedMs)}ms`] : []),
+    ...(downstrokeStrength === undefined ? [] : [`snap=${number(downstrokeStrength)}`]),
     `rearm=${rearm ?? '-'} decision=${decision}${gesture} samples=${slots.map(slot => labels[slot]).join('+') || '-'}`,
   ].join(' ');
 }
@@ -48,13 +49,14 @@ export function createTambourineTrace() {
   let mode: 'Hardware' | 'Browser';
   let tuning: (() => TambourineTuning) | undefined;
   let direction: (() => TambourineDirection | undefined) | undefined;
+  let wristAccent: (() => number) | undefined;
   let lastDirection: TambourineDirection | undefined;
   let lastTuning: TambourineTuning | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const content = () => [
     'Tambourine audition v5 · acceleration m/s² · velocity m/s · gyro °/s',
     `Latest tuning: ${JSON.stringify(tuning?.())} · older entries discarded: ${dropped}`,
-    `Motion direction: ${JSON.stringify(direction?.() ?? null)}`,
+    `Motion direction: ${wristAccent ? 'wrist turn' : JSON.stringify(direction?.() ?? null)}${wristAccent ? ` · Accent threshold: ${number(wristAccent())}` : ''}`,
     clicks.length
       ? `Desk clicks on the phone timeline · older clicks discarded: ${clicksDropped}`
       : 'No desk clicks captured. Start the song with Song click enabled before opening audition.',
@@ -89,12 +91,13 @@ export function createTambourineTrace() {
   });
   return {
     root,
-    start(read: () => TambourineTuning, route: 'Hardware' | 'Browser', readDirection?: () => TambourineDirection | undefined) {
+    start(read: () => TambourineTuning, route: 'Hardware' | 'Browser', readDirection?: () => TambourineDirection | undefined, readAccent?: () => number) {
       root.hidden = false;
       rows.length = 0; clicks.length = 0; dropped = 0; clicksDropped = 0;
       tuning = read; mode = route; status.textContent = '';
       lastTuning = read();
       direction = readDirection;
+      wristAccent = readAccent;
       lastDirection = direction?.();
       note(`Audition opening · ${mode} · ${JSON.stringify(lastTuning)}`);
       flush();

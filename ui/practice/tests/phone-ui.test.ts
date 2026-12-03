@@ -15,7 +15,7 @@ import christmas from '../../../songs/christmas.js';
 const createTambourineTrace = () => ({ root: new Node(), start() {}, note() {}, record() {} });
 
 class Node {
-  children: Node[] = []; textContent = ''; disabled = false; type = ''; className = ''; id = ''; title = ''; hidden = false;
+  children: Node[] = []; textContent = ''; value = ''; disabled = false; type = ''; className = ''; id = ''; title = ''; hidden = false;
   dataset: Record<string, string> = {}; events = new Map<string, () => void>();
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
   attributes = new Map<string, string>();
@@ -26,13 +26,28 @@ class Node {
   remove() {}
 }
 
+const createWristAccent = () => ({ root: new Node(), accentThreshold: () => .8, setAuditionActive() {}, observeAccent() {} });
+const still = Array.from({ length: 8 }, () => [0, 0] as const);
+const accent = [[0, 0], [140, 5], [850, 1], [1250, 25], [1450, 50], [950, 35], [-65, -48]] as const;
+const light = [[90, 12], [170, 14], [335, 12], [475, 8], [310, -12], [-70, -34]] as const;
+const lift = [[-490, 3], [-440, 2], [-250, 2], [-80, 2], [95, 3]] as const;
+
+function sendWrist(read: (reading: MotionReading) => void, start: number, frames: readonly (readonly [number, number])[]) {
+  frames.forEach(([rate, down], index) => read({
+    time: start + index * 17, x: 0, y: 0, z: -down, gravity: false,
+    rotation: { x: 0, y: 0, z: rate },
+    accelerationIncludingGravity: { x: 0, y: 0, z: 9.81 - down },
+  }));
+  return start + frames.length * 17;
+}
+
 test('actual shake UI enables input without audio startup and sends scoped typed external hits to the existing session', async () => {
   const source = await sourceForVM(new URL('../desk.ts', import.meta.url));
   let listener: ((reading: MotionReading) => void) | undefined, pending = Promise.resolve(); let group: Node | undefined, removed = 0;
   const surface: MotionSurface = { secure: true, available: true, async permission() { return 'granted'; },
     listen(receive) { listener = receive; return () => { removed++; listener = undefined; }; }, hide() { return () => {}; } };
   const commands: unknown[] = [], errors: unknown[] = [];
-  const context = { chartMotionInstrument, TAMBOURINE_DEFAULTS, createTambourineTrace, createTambourineTuning: () => ({ root: new Node(), read: () => undefined, direction: () => undefined, setAuditionActive() {} }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
+  const context = { chartMotionInstrument, createWristAccent, TAMBOURINE_DEFAULTS, createTambourineTrace, readTambourineSettings: () => ({ tuning: TAMBOURINE_DEFAULTS, savedTuning: false, mode: 'all' }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
     phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
     document: { getElementById: () => null, createElement: () => new Node() },
     elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
@@ -46,14 +61,16 @@ test('actual shake UI enables input without audio startup and sends scoped typed
   vm.runInContext('mountPhoneMotion()', context);
   assert(group); const button = group.children[0]; assert(button.textContent.includes('Tambourine'));
   assert.equal(group.children[1]?.textContent, 'Audition Tambourine');
-  assert.equal(group.children[4]?.textContent, 'Chart shake plays in bars 137–160');
-  assert.equal(group.children.length, 5, 'the four samples share one tuning panel and pair of controls');
+  assert.equal(group.children.at(-1)?.textContent, 'Chart shake plays in bars 137–160');
+  const picker = group.children.find(child => child.textContent === 'Audition sound')?.children[0];
+  assert.deepEqual(picker?.children.map(option => option.textContent), ['Tambourine', 'Glockenspiel', 'Sleigh bells']);
+  assert.equal(group.children.length, 6, 'the three sounds share one audition and accent control');
   button.events.get('click')?.(); await pending;
   assert(button.textContent.startsWith('Disable shake')); assert.equal(context.audio, undefined);
   vm.runInContext('audio = { control: (control, options) => { captured.push({ control, options }); return Promise.resolve(); } }', Object.assign(context, { captured: commands }));
-  listener?.({ x: 0, y: 0, z: 0, time: 100, gravity: false });
-  listener?.({ x: 16, y: 0, z: 0, time: 120, gravity: false });
-  assert.equal(commands.length, 1); assert.equal(JSON.stringify(commands[0]), JSON.stringify({ control: { id: 'external', slot: 3 }, options: { commandId: 'phone-motion/motion-fixture/1' } }));
+  assert(listener);
+  sendWrist(listener, 100, [...still, ...accent]);
+  assert.equal(commands.length, 1); assert.equal(JSON.stringify(commands[0]), JSON.stringify({ control: { id: 'external', slot: 1 }, options: { commandId: 'phone-motion/motion-fixture/1' } }));
   context.songGeneration++;
   listener?.({ x: 0, y: 0, z: 0, time: 250, gravity: false });
   listener?.({ x: 12, y: 0, z: 0, time: 400, gravity: false });
@@ -84,10 +101,8 @@ for (const song of [christmas, tribulations]) {
       isRunning: () => context.running, acceptsRouteInput: () => true,
       chartBarOrdinal: () => 10, playableBars: () => 200,
       phoneMotionAbort: undefined, phoneMotionStartAbort: undefined, armPhoneMotionOnStart: undefined,
-      chartMotionInstrument, chartBarLabel, createTambourineTrace, calibratePhoneShake, TAMBOURINE_DEFAULTS,
+      chartMotionInstrument, chartBarLabel, createWristAccent, createTambourineTrace, calibratePhoneShake, TAMBOURINE_DEFAULTS,
       readTambourineSettings: () => ({ tuning: savedTuning, savedTuning: true, mode: 'all' }),
-      createTambourineTuning: () => ({ root: new Node(), read: () => savedTuning,
-        hasSavedTuning: () => true, direction: () => undefined }),
       transport: { before() {} },
       window: { matchMedia: () => ({ matches: true }) },
       document: { getElementById: () => null, createElement: () => new Node() },
@@ -122,9 +137,9 @@ for (const song of [christmas, tribulations]) {
     read(0, 300); read(0, 360);
     await started;
     assert.deepEqual(events, ['permission', 'permission', 'count-in']);
-    assert.equal(readingTuning?.(), savedTuning, 'the run uses the saved audition thresholds and hit setting after calibration');
-    read(0, 380); read(16, 400);
-    assert.match(events.at(-1) ?? '', /^external\/\d+$/);
+    assert.equal(readingTuning?.(), savedTuning, 'the fallback keeps the saved audition settings after calibration');
+    sendWrist(shake, 380, [...still, ...accent, ...lift, ...light, ...lift]);
+    assert.deepEqual(events.slice(3), ['external/1', 'external/2', 'external/0', 'external/2']);
     vm.runInContext('phoneMotionAbort.abort()', context);
     assert.equal(listener, undefined);
   });
@@ -159,10 +174,10 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
       control() { assert.fail('Audition cannot issue a chart hit'); },
     };
     const context = {
-      chartMotionInstrument, TAMBOURINE_DEFAULTS,
+      chartMotionInstrument, createWristAccent, TAMBOURINE_DEFAULTS,
       createTambourineTrace: () => ({ ...createTambourineTrace(),
         recordClick(event: PracticeEvent, outputTime?: number) { clicks.push({ event, outputTime }); } }),
-      createTambourineTuning: () => ({ root: new Node(), read: () => undefined, direction: () => undefined, setAuditionActive() {} }),
+      readTambourineSettings: () => ({ tuning: TAMBOURINE_DEFAULTS, savedTuning: false, mode: 'all' }),
       song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote, audio: remote || running ? audio : undefined,
       phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
       document: { getElementById: () => null, createElement: () => new Node() },
@@ -199,18 +214,18 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
     assert.deepEqual(clicks, [{ event: beat, outputTime }]);
     let releaseStroke: () => void = () => assert.fail('stroke delay not installed');
     holdStroke = new Promise(resolve => { releaseStroke = resolve; });
-    const motion = (x: number, time: number) => listener?.({ x, y: 0, z: 0, time, gravity: false });
-    motion(0, 100); motion(16, 120);
+    assert(listener);
+    const next = sendWrist(listener, 100, [...still, ...accent]);
     await new Promise(resolve => setImmediate(resolve));
-    motion(0, 140); motion(16, 160);
-    assert.deepEqual(commands, [0, [127, 3]], 'the next shake waits for the command in flight');
+    sendWrist(listener, next, [...lift, ...light]);
+    assert.deepEqual(commands, [0, [127, 1]], 'the next shake waits for the command in flight');
     holdStroke = undefined;
     releaseStroke();
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(commands, [0, [127, 3], [127, 3]], 'a released stroke queues even within 85 ms');
+    assert.deepEqual(commands, [0, [127, 1], [127, 2], [127, 0]], 'the paired return and following hit queue in sensor order');
     hide?.();
     await context.phoneAuditionTransition;
-    assert.deepEqual(commands, [0, [127, 3], [127, 3], -1]);
+    assert.deepEqual(commands, [0, [127, 1], [127, 2], [127, 0], -1]);
     assert.equal(listener, undefined);
     assert.equal(eventListener, undefined);
     assert.equal(button.textContent, 'Audition Tambourine');
@@ -220,20 +235,43 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
     button.events.get('click')?.();
     grant('granted');
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(commands, [0, [127, 3], [127, 3], -1, 0]);
+    assert.deepEqual(commands, [0, [127, 1], [127, 2], [127, 0], -1, 0]);
     hide?.();
     button.events.get('click')?.();
     grant('granted');
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(commands, [0, [127, 3], [127, 3], -1, 0], 'new arm waits for old cleanup');
+    assert.deepEqual(commands, [0, [127, 1], [127, 2], [127, 0], -1, 0], 'new arm waits for old cleanup');
     holdArm = undefined;
     acknowledge();
     await pending;
-    assert.deepEqual(commands, [0, [127, 3], [127, 3], -1, 0, -1, 0]);
+    assert.deepEqual(commands, [0, [127, 1], [127, 2], [127, 0], -1, 0, -1, 0]);
     button.events.get('click')?.();
     await context.phoneAuditionTransition;
-    assert.deepEqual(commands, [0, [127, 3], [127, 3], -1, 0, -1, 0, -1]);
+    assert.deepEqual(commands, [0, [127, 1], [127, 2], [127, 0], -1, 0, -1, 0, -1]);
     assert.deepEqual(errors, []);
+
+    if (remote) {
+      const picker = group.children.find(child => child.textContent === 'Audition sound')?.children[0];
+      assert(picker);
+      const select = (id: string) => { picker.value = id; picker.events.get('change')?.(); };
+      select('glockenspiel');
+      assert.equal(button.textContent, 'Audition Glockenspiel');
+      button.events.get('click')?.();
+      grant('granted');
+      await pending;
+      assert(listener);
+      let time = sendWrist(listener, 1000, [...still, ...accent, ...lift]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(commands.slice(-2), [0, [127, 32]], 'Glockenspiel plays the hit and leaves the lift silent');
+      select('sleigh-bells');
+      assert.equal(button.textContent, 'End Sleigh bells audition');
+      time = sendWrist(listener, time, [...light, ...lift]);
+      sendWrist(listener, time, [...accent, ...lift]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(commands.slice(-4), [[127, 33], [127, 35], [127, 34], [127, 35]]);
+      hide?.();
+      await context.phoneAuditionTransition;
+    }
   });
 }
 
@@ -266,4 +304,23 @@ test('saved tambourine settings recover from damaged data and keep the shake lay
   const optedIn = normalizeTambourineTuning({ hitsEnabled: true, minimumIntervalMs: 85 });
   assert.equal(optedIn.minimumIntervalMs, 85);
   assert.equal(optedIn.hitsEnabled, true);
+});
+
+test('the approved wrist accent is restored on a fresh mount', async () => {
+  const source = await sourceForVM(new URL('../wrist-accent.ts', import.meta.url));
+  const stored = new Map<string, string>();
+  const context = vm.createContext({
+    document: { createElement: () => new Node() },
+    localStorage: { getItem: (key: string) => stored.get(key), setItem: (key: string, value: string) => stored.set(key, value) },
+    setTimeout, clearTimeout,
+  });
+  vm.runInContext(source.replace('export function createWristAccent', 'function createWristAccent'), context);
+  const calibration = vm.runInContext('createWristAccent()', context);
+  assert.equal(calibration.accentThreshold(), .8);
+  calibration.setAuditionActive(true);
+  calibration.root.children[0].events.get('click')();
+  calibration.observeAccent({ decision: 'hit', downstrokeStrength: 1.25 });
+  const remounted = vm.runInContext('createWristAccent()', context);
+  assert(Math.abs(calibration.accentThreshold() - .9) < 1e-9);
+  assert.equal(remounted.accentThreshold(), calibration.accentThreshold());
 });

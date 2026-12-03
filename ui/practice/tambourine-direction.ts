@@ -18,7 +18,7 @@ export function normalizeDownstrokeAxis(input: unknown): DownstrokeAxis | undefi
   if (Number.isFinite(length) && length > 0) return [x / length, y / length, z / length];
 }
 
-function angularVelocity({ rotation }: MotionReading): DownstrokeAxis | undefined {
+export function angularVelocity({ rotation }: MotionReading): DownstrokeAxis | undefined {
   if (!rotation) return;
   const { x, y, z } = rotation;
   if (x !== null && y !== null && z !== null && [x, y, z].every(Number.isFinite)) return [x, y, z];
@@ -137,7 +137,7 @@ export function downstrokeDetector(
 }
 
 
-function gravityProjection(reading: MotionReading) {
+export function gravityProjection(reading: MotionReading) {
   const { x, y, z, accelerationIncludingGravity: raw } = reading;
   if (reading.gravity || x === null || y === null || z === null || !raw
     || raw.x === null || raw.y === null || raw.z === null) return;
