@@ -99,6 +99,10 @@ class Program {
   struct InstrumentNote { int button = 0; uint32_t slot = 0; double at = 0, tolerance = 0; bool played = false; };
   std::unique_ptr<InstrumentNote[]> notes_;
   int note_count_ = 0;
+  struct NotePress { int slot = -1, after_button = -1, alternate_slot = -1; };
+  NotePress note_press_[PF_CHANNELS];
+  double note_press_begin_ = 0, note_press_end_ = 0;
+  int previous_note_button_ = -1;
   int preflight_takes_[PF_COMPILED_MAX_TAKES]{}, preflight_count_ = 0;
   int preflight_reference_midi_ = -1, active_preflight_take_ = -1;
   TuningSetup tuning_setup_;

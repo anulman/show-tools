@@ -150,7 +150,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   if (needed > fields) return nullptr;
   int rotation_count = 0, window_count = 0, external_count = 0, note_count = 0, profile_count = 0, sustain_count = 0, intro_count = 0, overlap_count = 0; double rotation_inactivity = .25;
   uint64_t rotation_offset = 0, window_offset = 0, external_offset = 0, note_offset = 0, profile_offset = 0, sustain_offset = 0, intro_offset = 0, overlap_offset = 0, cursor = needed;
-  uint64_t edge_offset = 0, knob_offset = 0;
+  uint64_t edge_offset = 0, knob_offset = 0, note_press_offset = 0;
+  int note_press_count = 0;
   int knob_count = 0, tail_bar = 0, preflight_count = 0, preflight_midi = -1;
   uint64_t preflight_offset = 0;
   TuningSetup tuning_setup;
@@ -217,6 +218,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       if (profile_offset || fields - cursor < 2 || !whole(data[cursor + 1], data[8])) return nullptr;
       profile_offset = cursor; profile_count = int(data[cursor + 1]);
       cursor += 2 + uint64_t(profile_count) * PF_COMPILED_PROFILES_FIELDS;
+    } else if (data[cursor] == PF_COMPILED_NOTE_PRESS_MAGIC) {
+      if (note_press_offset || data[1] != PF_COMPILED_VERSION || fields - cursor < 2
+        || !whole(data[cursor + 1], PF_CHANNELS) || data[cursor + 1] < 1) return nullptr;
+      note_press_offset = cursor;
+      note_press_count = int(data[cursor + 1]);
+      cursor += 2 + uint64_t(note_press_count) * PF_COMPILED_NOTE_PRESS_FIELDS;
     } else if (data[cursor] == PF_COMPILED_NOTES_MAGIC) {
       if (note_offset || fields - cursor < 2 || !whole(data[cursor + 1], PF_MAX_EVENTS)) return nullptr;
       note_offset = cursor; note_count = int(data[cursor + 1]);
@@ -317,6 +324,34 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     auto& note = program->notes_[id];
     note.button = int(row[0]); note.slot = uint32_t(row[1]); note.at = (row[2] - 1) * program->beats_ + row[3]; note.tolerance = row[4];
     for (int previous = 0; previous < id; ++previous) if (program->notes_[previous].button == note.button && program->notes_[previous].at >= note.at) return nullptr;
+  }
+  if (note_press_count) {
+    const auto captured_slot = [&](double slot) {
+      return std::find(tuning_setup.slots, tuning_setup.slots + tuning_setup.count, slot) != tuning_setup.slots + tuning_setup.count;
+    };
+    for (int id = 0; id < note_press_count; ++id) {
+      const double* row = data + note_press_offset + 2 + id * PF_COMPILED_NOTE_PRESS_FIELDS;
+      if (!index(row[0], PF_CHANNELS) || !captured_slot(row[1])
+        || (row[2] == -1 ? row[3] != -1 : !index(row[2], PF_CHANNELS) || row[2] == row[0] || !captured_slot(row[3]))) return nullptr;
+      auto& rule = program->note_press_[int(row[0])];
+      if (rule.slot >= 0) return nullptr;
+      rule = {int(row[1]), int(row[2]), int(row[3])};
+    }
+    program->note_press_begin_ = program->bars_ * program->beats_;
+    uint32_t charted_buttons = 0;
+    for (int id = 0; id < note_count; ++id) {
+      const auto& note = program->notes_[id];
+      if (program->note_press_[note.button].slot < 0) continue;
+      const double bar_begin = std::floor(note.at / program->beats_) * program->beats_;
+      program->note_press_begin_ = std::min(program->note_press_begin_, bar_begin);
+      program->note_press_end_ = std::max(program->note_press_end_, bar_begin + program->beats_);
+      charted_buttons |= 1u << note.button;
+    }
+    for (int button = 0; button < PF_CHANNELS; ++button) {
+      const auto& rule = program->note_press_[button];
+      if (rule.slot >= 0 && !(charted_buttons & (1u << button))) return nullptr;
+      if (rule.after_button >= 0 && !(charted_buttons & (1u << rule.after_button))) return nullptr;
+    }
   }
   program->external_count_ = external_count;
   program->external_windows_.reset(new (std::nothrow) ExternalWindow[external_count]);
@@ -836,6 +871,7 @@ void Program::start(int start_bar, int count_in_beats, double frame, double bpm,
   start_ = start_bar; phase_ = count_in_beats ? PF_COUNT_IN : PF_PLAYING; bar_ = count_in_beats ? 0 : start_bar;
   reset_follow();
   if (start_ > 1) reset_reachable_takes(count_in_beats != 0);
+  previous_note_button_ = -1;
   for (int id = 0; id < note_count_; ++id) notes_[id].played = false;
   for (int id = 0; id < knob_count_; ++id) knob_cues_[id].state = KnobCue::State::waiting;
   anchor_frame_ = frame; anchor_position_ = (start_bar - 1) * beats_ - count_in_beats - 1;
@@ -1370,6 +1406,8 @@ int Program::press_buttons(uint32_t rows, uint64_t owner, double frame, double b
   bool recovering[PF_CHANNELS]{};
   int rejected_layer_anchor[PF_CHANNELS]{-1, -1, -1, -1};
   InstrumentNote* due_notes[PF_CHANNELS]{};
+  int note_slots[PF_CHANNELS]{-1, -1, -1, -1};
+  const bool note_section = phase_ == PF_PLAYING && query_position_ >= note_press_begin_ && query_position_ < note_press_end_;
   auto admit = [&](int button, int cue = -1) {
     input_owner_[button] = owner; button_down_[button] = true;
     if (cue >= 0 && pending_[cue].cue >= 0) pending_[cue].owner = owner;
@@ -1384,8 +1422,14 @@ int Program::press_buttons(uint32_t rows, uint64_t owner, double frame, double b
     if (edge >= 0) { rows &= ~(1u << button); report(button, -1, edge); continue; }
     selected[button] = resolve(button, frame, bpm);
     if (selected[button] == -PF_CUE_LATE) {
-      due_notes[button] = due_note(button);
-      if (!due_notes[button]) {
+      const auto& rule = note_press_[button];
+      if (note_section && rule.slot >= 0) {
+        note_slots[button] = rule.after_button >= 0 && rule.after_button == previous_note_button_ ? rule.alternate_slot : rule.slot;
+      } else {
+        due_notes[button] = due_note(button);
+        if (due_notes[button]) note_slots[button] = due_notes[button]->slot;
+      }
+      if (note_slots[button] < 0) {
         const int recovered = recoverable_playback(button, frame, bpm);
         if (recovered != -1) { selected[button] = recovered; recovering[button] = recovered >= 0; }
       }
@@ -1405,25 +1449,33 @@ int Program::press_buttons(uint32_t rows, uint64_t owner, double frame, double b
     if (fresh && code == PF_OK && cue.kind == PF_PLAY && (cue.mode == PF_HELD_MODE || cue.mode == PF_GATED_MODE)) admit(cue.button, id);
     report(cue.button, id, code);
   }
+  int pressed_note_button = -1;
+  bool multiple_note_buttons = false;
   for (int button = 0; button < PF_CHANNELS; ++button) if ((rows & (1u << button)) && selected[button] < 0) {
     if (selected[button] != -PF_CUE_LATE) {
       report(button, -1, -selected[button]);
       continue;
     }
-    const bool gated = !due_notes[button] && gated_[button] >= 0;
+    const bool gated = note_slots[button] < 0 && gated_[button] >= 0;
     int code = PF_OK;
-    if (auto* note = due_notes[button]) {
-      code = launch_external(note->slot);
-      if (code == PF_OK) note->played = true;
+    if (note_slots[button] >= 0) {
+      code = launch_external(note_slots[button]);
+      if (auto* note = due_notes[button]) {
+        if (code == PF_OK) note->played = true;
+      } else {
+        multiple_note_buttons = pressed_note_button >= 0;
+        pressed_note_button = button;
+      }
     } else if (gated) {
       code = gate_press(button, frame, microphone);
       if (code == PF_OK) admit(button);
     }
-    if (!report_rows && !due_notes[button] && !gated && code == PF_OK) for (int id = 0; id < cue_count_; ++id)
+    if (!report_rows && note_slots[button] < 0 && !gated && code == PF_OK) for (int id = 0; id < cue_count_; ++id)
       if (cues_[id].button == button && !cues_[id].used && cues_[id].playback_intent() && !cues_[id].recoverable()
         && cue_on_current_bar(cues_[id])) { code = PF_CUE_LATE; break; }
     report(button, -1, code);
   }
+  if (pressed_note_button >= 0) previous_note_button_ = multiple_note_buttons ? -1 : pressed_note_button;
   return result;
 }
 void Program::release_owner(uint64_t owner) noexcept {
@@ -2217,6 +2269,7 @@ void Program::beat(int phase, int bar, int beat, int count_remaining, double fra
   double next_position = (bar - 1) * beats_ + beat - 1;
   bool wrap = phase == PF_PLAYING && phase_ == PF_PLAYING && next_position + epsilon < anchor_position_;
   if (wrap) {
+    previous_note_button_ = -1;
     for (int id = 0; id < note_count_; ++id) notes_[id].played = false;
     for (int id = 0; id < knob_count_; ++id) knob_cues_[id].state = KnobCue::State::waiting;
     clear_gesture();

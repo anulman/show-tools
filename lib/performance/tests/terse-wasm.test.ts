@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { terseCaptureFixture, terseCaptureInput } from './fixtures/terse-capture.js';
 import { prepareDeclaredExternalAssets } from '../external-assets.js';
 import { encodeCompiledProgram } from '../compiled-native.js';
-import { compileSheetsSong } from '../compiled-song.js';
+import { compileSheetsSong, decodeSongMapping } from '../compiled-song.js';
 import { importSheetMusicXml } from '../sheet-musicxml.js';
 import { readMusicXmlSong } from '../musicxml-song.js';
 import { NativePerformance } from '../wasm-performance.js';
@@ -593,6 +593,63 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
     native.start(request);
     assert.equal(native.state().preflightStage, PF.PREFLIGHT_TUNING, 'replacing the slots requires the chart scale again');
     assert.deepEqual(native.tunerState().targets.map(note => note.midi), targetNotes);
+  } finally { native.dispose(); }
+});
+
+test('press-driven tuned pads sound off-grid and use only the preceding pad for the alternate', async () => {
+  const { source, mapping } = await readMusicXmlSong(await readFile(new URL('../../../songs/i-can-change.musicxml', import.meta.url), 'utf8'));
+  const decoded = decodeSongMapping(mapping);
+  assert(source && decoded.tunedNotes);
+  const { xml } = await importSheetMusicXml({ source, mapping: { ...decoded, tunedNotes: { ...decoded.tunedNotes,
+    onPress: [
+      { buttonId: 'L1', slot: 1 }, { buttonId: 'L2', slot: 0, after: { buttonId: 'L1', slot: 2 } },
+      { buttonId: 'R1', slot: 3 }, { buttonId: 'R2', slot: 4 },
+    ],
+  } } });
+  const { song } = await readMusicXmlSong(xml);
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const request = { bpm: song.chart.bpm, countInBars: 0, startBar: 12, endBar: 16 };
+  const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+  const hear = (id: 'L1' | 'L2' | 'R1' | 'R2', midi: number) => {
+    native.control({ id });
+    const pcm = render(native, 2000, 0);
+    const crossings = pcm.reduce((count, sample, frame) => count + Number(frame > 0 && pcm[frame - 1] < 0 && sample >= 0), 0);
+    assert(Math.abs(crossings - frequency(midi) / 4) < 1.25, `${id} should play MIDI ${midi}, heard ${crossings} cycles`);
+  };
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.call('pf_set_tuner_output', native.handle, 0);
+    native.start({ ...request, runId: 'press-driven' });
+    for (const { midi } of native.tunerState().targets) {
+      const input = Float32Array.from({ length: 4608 }, (_, frame) => {
+        const phase = 2 * Math.PI * frequency(midi) * frame / 8000;
+        return .2 * Math.sin(phase) + .07 * Math.sin(2 * phase) + .04 * Math.sin(3 * phase);
+      });
+      for (let frame = 0; frame < input.length; frame += 256) native.process(input.subarray(frame, frame + 256),
+        [new Float32Array(256), new Float32Array(256)], 256);
+      assert(native.tuningBankState().ready, `pitch ${midi} is stable`);
+      native.control({ id: 'knob', value: 4 });
+      native.control({ id: 'knob', value: -4 });
+    }
+    until(native, 12, 2);
+    native.control({ id: 'L2' });
+    assert(render(native, 2000, 0).every(value => value === 0), 'early sections do not trigger tuned samples');
+    until(native, 13, 2);
+    render(native, 1234, 0);
+    hear('L2', 52);
+    hear('L1', 54);
+    hear('L2', 56);
+    hear('L2', 52);
+    hear('L1', 54);
+    hear('R1', 57);
+    hear('L2', 52);
+    hear('R2', 59);
+    hear('L1', 54);
+    native.stop();
+    native.start({ ...request, runId: 'press-driven-restart', startBar: 13 });
+    until(native, 13, 2);
+    hear('L2', 52);
   } finally { native.dispose(); }
 });
 

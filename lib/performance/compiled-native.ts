@@ -72,6 +72,10 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const external = externalRows.length ? [PF.COMPILED_EXTERNAL_MAGIC, externalRows.length / PF.COMPILED_EXTERNAL_FIELDS, ...externalRows] : [];
   const notes = song.noteBanks?.length ? [PF.COMPILED_NOTES_MAGIC, song.noteBanks.reduce((count, bank) => count + bank.notes.length, 0),
     ...song.noteBanks.flatMap(bank => bank.notes.flatMap(note => [CONTROL_IDS.indexOf(bank.buttonId), note.slot, note.at.bar, note.at.beat, bank.toleranceMs]))] : [];
+  const notePressRows = (song.noteBanks ?? []).flatMap(({ buttonId, onPress }) => onPress ? [
+    CONTROL_IDS.indexOf(buttonId), onPress.slot, onPress.after ? CONTROL_IDS.indexOf(onPress.after.buttonId) : -1, onPress.after?.slot ?? -1,
+  ] : []);
+  const notePress = notePressRows.length ? [PF.COMPILED_NOTE_PRESS_MAGIC, notePressRows.length / PF.COMPILED_NOTE_PRESS_FIELDS, ...notePressRows] : [];
   const requiredBank = song.noteBanks?.find(bank => bank.capture?.requiredBeforeStart)?.capture;
   const tuning = requiredBank?.target ? [PF.COMPILED_TUNING_MAGIC, requiredBank.slots.length, requiredBank.profile,
     requiredBank.target.root, { major: 0, 'natural-minor': 1, chromatic: 2 }[requiredBank.target.scale], ...requiredBank.slots] : [];
@@ -106,7 +110,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
       ...(followModes ? [event.mode] : [])])] : [];
   const readyLayers = song.readyLayerAnchorIds?.length ? [PF.COMPILED_READY_LAYERS_MAGIC, song.readyLayerAnchorIds.length,
     ...song.readyLayerAnchorIds.map(id => indexOf(takes, id))] : [];
-  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...profiles, ...autoSustains, ...edges, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
+  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...notePress, ...profiles, ...autoSustains, ...edges, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
   if (header.length !== PF.COMPILED_HEADER_FIELDS || takeRows.length !== song.takes.length * PF.COMPILED_TAKE_FIELDS
     || cueRows.length !== song.cues.length * cueFields || fields.some(value => !Number.isFinite(value))) throw new Error('Invalid compiled native program layout.');
   if (song.meter.denominator !== (song.meter.numerator === 6 ? 8 : 4)) throw new Error('This native build supports 4/4 and 6/8 compiled programs.');

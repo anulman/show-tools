@@ -70,6 +70,11 @@ function validNoteCapture({ profile, slots, target, requiredBeforeStart }: NoteB
 const OverrideSchema = Schema.Struct({
   a1: Schema.String, notation: Schema.String, ...ActionFields,
 });
+const NotePressSchema = Schema.Struct({
+  slot: Schema.Int,
+  after: Schema.optionalKey(Schema.Struct({ buttonId: ButtonSchema, slot: Schema.Int })),
+});
+
 export const SongMappingSchema = Schema.Struct({
   mappingVersion: Schema.Literal(6), notationVersion: Schema.Literals(['dyc-v1', 'terse-v2']), songId: Schema.String,
   spreadsheetId: Schema.String, sheetId: Schema.Int, sheetName: Schema.String,
@@ -89,6 +94,7 @@ export const SongMappingSchema = Schema.Struct({
   tunedNotes: Schema.optionalKey(Schema.Struct({
     capture: Schema.Struct({ ...NoteCaptureFields, ...TunerTargetSchema.fields }),
     toleranceMs: Finite,
+    onPress: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, ...NotePressSchema.fields }))),
     bindings: list(Schema.Union([
       Schema.Struct({ buttonId: ButtonSchema, slot: Schema.Int }),
       Schema.Struct({ buttonId: ButtonSchema, patterns: list(Schema.Struct({ notation: Schema.NonEmptyString, slot: Schema.Int })) }),
@@ -162,7 +168,7 @@ export const CompiledSongSchema = Schema.Struct({
   sourceProfiles: Schema.optionalKey(list(Schema.Struct({ id: Schema.String, profile: Schema.Int, source: SourceRefSchema, name: Schema.String }))),
   parts: list(PartSchema), rotation: Schema.NullOr(RotationSchema),
   cueWindow: Schema.NullOr(CueWindowSchema),
-  noteBanks: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, toleranceMs: Finite, notes: list(Schema.Struct({ slot: Schema.Int, at: PointSchema })), capture: Schema.optionalKey(NoteBankCaptureSchema) }))),
+  noteBanks: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, toleranceMs: Finite, notes: list(Schema.Struct({ slot: Schema.Int, at: PointSchema })), capture: Schema.optionalKey(NoteBankCaptureSchema), onPress: Schema.optionalKey(NotePressSchema) }))),
   externalSamples: Schema.optionalKey(list(Schema.Struct({
     slot: Schema.Int, voiceId: Schema.String, begin: PointSchema, end: PointSchema,
     additionalWindows: Schema.optionalKey(list(Schema.Struct({ begin: PointSchema, end: PointSchema }))),
@@ -660,6 +666,13 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     if (song.noteBanks.reduce((count, bank) => count + bank.notes.length, 0) > PF.MAX_EVENTS)
       throw new Error('Manual note count exceeds the executable limit.');
     for (const bank of song.noteBanks) {
+      if (bank.onPress) {
+        const { slot, after } = bank.onPress;
+        if (!authoredCapture?.requiredBeforeStart || !authoredCapture.slots.includes(slot)
+          || (after && (after.buttonId === bank.buttonId || !authoredCapture.slots.includes(after.slot)
+            || !song.noteBanks.some(other => other.buttonId === after.buttonId && other.onPress))))
+          throw new Error('Invalid pad-triggered note assignment.');
+      }
       if (buttons.has(bank.buttonId) || bank.toleranceMs < 0 || bank.toleranceMs > 100 || !bank.notes.length) throw new Error('Invalid manual note bank.');
       buttons.add(bank.buttonId);
       if (bank.capture) {
@@ -1100,7 +1113,11 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       })) {
       issue('tuned-note-binding', 'Declare distinct mapped buttons, valid capture slots in scale order, unique rhythm assignments, and a tap window of 0 to 100 ms.', ref(1, 1));
     } else {
-      for (const binding of tunedNotes.bindings) noteBanks.push({ buttonId: binding.buttonId, toleranceMs: tunedNotes.toleranceMs, notes: [] });
+      for (const binding of tunedNotes.bindings) {
+        const onPress = tunedNotes.onPress?.find(rule => rule.buttonId === binding.buttonId);
+        noteBanks.push({ buttonId: binding.buttonId, toleranceMs: tunedNotes.toleranceMs, notes: [],
+          ...(onPress ? { onPress: { slot: onPress.slot, ...(onPress.after ? { after: onPress.after } : {}) } } : {}) });
+      }
     }
   }
   type StagedFollow = { beat: number; restarts: number[]; stop?: typeof PointSchema.Type };
@@ -1216,6 +1233,14 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   }
   const playableNoteBanks = noteBanks.filter(bank => bank.notes.length)
     .map((bank, index) => index === 0 && noteCapture ? { ...bank, capture: noteCapture } : bank);
+  const pressRules = tunedNotes?.onPress ?? [];
+  const pressButtons = new Set(pressRules.map(rule => rule.buttonId));
+  if (pressButtons.size !== pressRules.length || pressRules.some(rule =>
+    !noteCapture?.requiredBeforeStart || !noteCapture.slots.includes(rule.slot)
+    || !playableNoteBanks.some(bank => bank.buttonId === rule.buttonId)
+    || (rule.after && (rule.after.buttonId === rule.buttonId || !noteCapture.slots.includes(rule.after.slot)
+      || !pressButtons.has(rule.after.buttonId)))))
+    issue('tuned-note-press', 'Assign each press-driven pad once, using captured slots and a distinct press-driven predecessor.', ref(1, 1));
   if (playableNoteBanks.reduce((count, bank) => count + bank.notes.length, 0) > PF.MAX_EVENTS)
     issue('tuned-note-limit', `This song exceeds the native limit of ${PF.MAX_EVENTS} manual note events.`, ref(1, 1));
   for (const override of mapping.overrides) if (!usedOverrides.has(override.a1)) issue('unused-override', 'The override does not identify a nonempty control cell inside the compiled range.', { sheetId: source.sheetId, a1: override.a1, text: '', note: '' });
