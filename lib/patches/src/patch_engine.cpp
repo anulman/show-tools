@@ -282,12 +282,55 @@ std::unique_ptr<Playback> Playback::create(const ProcessedTake& take, PlaybackMo
   return std::unique_ptr<Playback>(new (std::nothrow) Playback(take, std::move(shadow)));
 }
 Playback::~Playback() { finish(); }
+namespace {
+constexpr double gate_wah_damping = 1.0 / 3;
+constexpr double gate_wah_wet = .30;
+}
+void Playback::begin_gate_expression(double sample_rate) noexcept {
+  clear_gate_expression();
+  gate_.sample_rate = sample_rate;
+  gate_.smoothing = -std::expm1(-1 / (.018 * sample_rate));
+  update_gate_expression();
+}
+void Playback::rotate_gate_expression(double ticks) noexcept {
+  if (gate_.sample_rate && state_ == PlaybackState::playing)
+    gate_.target = std::clamp(gate_.target + ticks / 12, -1., 1.);
+}
+void Playback::clear_gate_expression() noexcept {
+  if (!gate_.sample_rate) return;
+  gate_ = {};
+  rate_ = 1;
+}
+void Playback::update_gate_expression() noexcept {
+  rate_ = std::exp2(gate_.position / 4);
+  const double center = 410 * std::pow(2200. / 410, (gate_.position + 1) / 2);
+  const double frequency = std::min(center, .45 * gate_.sample_rate);
+  const double g = std::tan(3.14159265358979323846 * frequency / gate_.sample_rate);
+  gate_.a1 = 1 / (1 + g * (g + gate_wah_damping));
+  gate_.a2 = g * gate_.a1;
+  gate_.a3 = g * gate_.a2;
+}
+Stereo Playback::apply_gate_wah(Stereo source) noexcept {
+  if (!gate_.sample_rate) return source;
+  const auto filter = [this](float input, GateExpression::Channel& channel) {
+    const double residual = input - channel.low;
+    const double band = gate_.a1 * channel.band + gate_.a2 * residual;
+    const double low = channel.low + gate_.a2 * channel.band + gate_.a3 * residual;
+    channel.band = 2 * band - channel.band;
+    channel.low = 2 * low - channel.low;
+    const double wet = .16 * input + 1.55 * gate_wah_damping * band;
+    return float(input + gate_wah_wet * (wet - input));
+  };
+  return {filter(source.left, gate_.left), filter(source.right, gate_.right)};
+}
 void Playback::finish() noexcept {
+  clear_gate_expression();
   if (state_ != PlaybackState::idle) --take_.active_playbacks_;
   state_ = PlaybackState::idle; release_remaining_ = 0; grains_ = {}; printed_once_ = false;
 }
 bool Playback::start(bool loop, uint32_t start_frame) noexcept {
   if (start_frame >= take_.period_ || take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.initial_)) return false;
+  clear_gate_expression();
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
   sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   clear_source_end(); source_begin_ = 0; window_period_ = take_.period_; repeat_phase_ = 0; pickup_end_frame_ = 0; printed_history_valid_ = true; printed_once_ = false;
@@ -303,6 +346,7 @@ bool Playback::start_printed_once(uint32_t start_frame) noexcept {
 }
 bool Playback::start_at_capture_end(bool loop) noexcept {
   if (take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.end_)) return false;
+  clear_gate_expression();
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
   sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   clear_source_end(); source_begin_ = 0; window_period_ = take_.period_; repeat_phase_ = 0; pickup_end_frame_ = 0; printed_history_valid_ = true; printed_once_ = false;
@@ -315,6 +359,7 @@ bool Playback::set_source_end(uint32_t exclusive_frame) noexcept {
 bool Playback::start_window(bool loop, uint32_t begin, uint32_t end, uint32_t period, const Rack& initial) noexcept {
   if (take_.state_ != TakeState::committed || begin > end || end > take_.length_ || !period || period < end - begin
     || !shadow_->copy_state(initial)) return false;
+  clear_gate_expression();
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
   sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   source_begin_ = begin; source_end_ = end; window_period_ = period; repeat_phase_ = 0; pickup_end_frame_ = 0;
@@ -458,6 +503,11 @@ Stereo Playback::next() noexcept {
       if (++phase_ >= window_period_) stop();
       return output;
     }
+    if (gate_.sample_rate && gate_.position != gate_.target) {
+      const double delta = gate_.target - gate_.position;
+      gate_.position = std::abs(delta) < 1e-5 ? gate_.target : gate_.position + gate_.smoothing * delta;
+      update_gate_expression();
+    }
     uint32_t source_frame = source_begin_ + uint32_t(phase_);
     bool suppressed = source_frame >= source_end_;
     if (suppressed) printed_history_valid_ = false;
@@ -487,10 +537,10 @@ Stereo Playback::next() noexcept {
     const Stereo tail = repeat_tail(phase_);
     Stereo evolved = shadow_->process({source.left + tail.left, source.right + tail.right});
     Stereo output = !iteration_ && printed_history_valid_ && source_frame < take_.length_ ? take_.printed_[source_frame] : evolved;
-    phase_ += rate_; return output;
+    phase_ += rate_; return apply_gate_wah(output);
   }
   if (state_ == PlaybackState::releasing) {
-    Stereo output = shadow_->process({});
+    Stereo output = apply_gate_wah(shadow_->process({}));
     if (!--release_remaining_) finish();
     return output;
   }

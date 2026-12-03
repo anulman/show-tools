@@ -50,7 +50,9 @@ Use `1po(ahoh)1` or `(4)&po(lala)4&` for quantized one-shot playback. The press 
 
 The capture proof explicitly models launch policy. Its conditional successful-autoplay property remains intact, and a separate store-only property forbids publication from creating playback. The current main bound explores 11,894 distinct states with three take identities, two banks per take and three beginnings. Six model mutants and seven actual-source mutants exercise the protected policies. See the source-pinned capture receipt and exclusions in `verification/capture/RESULTS.md`.
 
-Signed rotation velocity is measured in native frame time relative to the baseline captured at button-down. Prepared held/gated playback clamps pitch change to three semitones in either direction and resets on release. Initial defaults are 24 rotation units per second per semitone and a 100 ms stale-velocity window, configurable while stopped. Hardware bindings and physical tuning remain unverified.
+Signed rotation velocity is measured in native frame time relative to the baseline captured at button-down. By default, prepared held and gated playback clamps pitch change to three semitones in either direction and resets on release. Initial defaults are 24 rotation units per second per semitone and a 100 ms stale-velocity window, configurable while stopped. Hardware bindings and physical tuning remain unverified.
+
+A periodic source can set `knobExpression: 'wah-bend'` for its `g` cues. Drunk Girls uses it for the L2 Guitar gates. Each press starts at the recorded pitch with the wah centered. Clockwise rotation raises pitch and the wah center frequency. Counterclockwise rotation lowers both. The bend affects the whole note and stops at three semitones in either direction. The wah uses a 30% wet mix. Release ends the note and the next press starts centered.
 
 ## Release-to-record word pairs
 

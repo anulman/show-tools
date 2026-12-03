@@ -150,6 +150,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   if (needed > fields) return nullptr;
   int rotation_count = 0, window_count = 0, external_count = 0, note_count = 0, profile_count = 0, sustain_count = 0, intro_count = 0, overlap_count = 0; double rotation_inactivity = .25;
   uint64_t rotation_offset = 0, window_offset = 0, external_offset = 0, note_offset = 0, profile_offset = 0, sustain_offset = 0, intro_offset = 0, overlap_offset = 0, cursor = needed;
+  uint64_t wah_bend_offset = 0;
+  int wah_bend_count = 0;
   uint64_t edge_offset = 0, knob_offset = 0, note_press_offset = 0;
   int note_press_count = 0;
   int knob_count = 0, tail_bar = 0, preflight_count = 0, preflight_midi = -1;
@@ -211,6 +213,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
         tuning_setup.slots[step] = slot;
       }
       cursor += 5 + count;
+    } else if (data[cursor] == PF_COMPILED_WAH_BEND_MAGIC) {
+      if (wah_bend_offset || fields - cursor < 2 || !whole(data[cursor + 1], PF_COMPILED_MAX_TAKES)
+        || data[cursor + 1] < 1) return nullptr;
+      wah_bend_offset = cursor;
+      wah_bend_count = int(data[cursor + 1]);
+      cursor += 2 + wah_bend_count;
     } else if (data[cursor] == PF_COMPILED_SUSTAIN_MAGIC) {
       if (sustain_offset || fields - cursor < 2 || !whole(data[cursor + 1], PF_COMPILED_MAX_TAKES)) return nullptr;
       sustain_offset = cursor; sustain_count = int(data[cursor + 1]); cursor += 2 + sustain_count;
@@ -613,6 +621,21 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       && (program->cues_[cue].kind != PF_PLAY || (program->cues_[cue].mode != PF_HELD_MODE && program->cues_[cue].mode != PF_GATED_MODE))) return nullptr;
   }
   program->window_count_ = next_window + sustain_count;
+  for (int id = 0; id < wah_bend_count; ++id) {
+    const double selection = data[wah_bend_offset + 2 + id];
+    if (!whole(selection, PF_MAX_EVENTS - 1)) return nullptr;
+    auto* view = std::find_if(program->selection_windows_.get() + next_window,
+      program->selection_windows_.get() + program->window_count_,
+      [selection](const auto& window) { return window.selection == selection; });
+    if (view == program->selection_windows_.get() + program->window_count_ || view->wah_bend) return nullptr;
+    bool gated = false;
+    for (int cue = 0; cue < program->cue_count_; ++cue) {
+      const auto& selected = program->cues_[cue];
+      gated |= selected.selection == selection && selected.kind == PF_PLAY && selected.mode == PF_GATED_MODE;
+    }
+    if (!gated) return nullptr;
+    view->wah_bend = true;
+  }
   for (int id = 0; id < program->playback_count_; ++id, offset += PF_COMPILED_PLAYBACK_FIELDS) {
     const double* row = data + offset;
     if (!whole(row[0], program->bars_) || row[0] < 1 || !index(row[1], PF_CHANNELS) || !whole(row[2], PF_MAX_EVENTS - 1)) return nullptr;
@@ -1136,10 +1159,18 @@ int Program::rotate(double value, double frame, double bpm) noexcept {
   last_motion_frame_ = frame;
   for (int button = 0; button < PF_CHANNELS; ++button) if (button_down_[button] && held_[button] >= 0) {
     double semitones = std::clamp((motion_velocity_ - bend_baseline_[button]) / bend_velocity_per_semitone_, -3.0, 3.0);
-    int selection = cues_[held_[button]].selection;
+    const Cue& held_cue = cues_[held_[button]];
+    const int selection = held_cue.selection;
     for (int member = 0; member < member_count_; ++member) if (members_[member].selection == selection) {
       Take& take = takes_[members_[member].take];
-      if (take.latest >= 0) take.playback[take.latest]->set_semitones(semitones);
+      if (take.latest < 0) continue;
+      auto& player = take.playback[take.latest];
+      const auto* view = view_for(selection, members_[member].take);
+      if (held_cue.mode == PF_GATED_MODE && view && view->wah_bend) {
+        if (take.active_selection == selection) player->rotate_gate_expression(value);
+      } else {
+        player->set_semitones(semitones);
+      }
     }
     return PF_OK;
   }
@@ -1510,6 +1541,12 @@ int Program::gate_press(int button, double frame, bool) noexcept {
   if (!select(cue.voice, cue.selection, false, PF_HELD_MODE, true)) return PF_NO_SAMPLE;
   for (int other = 0; other < PF_CHANNELS; ++other) if (other != button && held_[other] >= 0) release(other);
   held_[button] = gated_[button];
+  for (int member = 0; member < member_count_; ++member) if (members_[member].selection == cue.selection) {
+    const int take_id = members_[member].take;
+    const auto* view = view_for(cue.selection, take_id);
+    auto& take = takes_[take_id];
+    if (view && view->wah_bend && take.latest >= 0) take.playback[take.latest]->begin_gate_expression(rate_);
+  }
   query_frame_ = frame;
   return PF_OK;
 }

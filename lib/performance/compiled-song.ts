@@ -100,7 +100,7 @@ export const SongMappingSchema = Schema.Struct({
       Schema.Struct({ buttonId: ButtonSchema, patterns: list(Schema.Struct({ notation: Schema.NonEmptyString, slot: Schema.Int })) }),
     ])),
   })),
-  sourceBindings: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, sourceName: Schema.String, voiceId: Schema.optionalKey(Schema.String), profile: Schema.optionalKey(Schema.Int), sourceCell: Schema.optionalKey(Schema.String), captureReplacement: Schema.optionalKey(Schema.Boolean), loopCounts: Schema.optionalKey(Finite), playbackMode: Schema.Literals(['loop', 'one-shot']), default: Schema.optionalKey(Schema.Boolean), sustain: Schema.optionalKey(Schema.Union([Schema.Struct({ beginCount: Finite, endCount: Finite, loopCounts: Finite }), Schema.Struct({ kind: Schema.Literal('periodic') })])) }))),
+  sourceBindings: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, sourceName: Schema.String, voiceId: Schema.optionalKey(Schema.String), profile: Schema.optionalKey(Schema.Int), sourceCell: Schema.optionalKey(Schema.String), captureReplacement: Schema.optionalKey(Schema.Boolean), loopCounts: Schema.optionalKey(Finite), playbackMode: Schema.Literals(['loop', 'one-shot']), default: Schema.optionalKey(Schema.Boolean), sustain: Schema.optionalKey(Schema.Union([Schema.Struct({ beginCount: Finite, endCount: Finite, loopCounts: Finite }), Schema.Struct({ kind: Schema.Literal('periodic'), knobExpression: Schema.optionalKey(Schema.Literal('wah-bend')) })])) }))),
   liveParts: list(Schema.Struct({ id: Schema.String, labelCell: Schema.String, role: Schema.Literals(['default-live', 'rotation-live']) })),
   rotationRule: Schema.optionalKey(Schema.Struct({ row: Schema.Int, voiceId: Schema.String, inactivityBeats: Finite })),
   cueWindow: Schema.NullOr(CueWindowSchema),
@@ -145,7 +145,7 @@ export const ChartSchema = Schema.Struct({
 });
 const SelectionWindowSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('full') }),
-  Schema.Struct({ kind: Schema.Literal('sustain') }),
+  Schema.Struct({ kind: Schema.Literal('sustain'), knobExpression: Schema.optionalKey(Schema.Literal('wah-bend')) }),
   Schema.Struct({ kind: Schema.Literal('prefix'), endCount: Finite }),
   Schema.Struct({ kind: Schema.Literal('slice'), beginCount: Finite, endCount: Finite, loopCounts: Finite }),
   Schema.Struct({ kind: Schema.Literal('intro-loop'), repeatBeginCount: Finite, endCount: Finite, overlapFinalEighth: Schema.optionalKey(Schema.Literal(true)) }),
@@ -570,6 +570,10 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       || selection.gains.some(gain => !validGain(gain)) || selection.takeIds.some(id => !song.takes.some(t => t.id === id && t.voiceId === selection.voiceId && t.groupId === selection.groupId))) throw new Error('Invalid executable take selection.');
     if (selection.window.kind === 'sustain' && (selection.takeIds.length !== 1 || song.playback.some(cue => cue.selectionId === selection.id)
       || song.cues.some(cue => cue.selectionId === selection.id && (cue.kind !== 'play' || !['held', 'gated'].includes(cue.playbackMode))))) throw new Error('Invalid automatic sustain selection.');
+    if (selection.window.kind === 'sustain' && selection.window.knobExpression
+      && !song.cues.some(cue => cue.selectionId === selection.id && cue.kind === 'play' && cue.playbackMode === 'gated')) {
+      throw new Error('Knob expression requires a gated sustain cue.');
+    }
     if (selection.window.kind === 'prefix') {
       const take = song.takes.find(take => take.id === selection.takeIds[0]);
       const end = selection.window.endCount;
@@ -1588,7 +1592,13 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
         const selection = selections.find(selection => selection.id === selectionId);
         if (selection) {
           const id = `${selection.id}/held`;
-          if (!selections.some(selection => selection.id === id)) selections.push({ ...selection, id, window: 'kind' in binding.sustain ? { kind: 'sustain' } : { kind: 'slice', ...binding.sustain } });
+          const sustain = binding.sustain;
+          const knobExpression = 'kind' in sustain ? sustain.knobExpression : undefined;
+          if (!selections.some(selection => selection.id === id)) {
+            selections.push({ ...selection, id, window: 'kind' in sustain
+              ? { kind: 'sustain', ...(knobExpression ? { knobExpression } : {}) }
+              : { kind: 'slice', ...sustain } });
+          }
           selectionId = id;
         }
       }

@@ -81,6 +81,9 @@ function encodeProgram(song: CompiledSong): Float64Array {
     requiredBank.target.root, { major: 0, 'natural-minor': 1, chromatic: 2 }[requiredBank.target.scale], ...requiredBank.slots] : [];
   const sustains = song.selections.flatMap((selection, index) => selection.window.kind === 'sustain' ? [index] : []);
   const autoSustains = sustains.length ? [PF.COMPILED_SUSTAIN_MAGIC, sustains.length, ...sustains] : [];
+  const expressed = song.selections.flatMap((selection, index) =>
+    selection.window.kind === 'sustain' && selection.window.knobExpression === 'wah-bend' ? [index] : []);
+  const knobExpression = expressed.length ? [PF.COMPILED_WAH_BEND_MAGIC, expressed.length, ...expressed] : [];
   const inputRows = inputBindingRows(song.inputBindings ?? []);
   const inputs = song.inputBindings === undefined ? [] : [INPUT_PACKET_MAGIC, inputRows.length, ...inputRows.flat()];
   const edges = song.releaseCapturePairs?.length || song.playbackPairs?.length ? [PF.COMPILED_EDGE_MAGIC,
@@ -110,7 +113,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
       ...(followModes ? [event.mode] : [])])] : [];
   const readyLayers = song.readyLayerAnchorIds?.length ? [PF.COMPILED_READY_LAYERS_MAGIC, song.readyLayerAnchorIds.length,
     ...song.readyLayerAnchorIds.map(id => indexOf(takes, id))] : [];
-  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...notePress, ...profiles, ...autoSustains, ...edges, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
+  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...notePress, ...profiles, ...autoSustains, ...knobExpression, ...edges, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
   if (header.length !== PF.COMPILED_HEADER_FIELDS || takeRows.length !== song.takes.length * PF.COMPILED_TAKE_FIELDS
     || cueRows.length !== song.cues.length * cueFields || fields.some(value => !Number.isFinite(value))) throw new Error('Invalid compiled native program layout.');
   if (song.meter.denominator !== (song.meter.numerator === 6 ? 8 : 4)) throw new Error('This native build supports 4/4 and 6/8 compiled programs.');

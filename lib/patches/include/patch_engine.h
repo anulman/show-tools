@@ -118,6 +118,8 @@ class Playback {
   void clear_source_end() noexcept { source_end_ = UINT32_MAX; }
   double source_end() const noexcept { return source_end_ == UINT32_MAX ? -1 : double(source_end_); }
   void set_semitones(double semitones) noexcept;
+  void begin_gate_expression(double sample_rate) noexcept;
+  void rotate_gate_expression(double ticks) noexcept;
   void seek_phase(uint32_t phase) noexcept;
   void set_warped_phase(double phase) noexcept;
   void stop() noexcept;
@@ -145,6 +147,14 @@ class Playback {
   void prepare_sustain_cycle(double period) noexcept;
   Stereo averaged_sustain(Stereo source) noexcept;
   uint64_t release_remaining_ = 0, iteration_ = 0;
+  struct GateExpression {
+    double sample_rate = 0, target = 0, position = 0, smoothing = 0;
+    double a1 = 0, a2 = 0, a3 = 0;
+    struct Channel { double band = 0, low = 0; } left, right;
+  } gate_;
+  void clear_gate_expression() noexcept;
+  void update_gate_expression() noexcept;
+  Stereo apply_gate_wah(Stereo source) noexcept;
   void finish() noexcept;
   bool loop_ = false;
   bool printed_history_valid_ = true, printed_once_ = false;
