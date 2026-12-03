@@ -59,8 +59,9 @@ test('hardware Sheets follows native practice through authenticated GETs with no
     assert(stream);
     stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
   };
-  const beat = (seq: number, phase: string, bar: number | null, attempt = 'attempt') => publish({
-    type: 'event', attempt, event: { v: 1, type: 'beat', runId: state.runId, seq, state: { ...state, seq, phase, bar, chart } },
+  const position = (seq: number, phase: string, bar: number | null,
+    { attempt = 'attempt', eventType = 'beat', pendingBar }: { attempt?: string; eventType?: 'beat' | 'state'; pendingBar?: number } = {}) => publish({
+    type: 'event', attempt, event: { v: 1, type: eventType, runId: state.runId, seq, state: { ...state, seq, phase, bar, chart, pendingBar } },
   });
   const request: typeof fetch = async (input, options) => {
     const url = new URL(String(input));
@@ -109,27 +110,36 @@ test('hardware Sheets follows native practice through authenticated GETs with no
       performance: { ...performance, tuner } });
     publish({ type: 'native', serverEpoch: ready.serverEpoch, revision: ready.revision, attempt: 'attempt',
       performance: { ...performance, tuner: { ...tuner, preview: { kind: 'future-preview' } } } });
-    beat(1, 'count-in', null);
+    position(1, 'count-in', null);
     await until(() => releaseFirst);
-    beat(2, 'playing', 1);
-    beat(3, 'playing', 2);
-    beat(4, 'playing', 3);
-    beat(5, 'playing', 5, 'stale-attempt');
+    position(2, 'playing', 1);
+    position(3, 'playing', 2);
+    position(4, 'playing', 3);
+    position(5, 'playing', 5, { attempt: 'stale-attempt' });
     await new Promise(resolve => setImmediate(resolve));
     releaseFirst?.();
     await until(() => selections.length === 2 ? true : undefined);
     assert.deepEqual(selections.map(item => item.range), [
       rangeForBar(off.song.chart, 1, 'count-in'), rangeForBar(off.song.chart, 3, 'playing'),
     ]);
-    assert(selections.every(item => item.activate === false));
+    position(5, 'playing', 3, { eventType: 'state', pendingBar: 6 });
+    await until(() => selections.length === 3 ? true : undefined, () => `Preview selection missing. Follower: ${messages.join(' | ')}`);
+    assert.equal(selections.at(-1)?.range, rangeForBar(off.song.chart, 6, 'playing'));
+    position(6, 'playing', 4, { pendingBar: 6 });
+    position(4, 'playing', 3);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(selections.length, 3, 'current and stale beats preserve the selected preview column');
+    position(7, 'playing', 4, { eventType: 'state' });
+    await until(() => selections.length === 4 ? true : undefined);
+    assert.equal(selections.at(-1)?.range, rangeForBar(off.song.chart, 4, 'playing'));
     const firstStream = stream;
     publish({ type: 'gap' });
     await until(() => stream !== firstStream ? true : undefined);
     publish({ type: 'desk', view: { ...ready, audio: { ...ready.audio,
-      performance: { ...performance, state: { ...state, seq: 7, phase: 'playing', bar: 4 } },
+      performance: { ...performance, state: { ...state, seq: 8, phase: 'playing', bar: 4, pendingBar: 7 } },
     } } });
-    await until(() => selections.length === 3 ? true : undefined);
-    assert.equal(selections.at(-1)?.range, rangeForBar(off.song.chart, 4, 'playing'));
+    await until(() => selections.length === 5 ? true : undefined);
+    assert.equal(selections.at(-1)?.range, rangeForBar(off.song.chart, 7, 'playing'), 'a reconnected follower selects the snapshot preview');
     assert.deepEqual(sessions, ['session-0', 'session-1']);
     const previousStream = stream;
     publish({ type: 'desk', view: { ...ready, song: { chart: null } } });
@@ -137,17 +147,18 @@ test('hardware Sheets follows native practice through authenticated GETs with no
       until(() => stream !== previousStream ? true : undefined),
       running.then(() => assert.fail('exited after an invalid song-switch event')),
     ]);
-    assert.equal(selections.length, 3, 'a chart we cannot decode must never select a column');
+    assert.equal(selections.length, 5, 'a chart we cannot decode must never select a column');
     const nextChart = { ...off.song.chart, sheetId: off.song.chart.sheetId + 1, leadInColumn: 9 };
     publish({ type: 'desk', view: { ...ready, song: { ...off.song, chart: nextChart,
       compiled: { cues: [{ playbackMode: 'quantized-one-shot' }] } },
       audio: { ...ready.audio, performance: { ...performance, state: { ...state, runId: 'switched-song',
-        seq: 8, phase: 'count-in' } } },
+        seq: 1, phase: 'count-in' } } },
     } });
-    await until(() => selections.length === 4 ? true : undefined);
+    await until(() => selections.length === 6 ? true : undefined);
     assert.equal(selections.at(-1)?.sheetId, nextChart.sheetId);
     assert.equal(selections.at(-1)?.range, 'I:I');
     assert.deepEqual(sessions, ['session-0', 'session-1', 'session-2']);
+    assert(selections.every(item => item.activate === false));
     let stopped = false;
     void running.then(() => { stopped = true; });
     // The stub leaves the body open when the fetch signal aborts.

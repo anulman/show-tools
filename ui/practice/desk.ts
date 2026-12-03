@@ -94,6 +94,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     'phase-label': requiredElement('#phase-label', HTMLSpanElement),
     'range-label': requiredElement('#range-label', HTMLSpanElement),
     'bar-number': requiredElement('#bar-number', HTMLSpanElement),
+    'pending-bar': requiredElement('#pending-bar', HTMLDivElement),
     'beat-number': requiredElement('#beat-number', HTMLSpanElement),
     'beat-dots': requiredElement('#beat-dots', HTMLDivElement),
     'start': requiredElement('#start', HTMLButtonElement),
@@ -312,7 +313,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       audio.subscribe(current => {
         if (audio !== instance) return;
         renderInputLevel(current.inputPeak);
-        render(current);
+        renderTransport(current);
       });
       audio.onEvent(event => {
         if (generation === songGeneration && audio === instance) {
@@ -1116,6 +1117,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       : `${label} · RECORDING`;
   }
 
+  function renderTransport(current: PracticeState) {
+    render({ ...current, pendingBar: current.pendingBar });
+  }
+
   function render(next: Partial<PracticeState>) {
     if (mountSignal.aborted) return;
     if (!audio) renderInputLevel(undefined);
@@ -1157,6 +1162,13 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     elements['range-label'].textContent = `BARS ${chartBarLabel(chart, running ? state.startBar ?? 1 : Number(elements['start-section'].value))}–${running ? chartBarLabel(chart, state.endBar ?? chart.bars.length) : elements['end-bar'].value}`;
     elements['bar-number'].textContent = inCountIn ? 'IN' : state.preflightStage ? '··' : currentBar?.label ?? String(displayBar).padStart(2, '0');
     elements['bar-number'].classList.toggle('pickup', Boolean(currentBar?.label && !/^\d/.test(currentBar.label)));
+    const target = state.phase === 'playing' && state.pendingBar !== undefined ? chart.bars[state.pendingBar - 1] : undefined;
+    elements['pending-bar'].hidden = !target;
+    if (target) {
+      const label = requiredElement('strong', HTMLElement, elements['pending-bar']);
+      const text = target.label ?? String(target.bar);
+      if (label.textContent !== text) label.textContent = text;
+    }
     elements['beat-number'].textContent = String(state.beat || 1);
     elements['beat-dots'].querySelectorAll('i').forEach((dot, index) => dot.classList.toggle('active', running && index === (state.beat || 1) - 1));
     elements.start.disabled = voiceCatalog.busy || song?.compiled?.executable === false || running || starting || songChanging() || effectsApplying || Boolean(preparing) || outputCapture === 'starting' || outputCapture === 'stopping' || remoteDemoChanging || auditionTimer !== undefined || (remote && remoteDesk?.demoState() === 'finishing');
@@ -1771,6 +1783,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   function renderHardwareUnavailable() {
+    elements['pending-bar'].hidden = true;
     renderInputLevel(undefined);
     renderHardwareAudio();
     renderButtonBindings();
@@ -1921,12 +1934,12 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             audio = session;
             syncRemoteTransport(session.snapshot());
             for (const voice of session.snapshot().voiceEffects ?? []) voiceEffects.setEffects(voice.profile, voice.effects);
-            session.subscribe(render);
+            session.subscribe(renderTransport);
             session.onEvent(event => { receivePerformanceEvent(event); if (event.type === 'control' && event.applied === false && event.error) showError(new Error(event.error)); });
           }
           const current = session.snapshot();
           renderInputLevel(current.inputPeak);
-          render(current);
+          renderTransport(current);
         });
         void desk.listen();
         renderRemoteDemo();

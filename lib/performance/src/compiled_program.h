@@ -54,6 +54,7 @@ class Program {
   void release_owner(uint64_t owner) noexcept;
   const performance_input::Binding* input_bindings() const noexcept { return input_bindings_; }
   void beat(int phase, int bar, int beat, int count_remaining, double frame, double bpm, bool live = true) noexcept;
+  void relocate(int bar, double frame, double bpm, bool live) noexcept;
   void render(const float* input, float* left, float* right, float* live_left, float* live_right,
     uint32_t frames, double frame, double bpm, bool live, patches::Rack& default_rack, patches::Rack& backup_rack) noexcept;
   void set_channel(int button, double gain, bool muted) noexcept;
@@ -195,7 +196,7 @@ class Program {
   double position(double frame, double bpm) const noexcept;
   double frame_at(double position) const noexcept;
   void apply_pending(double frame, double bpm, bool live) noexcept;
-  void reset_follow() noexcept;
+  void reset_follow(double start) noexcept;
   void apply_follow(double frame, double position) noexcept;
   void play_follow(const FollowCue& cue, double elapsed) noexcept;
   double cue_frame(const Cue& cue, double bpm) const noexcept;
@@ -235,6 +236,7 @@ class Program {
   int follow_active_[PF_CHANNELS]{-1, -1, -1, -1};
 
   int beats_ = 4, bars_ = 1, end_ = 1, start_ = 1, run_end_ = 1, phase_ = PF_IDLE, bar_ = 0;
+  int cue_floor_ = 1;
   int binding_[PF_CHANNELS]{0, 1, 2, 3}, selection_[PF_CHANNELS]{-1, -1, -1, -1};
   int gated_[PF_CHANNELS]{-1, -1, -1, -1}, held_[PF_CHANNELS]{-1, -1, -1, -1};
   uint64_t input_owner_[PF_CHANNELS]{};

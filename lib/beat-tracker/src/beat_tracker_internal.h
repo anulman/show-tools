@@ -100,7 +100,7 @@ struct bt_tracker {
     void emit(int type, double event_frame, double bpm = 0, double conf = 0,
               int result = 0, int command_type = 0, double sequence = 0) {
         enqueue({double(type), double(type == BT_CLOCK ? clock.serial : ++event_serial),
-                 event_frame, double(frame + (type == BT_CLOCK ? 1 : 0)), double(epoch), double(revision), bpm, conf,
+                 event_frame, double(frame + (type == BT_CLOCK && event_frame > double(frame) ? 1 : 0)), double(epoch), double(revision), bpm, conf,
                  phase_error, double(result), double(command_type), sequence});
     }
 

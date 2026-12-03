@@ -948,8 +948,8 @@ void Program::start(int start_bar, int count_in_beats, double frame, double bpm,
   stop();
   if (preflight_step >= 0 && preflight_step < preflight_count_) active_preflight_take_ = preflight_takes_[preflight_step];
   reset_edge_pairs(); bpm_ = bpm; run_end_ = end_bar > 0 ? end_bar : end_; captures_cancelled_ = false;
-  start_ = start_bar; phase_ = count_in_beats ? PF_COUNT_IN : PF_PLAYING; bar_ = count_in_beats ? 0 : start_bar;
-  reset_follow();
+  start_ = cue_floor_ = start_bar; phase_ = count_in_beats ? PF_COUNT_IN : PF_PLAYING; bar_ = count_in_beats ? 0 : start_bar;
+  reset_follow((start_ - 1) * beats_);
   if (start_ > 1) reset_reachable_takes(count_in_beats != 0);
   previous_note_button_ = -1;
   for (int id = 0; id < note_count_; ++id) notes_[id].played = false;
@@ -1118,7 +1118,7 @@ bool Program::cue_visible(const Cue& cue, int end_bar) const noexcept {
   if (!cue_in_pass(cue) || cue.used || cue.bar > end_bar) return false;
   if (cue.cue < 0) return cue_on_current_bar(cue);
   const double at = (cue.bar - 1) * beats_ + cue.cue;
-  return cue.bar >= start_ && query_position_ >= at - 2 && query_position_ <= at;
+  return cue.bar >= cue_floor_ && query_position_ >= at - 2 && query_position_ <= at;
 }
 bool Program::cue_warning(int end_bar, uint32_t rows) const noexcept {
   if (phase_ != PF_COUNT_IN && phase_ != PF_PLAYING) return false;
@@ -1315,7 +1315,7 @@ int Program::resolve(int button, double frame, double bpm) noexcept {
   double best = std::numeric_limits<double>::infinity(); int found = -1; bool tied = false;
   for (int id = 0; id < cue_count_; ++id) {
     const Cue& cue = cues_[id];
-    if (!cue_in_pass(cue) || cue.button != button || cue.edge_capture || cue.bar > run_end_ || (cue.bar != 0 && cue.bar < start_)
+    if (!cue_in_pass(cue) || cue.button != button || cue.edge_capture || cue.bar > run_end_ || (cue.bar != 0 && cue.bar < cue_floor_)
       || (cue.used && !cue.playback_intent())) continue;
     double at = cue_frame(cue, bpm), delta = frame - at;
     const double word_offset = query_position_ - ((cue.bar - 1) * beats_ + cue.cue);
@@ -1444,7 +1444,7 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
   }
   for (int id = 0; id < edge_playback_count_; ++id) {
     auto& pair = edge_playback_pairs_[id];
-    if (pair.button != button || pair.at < (start_ - 1) * beats_ || pair.at + 1 >= run_end_ * beats_) continue;
+    if (pair.button != button || pair.at < (cue_floor_ - 1) * beats_ || pair.at + 1 >= run_end_ * beats_) continue;
     if (!in_paired_playback_window(query_position_ - pair.at)) continue;
     if (pair.presses == 2) return PF_OK;
     const int selection = pair.selections[pair.presses++];
@@ -1454,7 +1454,7 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
     const auto& pair = edge_capture_pairs_[id];
     const double guide = takes_[pair.takes[0]].begin;
     const auto& second = takes_[pair.takes[1]];
-    if (pair.button != button || guide < (start_ - 1) * beats_ || second.end > run_end_ * beats_
+    if (pair.button != button || guide < (cue_floor_ - 1) * beats_ || second.end > run_end_ * beats_
       || query_position_ < edge_arm_start(guide, beats_) || query_position_ > second.begin + edge_arm_late) continue;
     if ((query_position_ < guide - edge_arm_early || query_position_ > guide + edge_arm_late)
       && resolve(button, frame, bpm_) != -PF_CUE_LATE) continue;
@@ -2298,8 +2298,7 @@ void Program::apply_pending(double frame, double bpm, bool live) noexcept {
   }
   apply_follow(frame, now);
 }
-void Program::reset_follow() noexcept {
-  const double start = (start_ - 1) * beats_;
+void Program::reset_follow(double start) noexcept {
   follow_cursor_ = 0;
   std::fill(std::begin(follow_before_start_), std::end(follow_before_start_), -1);
   while (follow_cursor_ < follow_count_ && follow_[follow_cursor_].at < start) {
@@ -2406,7 +2405,8 @@ void Program::beat(int phase, int bar, int beat, int count_remaining, double fra
     rotation_deadline_frame_ = -1;
     apply_pending(boundary_frame(frame), bpm, live);
     cancel_edge_capture(); reset_edge_pairs();
-    reset_follow();
+    cue_floor_ = start_;
+    reset_follow((start_ - 1) * beats_);
     captures_cancelled_ = false;
     if (active_capture_.take >= 0) {
       int cue = takes_[active_capture_.take].commit_cue;
@@ -2432,6 +2432,56 @@ void Program::beat(int phase, int bar, int beat, int count_remaining, double fra
       || (cue.state == KnobCue::State::waiting && cue.execution == KnobCue::Execution::guaranteed_next_bar))) apply_knob_cue(cue);
   }
   if (bar == tail_bar_) for (int voice = 0; voice < PF_CHANNELS; ++voice) stop_voice(voice, true);
+}
+void Program::relocate(int bar, double frame, double bpm, bool live) noexcept {
+  const double destination = (bar - 1) * beats_;
+  cue_floor_ = bar;
+  for (int id = 0; id < cue_count_; ++id) {
+    pending_[id] = {};
+    auto& cue = cues_[id];
+    cue.occurred_frame = std::numeric_limits<double>::quiet_NaN();
+    if (cue.bar < bar) continue;
+    cue.used = false;
+    cue.announced = false;
+  }
+  for (int id = 0; id < knob_count_; ++id) {
+    auto& cue = knob_cues_[id];
+    cue.state = cue.bar + 1 < bar ? KnobCue::State::applied : KnobCue::State::waiting;
+  }
+  previous_note_button_ = -1;
+  for (int id = 0; id < note_count_; ++id) notes_[id].played = notes_[id].at < destination;
+  clear_gesture();
+  rotation_deadline_frame_ = last_motion_frame_ = -1;
+  motion_velocity_ = 0;
+  reset_edge_pairs();
+  reset_follow(destination);
+
+  // Held notes and one-shots keep their own playback time. Standard loops
+  // return to the phase of their recorded grid without replaying prior audio.
+  for (int id = 0; id < take_count_; ++id) {
+    auto& take = takes_[id];
+    for (int bank = 0; bank < 2; ++bank) {
+      auto& clock = take.clock[bank];
+      auto& player = *take.playback[bank];
+      if (clock.counts <= 0 || !clock.frames || player.state() != patches::PlaybackState::playing) continue;
+      if (destination < clock.first_count || clock.repeat_begin > 0) {
+        player.stop();
+        continue;
+      }
+      clock.phase = clock.wrap(destination - clock.first_count);
+      const auto& grid = take.grid[bank];
+      const double source = grid.interpolate(clock.first_count + clock.phase, false, rate_ * 60 / grid.initial_bpm)
+        - clock.first_frame;
+      player.set_warped_phase(std::clamp(source, 0.0, std::nextafter(double(clock.frames), 0.0)));
+    }
+  }
+
+  // Anchor before beat dispatch so backward relocation cannot take the
+  // natural end-of-range wrap path and execute actions from the old phase.
+  bar_ = bar;
+  anchor_frame_ = query_frame_ = frame;
+  anchor_position_ = query_position_ = destination;
+  beat(PF_PLAYING, bar, 1, 0, frame, bpm, live);
 }
 void Program::render(const float* input, float* left, float* right, float* live_left, float* live_right,
   uint32_t frames, double frame, double bpm, bool live, patches::Rack& default_rack, patches::Rack& backup_rack) noexcept {

@@ -38,4 +38,8 @@ test('Sheets follower selects the explicit column and preserves the current load
   assert.throws(() => selectionURL('https://example.com/', selection), /different spreadsheet/);
   assert.equal(selectionFromEvent({ ...event, state: { ...event.state, phase: 'idle' } }), null);
   assert.equal(selectionFromEvent({ ...event, state: { ...event.state, bar: -1 } }), null);
+  assert.equal(selectionFromEvent({ ...event, state: { ...event.state, pendingBar: 77 } }).range, 'CA:CA');
+  assert.equal(selectionFromEvent({ ...event, state: { ...event.state, pendingBar: 219 } }), null);
+  assert.equal(selectionFromEvent({ ...event, state: { ...event.state, pendingBar: 2.5 } }), null);
+  assert.equal(selectionFromEvent({ ...event, state: { ...event.state, phase: 'count-in', pendingBar: 77 } }).range, 'B:B');
 });

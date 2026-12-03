@@ -138,6 +138,69 @@ bool take_ready(pf_engine* engine, int take) {
   pf_compiled_take_info(engine, take, data);
   return data[PF_TAKE_READY] == 1;
 }
+void pedal_bar_jump_cues_an_immediate_downbeat() {
+  Engine engine;
+  load(engine, empty_program());
+  attach(engine, 0, 1, PF_INPUT_PHYSICAL, 63);
+  start(engine);
+  until(engine, 2, 2);
+  const auto snapshot = [&] {
+    std::array<double, PF_FIELDS> values{};
+    pf_snapshot(engine, values.data());
+    return values;
+  };
+  int sequence = 0;
+  const auto input = [&](int id, double value) { event(engine, 0, 1, ++sequence, id, value); };
+
+  const auto initial = snapshot();
+  input(4, 1);
+  input(7, 23);
+  require(snapshot()[PF_PENDING_BAR] == 0, "fine motion does not steal chart focus");
+  input(7, 1);
+  require(snapshot()[PF_PENDING_BAR] == 3 && snapshot()[PF_BAR_NUMBER] == 2, "clockwise movement previews a later bar");
+  until(engine, 2, 3);
+  input(6, -48);
+  require(snapshot()[PF_PENDING_BAR] == 1 && snapshot()[PF_BEAT_NUMBER] == 3, "counterclockwise movement previews an earlier bar without seeking");
+  const auto held = snapshot();
+  input(4, 0);
+  const auto landed = snapshot();
+  require(landed[PF_PENDING_BAR] == 0 && landed[PF_BAR_NUMBER] == 1 && landed[PF_BEAT_NUMBER] == 1, "release lands on the preview downbeat");
+  require(landed[PF_CLOCK_BEAT_FRAME] == held[PF_FRAME] && landed[PF_LAST_BEAT_ID] == held[PF_LAST_BEAT_ID] + 1
+    && landed[PF_EPOCH] == initial[PF_EPOCH] && landed[PF_BPM] == initial[PF_BPM], "release reanchors the next crossing without changing epoch or tempo");
+  double tempo[PF_TEMPO_FIELDS];
+  pf_tempo_info(engine, tempo);
+  require(tempo[PF_TEMPO_COUNT] == 0, "dialing never contributes tempo evidence");
+  until(engine, 1, 2);
+  input(4, 1);
+  input(7, 48);
+  require(snapshot()[PF_PENDING_BAR] == 3, "preview armed before device detach");
+  ok(engine, pf_input_revoke(engine, 0, 1));
+  require(snapshot()[PF_PENDING_BAR] == 0 && snapshot()[PF_BAR_NUMBER] == 1, "device detach cancels the preview");
+  attach(engine, 0, 2, PF_INPUT_PHYSICAL, 47, 16);
+  event(engine, 0, 2, 1, 4, 0);
+  require(snapshot()[PF_BAR_NUMBER] == 1 && snapshot()[PF_BEAT_NUMBER] == 2, "release after device reattach cannot commit a stale preview");
+  event(engine, 0, 2, 2, 4, 1);
+  render(engine, 128);
+  event(engine, 0, 2, 3, 4, 0);
+  pf_tempo_info(engine, tempo);
+  require(tempo[PF_TEMPO_COUNT] == 1 && snapshot()[PF_PENDING_BAR] == 0, "a normal tap still provides tempo evidence");
+}
+void bar_jump_preserves_an_unfinished_capture() {
+  Engine engine;
+  load(engine, held_program(false));
+  attach(engine, 0, 1, PF_INPUT_PHYSICAL, 63);
+  start(engine);
+  event(engine, 0, 1, 1, 0, 1);
+  until(engine, 1);
+  event(engine, 0, 1, 2, 4, 1);
+  event(engine, 0, 1, 3, 7, 48);
+  event(engine, 0, 1, 4, 4, 0);
+  double state[PF_FIELDS], channel[PF_CHANNEL_FIELDS];
+  pf_snapshot(engine, state);
+  pf_channel_info(engine, 0, channel);
+  require(state[PF_PENDING_BAR] == 0 && state[PF_BAR_NUMBER] == 1 && state[PF_ERROR] == PF_CAPTURE_BUSY
+    && channel[PF_CHANNEL_STATUS] == PF_RECORDING, "an active capture rejects the jump while acknowledging the physical release");
+}
 void dedicated_pedal_checks() {
   Engine engine;
   load(engine, empty_program({4, PF_INPUT_PANIC, 0}));
@@ -812,6 +875,8 @@ void vocal_preflight_checks() {
 }  // namespace
 int main() {
   vocal_preflight_checks();
+  pedal_bar_jump_cues_an_immediate_downbeat();
+  bar_jump_preserves_an_unfinished_capture();
   dedicated_pedal_checks();
   pedal_tempo_waits_for_the_next_downbeat(0, false);
   pedal_tempo_waits_for_the_next_downbeat(1, false);
