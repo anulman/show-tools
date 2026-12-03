@@ -154,13 +154,15 @@ void pedal_bar_jump_cues_an_immediate_downbeat() {
 
   const auto initial = snapshot();
   input(4, 1);
+  require(snapshot()[PF_PENDING_BAR] == 2, "the preview pins to the bar at pedal press");
+  until(engine, 3, 1);
   input(7, 47);
-  require(snapshot()[PF_PENDING_BAR] == 0, "fine motion does not steal chart focus");
+  require(snapshot()[PF_PENDING_BAR] == 2 && snapshot()[PF_BAR_NUMBER] == 3, "clock and fine motion leave the preview pinned across a real bar change");
   input(7, 1);
-  require(snapshot()[PF_PENDING_BAR] == 3 && snapshot()[PF_BAR_NUMBER] == 2, "clockwise movement previews a later bar");
-  until(engine, 2, 3);
+  require(snapshot()[PF_PENDING_BAR] == 3 && snapshot()[PF_BAR_NUMBER] == 3, "clockwise movement advances the preview from its pinned bar");
+  until(engine, 3, 2);
   input(6, -96);
-  require(snapshot()[PF_PENDING_BAR] == 1 && snapshot()[PF_BEAT_NUMBER] == 3, "counterclockwise movement previews an earlier bar without seeking");
+  require(snapshot()[PF_PENDING_BAR] == 1 && snapshot()[PF_BEAT_NUMBER] == 2, "counterclockwise movement previews an earlier bar without seeking");
   const auto held = snapshot();
   input(4, 0);
   const auto landed = snapshot();

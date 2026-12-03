@@ -1370,8 +1370,10 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
       return pf_control(engine, 4, 1, nullptr, 0);
     }
     if (producer->kind == PF_INPUT_PHYSICAL && input == performance_input::pedal) {
-      if (can_dial_bar(engine)) engine->bar_jump.begin(producer->ownership[input], engine->processed, engine->bar);
-      else if (!running(engine)) emit(engine, PF_STATE, engine->processed);
+      if (can_dial_bar(engine)) {
+        if (engine->bar_jump.begin(producer->ownership[input], engine->processed, engine->bar))
+          emit(engine, PF_STATE, engine->processed);
+      } else if (!running(engine)) emit(engine, PF_STATE, engine->processed);
       else if (const int code = tempo_hit(engine, 0, 0, true); code != PF_OK) return fail(engine, code);
       return accepted(engine);
     }
