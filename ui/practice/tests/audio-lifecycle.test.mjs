@@ -56,20 +56,22 @@ for (const gate of ['resume']) for (const action of ['stop', 'panic', 'physical-
   });
 }
 
-test('identified preflight mushroom presses preserve browser monitoring until engine classifies Panic', async () => {
-  for (const [kind, input] of [['physical', 5], ['keyboard', 4], ['pointer', 4]]) {
-    const requested = [];
-    const audio = Object.assign(Object.create(PracticeAudio.prototype), {
-      latest: { preflightStage: 1, inputRouting: { bindingGeneration: 1, panicMask: 48 } },
-      startGeneration: 2, microphoneGeneration: 3,
-      request(command, args) { requested.push({ command, args }); },
-      clearMonitoring() { assert.fail('Setup press cannot clear microphone monitoring'); },
-    });
-    const args = { kind, bindingGeneration: 1, sequence: 1, input, value: 1 };
-    await audio.inputEvent(args);
-    assert.deepEqual(requested, [{ command: 'practice.input-event', args }]);
-    assert.equal(audio.startGeneration, 2);
-    assert.equal(audio.microphoneGeneration, 3);
+test('identified tuner and preflight mushroom presses preserve browser monitoring', async () => {
+  for (const setup of [{ preflightStage: 1 }, { preflightStage: 0, tunerAwaitingDismissal: true }]) {
+    for (const [kind, input] of [['physical', 5], ['keyboard', 4], ['pointer', 4]]) {
+      const requested = [];
+      const audio = Object.assign(Object.create(PracticeAudio.prototype), {
+        latest: { ...setup, inputRouting: { bindingGeneration: 1, panicMask: 48 } },
+        startGeneration: 2, microphoneGeneration: 3,
+        request(command, args) { requested.push({ command, args }); },
+        clearMonitoring() { assert.fail('Setup press cannot clear microphone monitoring'); },
+      });
+      const args = { kind, bindingGeneration: 1, sequence: 1, input, value: 1 };
+      await audio.inputEvent(args);
+      assert.deepEqual(requested, [{ command: 'practice.input-event', args }]);
+      assert.equal(audio.startGeneration, 2);
+      assert.equal(audio.microphoneGeneration, 3);
+    }
   }
 });
 
@@ -517,8 +519,9 @@ test('the desk mushroom sends an identified tap during preflight and ordinary Pa
   const source = await sourceForVM(new URL('../desk.ts', import.meta.url));
   const presses = [];
   let stage = 3;
+  let tunerAwaitingDismissal = false;
   const context = vm.createContext({
-    audio: { snapshot: () => ({ preflightStage: stage }) },
+    audio: { snapshot: () => ({ preflightStage: stage, tunerAwaitingDismissal }) },
     keyboardProducer: { async event(input, value) { presses.push(['keyboard', input, value]); } },
     pointerProducer: { async event(input, value) { presses.push(['pointer', input, value]); } },
     panic() { presses.push(['panic']); },
@@ -528,9 +531,13 @@ test('the desk mushroom sends an identified tap during preflight and ordinary Pa
   await context.pressMushroom('keyboard');
   await context.pressMushroom('pointer');
   stage = 0;
+  tunerAwaitingDismissal = true;
+  await context.pressMushroom('pointer');
+  tunerAwaitingDismissal = false;
   await context.pressMushroom('pointer');
   assert.deepEqual(presses, [
-    ['keyboard', 4, 1], ['keyboard', 4, 0], ['pointer', 4, 1], ['pointer', 4, 0], ['panic'],
+    ['keyboard', 4, 1], ['keyboard', 4, 0], ['pointer', 4, 1], ['pointer', 4, 0],
+    ['pointer', 4, 1], ['pointer', 4, 0], ['panic'],
   ]);
 });
 

@@ -322,7 +322,7 @@ export class PracticeAudio {
     const panic = args.value === 1 && routing?.bindingGeneration === args.bindingGeneration
       && (args.kind === 'physical' ? Boolean(routing.panicMask & 1 << args.input) : args.input === 4);
     const mushroom = args.input === (args.kind === 'physical' ? 5 : 4);
-    if (panic && !(this.latest.preflightStage && mushroom)) {
+    if (panic && !(mushroom && (this.latest.preflightStage || this.latest.tunerAwaitingDismissal))) {
       this.startGeneration++; this.microphoneGeneration++; this.clearMonitoring();
     }
     return this.request('practice.input-event', args);
