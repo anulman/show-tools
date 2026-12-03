@@ -1645,6 +1645,9 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
         : uint32_t(view->finish[bank] - view->start[bank]);
       if (continuing) {
         if (!player->set_window(uint32_t(view->start[bank]), uint32_t(view->cut[bank]), period)) return false;
+      } else if (view->automatic && mode == PF_HELD_MODE) {
+        if (!player->start_sustain(uint32_t(view->start[bank]), uint32_t(view->cut[bank]), view->sustain_period[bank],
+            uint32_t(std::ceil(rate_ * .003)), *view->initial[bank])) return false;
       } else if (!player->start_window(mode != PF_ONESHOT_MODE, uint32_t(view->start[bank]), uint32_t(view->cut[bank]), period, *view->initial[bank])) return false;
     } else {
       if (!continuing && !player->start(mode != PF_ONESHOT_MODE)) return false;
@@ -1937,11 +1940,28 @@ void Program::observe_sustain(SelectionWindow& window) noexcept {
     double error = difference / (2 * energy);
     if (error < best) { best = error; period = lag * stride; }
   }
-  double quality = energy / std::max(1u, count) * (1 - best);
-  if (period && best < .15 && quality > window.quality[bank]) {
-    uint32_t cycles = (end - begin) / period;
-    if (cycles >= 2 && window.initial[bank]->copy_state(*window.scan_initial[bank])) {
-      window.start[bank] = begin; window.cut[bank] = window.finish[bank] = begin + cycles * period; window.quality[bank] = quality;
+  if (period && best < .15) {
+    const uint32_t cycles = (end - begin) / period;
+    const uint32_t samples_per_cycle = period / stride;
+    double quietest = std::numeric_limits<double>::infinity(), loudest = 0;
+    for (uint32_t cycle = 0; cycle < cycles; ++cycle) {
+      double level = 0;
+      for (uint32_t i = 0; i < samples_per_cycle; ++i) {
+        double sample = cache->source_sample(begin + cycle * period + i * stride).left - mean;
+        level += sample * sample;
+      }
+      quietest = std::min(quietest, level);
+      loudest = std::max(loudest, level);
+    }
+    if (cycles >= 2 && loudest > 0) {
+      const double steadiness = quietest / loudest;
+      const double quality = energy / count * (1 - best) * steadiness * steadiness;
+      if (quality > window.quality[bank] && window.initial[bank]->copy_state(*window.scan_initial[bank])) {
+        window.start[bank] = begin;
+        window.cut[bank] = window.finish[bank] = begin + cycles * period;
+        window.sustain_period[bank] = period;
+        window.quality[bank] = quality;
+      }
     }
   }
   window.scan_begin[bank] = end;

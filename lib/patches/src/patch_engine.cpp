@@ -289,6 +289,7 @@ void Playback::finish() noexcept {
 bool Playback::start(bool loop, uint32_t start_frame) noexcept {
   if (start_frame >= take_.period_ || take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.initial_)) return false;
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
+  sustain_overlap_ = sustain_attack_ = 0;
   clear_source_end(); source_begin_ = 0; window_period_ = take_.period_; repeat_phase_ = 0; pickup_end_frame_ = 0; printed_history_valid_ = true; printed_once_ = false;
   grains_ = {}; phase_ = 0; rate_ = 1; iteration_ = 0; loop_ = loop; release_remaining_ = 0; state_ = PlaybackState::playing;
   seek_phase(start_frame); return true;
@@ -303,6 +304,7 @@ bool Playback::start_printed_once(uint32_t start_frame) noexcept {
 bool Playback::start_at_capture_end(bool loop) noexcept {
   if (take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.end_)) return false;
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
+  sustain_overlap_ = sustain_attack_ = 0;
   clear_source_end(); source_begin_ = 0; window_period_ = take_.period_; repeat_phase_ = 0; pickup_end_frame_ = 0; printed_history_valid_ = true; printed_once_ = false;
   grains_ = {}; phase_ = take_.length_; iteration_ = 1; loop_ = loop; release_remaining_ = 0; state_ = PlaybackState::playing; return true;
 }
@@ -314,9 +316,18 @@ bool Playback::start_window(bool loop, uint32_t begin, uint32_t end, uint32_t pe
   if (take_.state_ != TakeState::committed || begin > end || end > take_.length_ || !period || period < end - begin
     || !shadow_->copy_state(initial)) return false;
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
+  sustain_overlap_ = sustain_attack_ = 0;
   source_begin_ = begin; source_end_ = end; window_period_ = period; repeat_phase_ = 0; pickup_end_frame_ = 0;
   grains_ = {}; phase_ = 0; iteration_ = 0; loop_ = loop; release_remaining_ = 0; state_ = PlaybackState::playing;
   printed_history_valid_ = true; printed_once_ = false; return true;
+}
+bool Playback::start_sustain(uint32_t begin, uint32_t end, uint32_t overlap, uint32_t attack, const Rack& initial) noexcept {
+  if (end <= begin || !overlap || overlap > (end - begin) / 2
+    || !start_window(true, begin, end, end - begin, initial)) return false;
+  sustain_overlap_ = repeat_phase_ = overlap;
+  sustain_attack_ = std::min(attack, end - begin - overlap);
+  printed_history_valid_ = false;
+  return true;
 }
 bool Playback::set_window(uint32_t begin, uint32_t end, uint32_t period) noexcept {
   if (take_.state_ != TakeState::committed || begin > end || end > take_.length_ || !period || period < end - begin) return false;
@@ -325,6 +336,7 @@ bool Playback::set_window(uint32_t begin, uint32_t end, uint32_t period) noexcep
     grains_ = {};
   }
   if (window_period_ != period) phase_ = std::fmod(phase_, double(period));
+  sustain_overlap_ = sustain_attack_ = 0;
   source_begin_ = begin; source_end_ = end; window_period_ = period; repeat_phase_ = 0; pickup_end_frame_ = 0;
   return true;
 }
@@ -411,6 +423,19 @@ Stereo Playback::next() noexcept {
       double fraction = phase_ - std::floor(phase_);
       source.left += float((after.left - source.left) * fraction);
       source.right += float((after.right - source.right) * fraction);
+    }
+    if (sustain_overlap_ && phase_ >= window_period_ - sustain_overlap_) {
+      const double head_phase = phase_ - (window_period_ - sustain_overlap_);
+      const Stereo head = grain_sample(head_phase);
+      const float progress = float(head_phase / sustain_overlap_);
+      const float blend = progress * progress * (3 - 2 * progress);
+      source.left += (head.left - source.left) * blend;
+      source.right += (head.right - source.right) * blend;
+    }
+    if (!iteration_ && phase_ < sustain_attack_) {
+      const float gain = float(phase_ / sustain_attack_);
+      source.left *= gain;
+      source.right *= gain;
     }
     const Stereo tail = repeat_tail(phase_);
     Stereo evolved = shadow_->process({source.left + tail.left, source.right + tail.right});

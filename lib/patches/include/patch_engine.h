@@ -110,6 +110,7 @@ class Playback {
   bool start_printed_once(uint32_t start_frame) noexcept;
   bool start_at_capture_end(bool loop) noexcept;
   bool start_window(bool loop, uint32_t begin, uint32_t end, uint32_t period, const Rack& initial) noexcept;
+  bool start_sustain(uint32_t begin, uint32_t end, uint32_t overlap, uint32_t attack, const Rack& initial) noexcept;
   bool start_window_at_capture_end(bool loop, uint32_t begin, uint32_t end, uint32_t period) noexcept;
   bool start_intro_loop(uint32_t repeat_frame, uint32_t end_frame, bool capture_handoff, uint32_t pickup_end_frame = 0) noexcept;
   bool set_window(uint32_t begin, uint32_t end, uint32_t period) noexcept;
@@ -137,6 +138,7 @@ class Playback {
   double phase_ = 0, rate_ = 1;
   uint32_t source_end_ = UINT32_MAX;
   uint32_t source_begin_ = 0, window_period_ = 0, repeat_phase_ = 0, pickup_end_frame_ = 0;
+  uint32_t sustain_overlap_ = 0, sustain_attack_ = 0;
   uint64_t release_remaining_ = 0, iteration_ = 0;
   void finish() noexcept;
   bool loop_ = false;
