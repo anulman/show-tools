@@ -39,7 +39,7 @@ export function parseSheetCues(text: string, beatsPerBar = 4): CueParse {
     const grouped = tokens.length > 1 || /x\([^()]*\+/.test(word);
     if (grouped) group++;
     for (const [tokenIndex, token] of tokens.entries()) {
-      const match = /^(?:\(([1-9]\d*)\))?([1-9]\d*(?:[e&a])?|[e&a])?(cr|cx|ru|r|c|x|pp|po|p|g|h)(?:\(([A-Za-z][A-Za-z0-9_-]*(?:\+[A-Za-z][A-Za-z0-9_-]*)*)\))?(b|[1-9]\d*(?:[e&a])?|[e&a])?(?:~(?:(b)|([1-9]\d*)(?:\.\.([1-9]\d*)(\^&)?)?))?$/.exec(token);
+      const match = /^(?:\(([1-9]\d*)\))?([1-9]\d*(?:[e&a])?|[e&a])?(cr|cx|ru|r|c|x|pp|po|p|g|h)(?:\(([A-Za-z][A-Za-z0-9_-]*(?:\+[A-Za-z][A-Za-z0-9_-]*)*)\))?(b|[1-9]\d*(?:[e&a])?|[e&a])?(?:~(?:(b)|([1-9]\d*)(?:\.\.([1-9]\d*))?(\^&)?))?$/.exec(token);
       if (!match) return { kind: 'invalid', token, message: 'Expected [press] operation [(source)] [execution], separated by whitespace.' };
       if (match[1] && match[2] && /^\d/.test(match[2])) return { kind: 'invalid', token, message: 'Use one numeric press anchor.' };
       if (match[1]) anchor = Number(match[1]) - 1;
@@ -66,7 +66,7 @@ export function parseSheetCues(text: string, beatsPerBar = 4): CueParse {
       if (range && (!Number.isSafeInteger(range.last) || range.first > range.last))
         return { kind: 'invalid', token, message: 'Use an ascending range of positive integers.' };
       const playbackPhrases = op === 'p' && !match[9] ? range : undefined;
-      const repeatBars: SheetCue['repeatBars'] = range && (op === 'c' || op === 'cx') && match[8]
+      const repeatBars: SheetCue['repeatBars'] = range && (op === 'c' || op === 'cx') && (match[8] || match[9] === '^&')
         ? { ...range, ...(match[9] ? { overlapFinalEighth: true } : {}) } : undefined;
       if (range && !playbackPhrases && !repeatBars)
         return { kind: 'invalid', token, message: 'Use a recorded-bar range on c or cx, or a phrase selection on p, for example p~2.' };

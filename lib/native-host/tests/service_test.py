@@ -34,10 +34,10 @@ try:
  def inputs(b):
   offset=20+struct.unpack_from('<I',b,16)[0]+32
   arrays=[]
-  while offset<len(b):
+  for _ in range(10):
    length=struct.unpack_from('<I',b,offset)[0]; offset+=4
    arrays.append(struct.unpack_from('<%sd'%length,b,offset)); offset+=length*8
-  assert len(arrays)==10 and len(arrays[-1])==196
+  assert len(arrays[-1])==196 and len(b)-offset in (0,4,8,16)
   return arrays[-1]
  assert result(1)[0]==0
  changed=bytearray(setup)

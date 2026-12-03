@@ -1,3 +1,4 @@
+import { readArrangementRhythm } from './arrangement-rhythm.js';
 import { normalizeSheetMusicalAnnotations } from './sheet-musical-annotations.js';
 import { MusicXmlValidationError } from './musicxml-errors.js';
 import { compileSheetsSong, decodeSongMapping } from './compiled-song.js';
@@ -14,36 +15,6 @@ const convention = 'Canonical song. Onset-only directions specify attacks withou
 async function sha256(text: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function readCell(text: string, counts: number): CellReading {
-  if (!text.trim()) return { kind: 'blank' };
-  const value = text.trim().replace(/'$/, '');
-  let cursor = 0, anchor: number | null = null;
-  const offsets: number[] = [];
-  while (cursor < value.length) {
-    const remaining = value.slice(cursor);
-    const anchored = /^\(([1-9])\)/.exec(remaining);
-    if (anchored) { anchor = Number(anchored[1]) - 1; cursor += anchored[0].length; continue; }
-    const symbol = value[cursor++];
-    if (/\s/.test(symbol)) continue;
-    let offset: number;
-    if (/^[1-9]$/.test(symbol)) {
-      anchor = Number(symbol) - 1;
-      offset = anchor;
-    } else if (symbol === 'e' || symbol === '&' || symbol === 'a') {
-      const fraction = symbol === 'e' ? .25 : symbol === '&' ? .5 : .75;
-      if (anchor === null) anchor = 0;
-      offset = anchor + fraction;
-      while (offset <= (offsets.at(-1) ?? -1)) { anchor++; offset = anchor + fraction; }
-    } else return { kind: 'text', text, reason: 'Preserved literally: lyric, activity, visual emphasis or span; no note attacks inferred.' };
-    if (offset >= counts || offset <= (offsets.at(-1) ?? -1)) {
-      return { kind: 'text', text, reason: 'Rhythm is outside the measure or not strictly increasing; no note attacks inferred.' };
-    }
-    offsets.push(offset);
-  }
-  return offsets.length ? { kind: 'hits', offsets, sampled: text.trim().endsWith("'") }
-    : { kind: 'text', text, reason: 'No explicit attacks; preserved literally.' };
 }
 
 export async function importSheetMusicXml(options: { source: unknown; mapping: unknown; selectedRows?: readonly number[] }): Promise<{ xml: string; report: MusicXmlReport }> {
@@ -90,7 +61,7 @@ export async function importSheetMusicXml(options: { source: unknown; mapping: u
         const text = source.values[Number(row.labelCell.replace(/^[A-Z]+/, '')) - 1]?.[bar.column - 1] ?? '';
         const reading: CellReading = song.parts.some(part => part.id === row.partId && part.role.kind === 'default-live') && text.trim()
           ? { kind: 'text', text, reason: 'Main-vocal text has no authored syllable timing; preserved literally.' }
-          : readCell(text, mapping.meter.numerator);
+          : readArrangementRhythm(text, mapping.meter.numerator);
         return { cell, bar: bar.bar, text, reading };
       }) })),
   });

@@ -120,6 +120,7 @@ export interface PracticeState extends TransportState {
   looping: ChannelId[];
   recording: RecordingState | null;
   microphone: boolean;
+  inputPeak?: number;
   error: string | null;
   lifecycle?: string;
   chart?: ChartMetadata;
@@ -129,6 +130,7 @@ export interface PracticeState extends TransportState {
   compiledTakes?: readonly CompiledTakeState[];
   inputRouting?: InputRoutingState;
   preflightStage?: number;
+  tunerAwaitingDismissal?: boolean;
 }
 export interface StartOptions {
   bpm?: number;

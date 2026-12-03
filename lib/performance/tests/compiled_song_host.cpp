@@ -162,7 +162,11 @@ int main(int argc, char** argv) {
     } else if (field(bytes, cursor) == PF_COMPILED_WINDOW_MAGIC) cursor += PF_COMPILED_WINDOW_HEADER_FIELDS + size_t(field(bytes, cursor + 1)) * PF_COMPILED_WINDOW_FIELDS;
     else if (field(bytes, cursor) == PF_COMPILED_INTRO_LOOP_MAGIC || field(bytes, cursor) == PF_COMPILED_OVERLAP_LOOP_MAGIC) cursor += 2 + size_t(field(bytes, cursor + 1)) * PF_COMPILED_INTRO_LOOP_FIELDS;
     else if (field(bytes, cursor) == PF_COMPILED_PROFILES_MAGIC) cursor += 2 + size_t(field(bytes, cursor + 1)) * PF_COMPILED_PROFILES_FIELDS;
-    else if (field(bytes, cursor) == PF_COMPILED_SUSTAIN_MAGIC) cursor += 2 + size_t(field(bytes, cursor + 1));
+    else if (field(bytes, cursor) == PF_COMPILED_SUSTAIN_MAGIC || field(bytes, cursor) == PF_COMPILED_WAH_BEND_MAGIC)
+      cursor += 2 + size_t(field(bytes, cursor + 1));
+    else if (field(bytes, cursor) == PF_COMPILED_EDGE_MAGIC)
+      cursor += 3 + size_t(field(bytes, cursor + 1)) * PF_COMPILED_EDGE_CAPTURE_FIELDS
+        + size_t(field(bytes, cursor + 2)) * PF_COMPILED_EDGE_PLAYBACK_FIELDS;
     else if (field(bytes, cursor) == PF_COMPILED_EXTERNAL_MAGIC || field(bytes, cursor) == PF_COMPILED_NOTES_MAGIC) cursor += 2 + size_t(field(bytes, cursor + 1)) * 5;
     else if (field(bytes, cursor) == PF_INPUT_MAGIC) cursor += 2 + size_t(field(bytes, cursor + 1)) * PF_INPUT_BINDING_FIELDS;
     else return fail("Unsupported compiled extension");

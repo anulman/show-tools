@@ -52,7 +52,7 @@ const nativeBytes = await readFile(join(native, 'native_alsa_host'));
 if (nativeBytes.length < 20 || nativeBytes.readUInt32BE(0) !== 0x7f454c46 || nativeBytes[4] !== 2 || nativeBytes[5] !== 1 || nativeBytes.readUInt16LE(18) !== 62) throw new Error('Expected a Linux x86-64 ELF native host');
 const nodeBytes = await readFile(join(runtime, 'bin/node'));
 if (sha256(nodeBytes) !== '94efd062ed066c1a0b332e18249859c905e920eeada5df55d24c99b919629a90') throw new Error('Expected the reviewed official Node22.23.4 Linux x64 executable');
-if (catalog.catalog.entries.map(entry => entry.id).sort().join(',') !== SET_SONGS.map(entry => entry.id).sort().join(',')) throw new Error('Release requires all seven set songs');
+if (catalog.catalog.entries.map(entry => entry.id).sort().join(',') !== SET_SONGS.map(entry => entry.id).sort().join(',')) throw new Error('Release catalog must match the registered set songs');
 await mkdir(output);
 execFileSync('bash', ['lib/beat-tracker/scripts/build-manual-wasm.sh'], { cwd: root, stdio: 'inherit' });
 execFileSync(process.execPath, ['--import', 'tsx', 'scripts/build-ui.ts'], { cwd: root, stdio: 'inherit' });

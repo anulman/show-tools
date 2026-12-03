@@ -711,3 +711,33 @@ test('Drunk Girls keeps the word and guitar recordings and recaptures the reacha
     assert.equal(native.state().compiledTakes?.[0].playback, 'playing', 'lead is reusable after its last recording opportunity');
   } finally { native.dispose(); }
 });
+
+for (const sampleRate of [44100, 48000]) test(`a long multilayer chart prepares in the fixed heap at ${sampleRate} Hz`, () => {
+  const captures = [[0, 8], [0, 2], [1, 4], [2, 4], [2, 4], [2, 4], [2, 4], [3, 8]];
+  const takes: number[] = [], cues: number[] = [], members: number[] = [];
+  let bar = 1;
+  for (const [id, [voice, measures]] of captures.entries()) {
+    takes.push(voice, bar, 0, bar + measures, 0, 1, bar + measures, 0, id);
+    cues.push(voice, voice, bar, 0, PF.ARM, 0, 0, id, -1, -1, 0,
+      voice, voice, bar + measures - 1, -1, PF.COMMIT, 1, 0, -1, id, id, 0);
+    members.push(id, id, 1);
+    bar += measures;
+  }
+  const program = [
+    PF.COMPILED_MAGIC, PF.COMPILED_LEGACY_VERSION, 4, bar, 127, bar, 25, 25,
+    captures.length, captures.length * 2, captures.length, 0, 0, 1, 2, 3, ...takes, ...cues, ...members,
+  ];
+  const defaults = Array.from({ length: PF.VOICE_PROFILES }, (_, profile) => ({ profile, effects: [] }));
+  const native = engine(program, sampleRate, defaults);
+  try {
+    assert.equal(native.state().compiledTakes?.length, captures.length);
+    const effect = { kind: 'slapback', delayMs: 100, feedback: .2, wet: .4 } as const;
+    native.prepareVoiceEffects(defaults.map(row => row.profile === 2 ? { ...row, effects: [effect] } : row));
+    const applied = native.voiceEffects();
+    assert.deepEqual(applied[2].effects, [effect]);
+    assert.throws(() => native.prepareVoiceEffects(defaults.map(row => ({ ...row, effects: [{ ...effect, delayMs: 200 }] }))),
+      /Could not prepare voice capture resources/);
+    assert.deepEqual(native.voiceEffects(), applied);
+    assert.equal(native.state().compiledTakes?.length, captures.length);
+  } finally { native.dispose(); }
+});

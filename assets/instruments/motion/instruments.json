@@ -1,0 +1,50 @@
+[
+  {
+    "id": "sleigh-bells",
+    "name": "Sleigh bells",
+    "gestures": {
+      "lightHit": 0,
+      "hardHit": 1,
+      "returnShake": 2,
+      "hardReturn": 2
+    },
+    "samples": [
+      {
+        "file": "sleigh-bells/light-hit.wav",
+        "sha256": "cd6144df68dca92e00908e0461bc83b7dd22b64476efb8f3c2681abe95fbd870",
+        "license": {
+          "author": "Versilian Studios LLC",
+          "id": "CC0-1.0",
+          "preparation": "44.1 kHz stereo PCM16. Source starts at 142 ms. Trimmed to 380 ms with a 35 ms tail fade and a 1 ms fade in. Peak -16 dBFS. Source SHA-256: 7e872bb764f789697bf33850c3918cf6a5963d7a0de4ed14d77c843460086bb2.",
+          "source": "https://github.com/sgossner/VCSL/blob/v1.2.2-RC/Idiophones/Struck%20Idiophones/Sleigh%20Bells/sleighbell2_hit_2.wav",
+          "title": "sleighbell2_hit_2.wav",
+          "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+        }
+      },
+      {
+        "file": "sleigh-bells/hard-hit.wav",
+        "sha256": "5cb70e09d223f2803730d97b2daa3a13c1411e149e2208b4e780265a7490ea95",
+        "license": {
+          "author": "Versilian Studios LLC",
+          "id": "CC0-1.0",
+          "preparation": "44.1 kHz stereo PCM16. Source starts at 145 ms. Trimmed to 420 ms with a 40 ms tail fade and a 1 ms fade in. Peak -10 dBFS. Source SHA-256: 356166c87916ef63bba6539a0d4eda1881d1ddb1ba8045668058e62b91fbcf17.",
+          "source": "https://github.com/sgossner/VCSL/blob/v1.2.2-RC/Idiophones/Struck%20Idiophones/Sleigh%20Bells/sleighbell2_hit_loud.wav",
+          "title": "sleighbell2_hit_loud.wav",
+          "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+        }
+      },
+      {
+        "file": "sleigh-bells/return.wav",
+        "sha256": "f72ffbe3a8e3fc095811ea74f5ae17d21653a5d0193c441ba3e6ca8e262b32d1",
+        "license": {
+          "author": "Versilian Studios LLC",
+          "id": "CC0-1.0",
+          "preparation": "44.1 kHz stereo PCM16. Source starts at 44 ms. Trimmed to 165 ms with a 55 ms tail fade and a 1 ms fade in. Peak -19 dBFS. Source SHA-256: 25aa6a5aa83b31835f4d6066d5cd0e5c06c7c3144d9b39ffa7854cb148a20786.",
+          "source": "https://github.com/sgossner/VCSL/blob/v1.2.2-RC/Idiophones/Struck%20Idiophones/Sleigh%20Bells/sleighbell1_shake1.wav",
+          "title": "sleighbell1_shake1.wav",
+          "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+        }
+      }
+    ]
+  }
+]

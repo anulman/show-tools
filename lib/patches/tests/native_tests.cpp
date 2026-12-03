@@ -832,6 +832,54 @@ void source_slice_views() {
     }
   }
 }
+void sustain_loop_blends_the_seam_and_attacks_once() {
+  constexpr uint32_t frames = 256, overlap = 32, attack = 16;
+  auto rack = Rack::create(nullptr, 0);
+  auto take = ProcessedTake::create(*rack, frames, 1, 1);
+  auto player = Playback::create(*take);
+  std::array<float, frames> source{}, left{}, right{};
+  for (uint32_t i = 0; i < frames; ++i) source[i] = .15f + .30f * i / (frames - 1);
+  require(take->begin(*rack) && take->capture(*rack, source.data(), source.data(), left.data(), right.data(), frames)
+    && take->commit(), "capture the sustain source");
+  NoHeap guard;
+  require(player->start_sustain(0, frames, overlap, attack, *rack), "start crossfaded sustain");
+  equal(player->next(), {}, "the held attack starts at zero");
+  float previous = 0;
+  for (uint32_t i = 1; i < frames * 3; ++i) {
+    const auto value = player->next();
+    require(std::abs(value.left - previous) < .025f, "the held source has no hard seam");
+    if (i >= attack) require(value.left > .14f, "the attack does not recur on wraps");
+    previous = value.left;
+  }
+  require(player->start_window(true, 0, frames, frames, *rack), "switch back to an ordinary loop");
+  close(player->next().left, source.front(), "ordinary loops do not inherit the sustain envelope");
+}
+
+void coherent_sustain_holds_a_fractional_cycle_without_pulsing() {
+  constexpr uint32_t frames = 405;
+  constexpr double period = 40.5, tau = 6.283185307179586;
+  auto rack = Rack::create(nullptr, 0);
+  auto take = ProcessedTake::create(*rack, frames, 1, 1);
+  auto player = Playback::create(*take);
+  std::array<float, frames> source{}, left{}, right{};
+  for (uint32_t i = 0; i < frames; ++i)
+    source[i] = float((.22 + .08 * i / frames) * std::sin(tau * i / period));
+  require(take->begin(*rack) && take->capture(*rack, source.data(), source.data(), left.data(), right.data(), frames)
+    && take->commit(), "capture a steady pitch under a changing envelope");
+  NoHeap guard;
+  require(player->start_sustain(0, frames, 41, 10, *rack, period), "prepare averaged sustain on the press");
+  equal(player->next(), {}, "the initial strike fades in");
+  for (int i = 1; i < 100; ++i) player->next();
+  std::array<Stereo, 81> first{};
+  for (auto& value : first) value = player->next();
+  require(std::any_of(first.begin(), first.end(), [](Stereo s) { return std::abs(s.left) > .18f; }),
+    "the averaged cycle retains the source's level");
+  for (int cycle = 0; cycle < 12; ++cycle)
+    for (const auto sample : first) equal(player->next(), sample, "two fractional cycles repeat without a level reset");
+  player->stop();
+  require(player->state() == PlaybackState::idle, "release ends a dry averaged sustain");
+}
+
 void warped_loop_preserves_pitch_and_source_cutoff() {
   constexpr uint32_t sample_rate = 8000, source_frames = sample_rate, grain = 192;
   constexpr double pi = 3.14159265358979323846, pitch = 440;
@@ -891,6 +939,8 @@ void warped_loop_preserves_pitch_and_source_cutoff() {
 }
 
 int main(int argc, char** argv) {
+  sustain_loop_blends_the_seam_and_attacks_once();
+  coherent_sustain_holds_a_fractional_cycle_without_pulsing();
   warped_loop_preserves_pitch_and_source_cutoff();
   source_slice_views();
   source_prefix_views(); validation_and_order(); impulses(); arbitrary_stop(false); arbitrary_stop(true); block_partitioning_and_heap(); appended_capture_and_reuse(); mono_source_storage(); finite_slapback_release(); evolving_history(); capture_period_history(); capture_period_admission(); chorus_validation_and_impulses(); chorus_independent_oracle_and_state(); chorus_order_and_capture(); chorus_release_bounds();

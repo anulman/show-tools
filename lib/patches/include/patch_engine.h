@@ -110,6 +110,7 @@ class Playback {
   bool start_printed_once(uint32_t start_frame) noexcept;
   bool start_at_capture_end(bool loop) noexcept;
   bool start_window(bool loop, uint32_t begin, uint32_t end, uint32_t period, const Rack& initial) noexcept;
+  bool start_sustain(uint32_t begin, uint32_t end, uint32_t overlap, uint32_t attack, const Rack& initial, double averaged_cycle = 0) noexcept;
   bool start_window_at_capture_end(bool loop, uint32_t begin, uint32_t end, uint32_t period) noexcept;
   bool start_intro_loop(uint32_t repeat_frame, uint32_t end_frame, bool capture_handoff, uint32_t pickup_end_frame = 0) noexcept;
   bool set_window(uint32_t begin, uint32_t end, uint32_t period) noexcept;
@@ -117,6 +118,8 @@ class Playback {
   void clear_source_end() noexcept { source_end_ = UINT32_MAX; }
   double source_end() const noexcept { return source_end_ == UINT32_MAX ? -1 : double(source_end_); }
   void set_semitones(double semitones) noexcept;
+  void begin_gate_expression(double sample_rate) noexcept;
+  void rotate_gate_expression(double ticks) noexcept;
   void seek_phase(uint32_t phase) noexcept;
   void set_warped_phase(double phase) noexcept;
   void stop() noexcept;
@@ -137,7 +140,21 @@ class Playback {
   double phase_ = 0, rate_ = 1;
   uint32_t source_end_ = UINT32_MAX;
   uint32_t source_begin_ = 0, window_period_ = 0, repeat_phase_ = 0, pickup_end_frame_ = 0;
+  static constexpr uint32_t sustain_table_size = 256;
+  Stereo sustain_table_[sustain_table_size]{};
+  double sustain_cycle_ = 0, sustain_phase_ = 0;
+  uint32_t sustain_overlap_ = 0, sustain_attack_ = 0;
+  void prepare_sustain_cycle(double period) noexcept;
+  Stereo averaged_sustain(Stereo source) noexcept;
   uint64_t release_remaining_ = 0, iteration_ = 0;
+  struct GateExpression {
+    double sample_rate = 0, target = 0, position = 0, smoothing = 0;
+    double a1 = 0, a2 = 0, a3 = 0;
+    struct Channel { double band = 0, low = 0; } left, right;
+  } gate_;
+  void clear_gate_expression() noexcept;
+  void update_gate_expression() noexcept;
+  Stereo apply_gate_wah(Stereo source) noexcept;
   void finish() noexcept;
   bool loop_ = false;
   bool printed_history_valid_ = true, printed_once_ = false;

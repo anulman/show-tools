@@ -1,0 +1,95 @@
+{
+  "mappingVersion": 6,
+  "notationVersion": "terse-v2",
+  "songId": "home",
+  "spreadsheetId": "1HZ6FipBtjaqPWAisDmjFY-Vvn_UtUfaH2gsNsY41USg",
+  "sheetId": 110,
+  "sheetName": "10 Home",
+  "titleCell": "B1",
+  "bpmCell": "D9",
+  "sectionRow": 6,
+  "barRow": 7,
+  "leadInColumn": 2,
+  "startBar": 1,
+  "endBar": 240,
+  "meter": {
+    "numerator": 4,
+    "denominator": 4
+  },
+  "controls": [
+    {
+      "voiceId": "wood-block",
+      "buttonId": "L2",
+      "cueRow": 21,
+      "arrangementRow": 13,
+      "nameNoteCell": "A21",
+      "playbackMode": "loop"
+    },
+    {
+      "voiceId": "arp-synth",
+      "buttonId": "L1",
+      "cueRow": 22,
+      "arrangementRow": 12,
+      "nameNoteCell": "A22",
+      "playbackMode": "loop",
+      "filteredMarks": [
+        {
+          "mark": "--",
+          "sourceMark": "-"
+        },
+        {
+          "mark": "!-",
+          "sourceMark": "!"
+        }
+      ]
+    },
+    {
+      "voiceId": "cowbell",
+      "buttonId": "R1",
+      "cueRow": 23,
+      "arrangementRow": 14,
+      "nameNoteCell": "A23",
+      "playbackMode": "loop",
+      "rhythmFollow": true
+    }
+  ],
+  "capturePolicies": [
+    {
+      "voiceId": "wood-block",
+      "gain": 1,
+      "retention": "variant"
+    },
+    {
+      "voiceId": "arp-synth",
+      "gain": 1,
+      "retention": "variant"
+    },
+    {
+      "voiceId": "cowbell",
+      "gain": 1,
+      "retention": "variant"
+    }
+  ],
+  "cueWindow": {
+    "earlyMs": 25,
+    "lateMs": 25,
+    "ties": "reject"
+  },
+  "layerGroups": [],
+  "variantRules": [],
+  "variantReuses": [],
+  "overrides": [],
+  "deferredRows": [],
+  "liveParts": [
+    {
+      "id": "vocals",
+      "labelCell": "A10",
+      "role": "default-live"
+    },
+    {
+      "id": "backup-vocals",
+      "labelCell": "A11",
+      "role": "rotation-live"
+    }
+  ]
+}

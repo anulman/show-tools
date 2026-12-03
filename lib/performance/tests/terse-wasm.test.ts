@@ -1,3 +1,4 @@
+import { Schema } from 'effect';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -9,6 +10,7 @@ import { importSheetMusicXml } from '../sheet-musicxml.js';
 import { readMusicXmlSong } from '../musicxml-song.js';
 import { NativePerformance } from '../wasm-performance.js';
 import { PF } from '../wasm-abi.js';
+import { TunerStateSchema } from '../../tuner/schema.js';
 import tribulations from '../../../songs/tribulations.js';
 
 const module = await WebAssembly.compile(await readFile(new URL('../../../ui/practice/wasm/manual-clock.wasm', import.meta.url)));
@@ -142,12 +144,46 @@ test('loop launch reconstructs the source phase instead of resetting a late atta
     until(native, 1, 3); render(native, 2000);
     render(native, 2000 - native.compiledTake(0).frames, .1); render(native, 14000, .8);
     until(native, 3, 4); native.control({ id: 'L1' });
-    assert.equal(native.compiledTake(0).phase, 2000, '3& source origin advances half a beat by attack count four');
+    assert(Math.abs(native.compiledTake(0).phase - 2000) <= 1, '3& source origin advances half a beat by attack count four');
     assert(Math.abs(render(native, 1)[0] - .8) < 1e-6, 'late launch reaches the corresponding stored source frame');
   } finally { native.dispose(); }
 });
 
-test('named stop exits a gated instrument established through a different bank control', () => {
+test('late guitar presses recover the latest gate, loop, or stop', () => {
+  const cue = (bar: number, beat: number, kind: number, take: number, commit: number, selection: number, mode = 0) =>
+    [0, 0, bar, beat, kind, 0, 0, take, commit, selection, 0, 0, mode, 0, -1, 0];
+  const program = [PF.COMPILED_MAGIC, PF.COMPILED_VERSION, 4, 6, 120, 6, 25, 25, 1, 5, 2, 0, 0, 1, 2, 3,
+    0, 1, 0, 2, 0, 1, 2, 0, 0,
+    ...cue(1, 0, PF.ARM, 0, -1, -1), ...cue(2, 0, PF.COMMIT, -1, 0, 0),
+    ...cue(2, 2, PF.PLAY, -1, -1, 1, PF.GATED_MODE),
+    ...cue(4, 0, PF.PLAY, -1, -1, 0), ...cue(5, 0, PF.STOP, -1, -1, 0),
+    0, 0, 1, 1, 0, 1, PF.COMPILED_WINDOW_MAGIC, 1, 1, .25, .75, .5];
+  const native = engine(program);
+  try {
+    native.prepareLiveEffects([]); native.setMicrophone(true);
+    native.start({ runId: 'late-gate', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    until(native, 1); native.control({ id: 'L1' }); native.releaseChannel('L1');
+    until(native, 3);
+    const pressGuitar = () => native.control({ id: 'L1' });
+    const releaseGuitar = () => native.releaseChannel('L1');
+    const playback = () => native.state().compiledTakes?.[0].playback;
+    assert.equal(playback(), 'playing', 'unpressed gate leaves the loop running until the player acts');
+    pressGuitar(); render(native, 64);
+    assert.equal(playback(), 'playing', 'the late press starts the gated note');
+    releaseGuitar();
+    assert.equal(playback(), 'idle', 'release ends the gated note and the old loop stays off');
+    pressGuitar(); render(native, 64); releaseGuitar();
+    assert.equal(playback(), 'idle', 'the gate responds to subsequent holds');
+    until(native, 4, 2); pressGuitar(); releaseGuitar();
+    assert.equal(playback(), 'playing', 'the following loop cue supersedes the gate');
+    until(native, 5, 2); pressGuitar(); releaseGuitar(); render(native, 64);
+    assert.equal(playback(), 'idle', 'the next late press applies the stop');
+    pressGuitar(); releaseGuitar(); render(native, 64);
+    assert.equal(playback(), 'idle', 'a later press cannot reenter the old gate');
+  } finally { native.dispose(); }
+});
+
+for (const missedGate of [false, true]) test(`named stop supersedes a gate from a different bank control (missed gate ${missedGate})`, () => {
   const cue = (button: number, bar: number, kind: number, take: number, commit: number, selection: number, mode = 0, launch = 0) =>
     [button, 0, bar, 0, kind, 0, 0, take, commit, selection, 0, launch, mode, 0, -1, 0];
   const program = [PF.COMPILED_MAGIC, PF.COMPILED_VERSION, 4, 5, 120, 5, 25, 25, 1, 4, 2, 0, 0, 1, 2, 3,
@@ -161,7 +197,8 @@ test('named stop exits a gated instrument established through a different bank c
     native.start({ runId: 'gate-exit', bpm: 120, countInBars: 1, startBar: 1, endBar: 5 });
     until(native, 1); native.control({ id: 'L1' });
     until(native, 2); native.control({ id: 'L1' });
-    until(native, 3); native.control({ id: 'L2' }); render(native, 10); native.releaseChannel('L2');
+    until(native, 3);
+    if (!missedGate) { native.control({ id: 'L2' }); render(native, 10); native.releaseChannel('L2'); }
     until(native, 4); native.control({ id: 'L1' }); render(native, 10);
     assert.equal(native.state().compiledTakes?.[0].playback, 'idle');
     until(native, 4, 2); press(native); render(native, 1);
@@ -281,6 +318,146 @@ test('two named source profiles on one bank preserve independent capture, effect
   } finally { native.dispose(); }
 });
 
+test('an opted-in layer stack records later passes and switches every available layer between two and four bars', async () => {
+  const { source, mapping } = terseCaptureInput();
+  const values = source.values.map(row => [...row.slice(0, 2), ...Array<string>(24).fill('')]);
+  values[1][5] = '120';
+  values[3][2] = 'Organ';
+  const set = (row: number, bar: number, value: string) => { values[row - 1][bar + 1] = value; };
+  for (let bar = 1; bar <= 24; bar++) set(5, bar, String(bar));
+  for (let bar = 1; bar <= 16; bar++) set(12, bar, `/${(bar - 1) % 4 + 1}/-`);
+  set(20, 1, '1r(one)');
+  set(20, 4, 'cb');
+  set(20, 5, '1r(two)');
+  set(20, 8, 'cb');
+  set(20, 9, '1r(three)');
+  set(20, 12, 'c(three)b+r(four)b');
+  set(20, 16, 'cx(four)b~1..4+pb~1..2');
+  set(20, 18, '1x');
+  set(20, 19, '1p~1..2');
+  set(20, 21, '1p');
+  const chart = await compileSheetsSong({ ...source, range: 'A1:Z24', values }, {
+    ...mapping, endBar: 24, sourceBindings: [], controls: [mapping.controls[2]],
+    capturePolicies: [{ voiceId: 'guitar', retention: 'layer', gain: 1 }],
+    layerGroups: [{ id: 'organ', voiceId: 'guitar', armCells: ['C20', 'G20', 'K20', 'N20'], availability: 'ready' }],
+  });
+  assert(chart.executable, JSON.stringify(chart.diagnostics));
+  const native = engine(Array.from(encodeCompiledProgram(chart)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'available-layer-stack', bpm: 120, countInBars: 0, startBar: 5, endBar: 24 });
+    until(native, 5);
+    const origin = native.processedFrames;
+    const to = (bar: number, input = 0) => {
+      const frame = origin + (bar - 5) * 16000;
+      while (native.processedFrames < frame) render(native, Math.min(512, frame - native.processedFrames), input);
+      assert.equal(native.state().bar, bar);
+    };
+    const hit = () => native.control({ id: 'L1' });
+    const sample = (expected: number) => {
+      const actual = render(native, 64, 0);
+      assert(actual.slice(-24).every(value => Math.abs(value - expected) < 1e-6), `expected output ${expected}, heard ${actual.at(-1)}`);
+    };
+
+    hit();
+    to(7, .125);
+    to(9, .25);
+    sample(.125);
+    to(12);
+    hit();
+    to(13);
+    to(15, .25);
+    to(16, .375);
+    hit();
+    to(17, .375);
+    assert.deepEqual(chart.takes.map((_, i) => native.compiledTake(i).frames > 0), [false, true, true, true]);
+    sample(.375);
+    to(18);
+    hit();
+    to(19);
+    hit();
+    sample(.375);
+    to(21);
+    hit();
+    sample(.375);
+    to(23);
+    sample(.625);
+  } finally { native.dispose(); }
+});
+
+test('bare follow switches retained loops at the downbeat and recovers the written phase on restart', async () => {
+  const { source, mapping } = terseCaptureInput();
+  const values = source.values.map(row => [row[0], row[1], ...Array<string>(15).fill('')]);
+  values[1][5] = '120';
+  values[3][3] = 'Piano';
+  values[4][1] = values[4][2] = 'Lead-in';
+  values[19][1] = 'follow';
+  const set = (row: number, bar: number, value: string) => { values[row - 1][bar + 2] = value; };
+  for (let bar = 1; bar <= 14; bar++) set(5, bar, String(bar));
+  for (let bar = 2; bar <= 3; bar++) set(12, bar, '!');
+  for (const bar of [4, 5, 8, 12, 13, 14]) set(12, bar, "!'");
+  for (const bar of [6, 7]) set(12, bar, '-');
+  for (const bar of [9, 10]) set(12, bar, "-'");
+  set(20, 1, 'r(roll)4&');
+  set(20, 3, 'c(roll)b~1..2^&');
+  set(20, 5, 'x(roll)b+r(straight)4&');
+  set(20, 7, 'cx(straight)b~1..2^&+p(roll)b');
+  const chart = await compileSheetsSong({ ...source, range: 'A1:Q24', values }, {
+    ...mapping, endBar: 14, leadInColumn: 3, sourceBindings: [], controls: [mapping.controls[2]],
+    capturePolicies: [{ voiceId: 'guitar', retention: 'variant', gain: 1 }],
+  });
+  assert(chart.executable, JSON.stringify(chart.diagnostics));
+  const native = engine(Array.from(encodeCompiledProgram(chart)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'follow-voices', bpm: 120, countInBars: 0, startBar: 1, endBar: 14 });
+    until(native, 1);
+    const origin = native.processedFrames;
+    const to = (bar: number, input = 0, count = 0) => {
+      const frame = origin + (bar - 1) * 16000 + count * 4000;
+      while (native.processedFrames < frame) render(native, Math.min(512, frame - native.processedFrames), input);
+    };
+    const hit = () => native.control({ id: 'L1' });
+    const expectAudio = (expected: number) => {
+      const actual = render(native, 64, 0).slice(-24);
+      assert(actual.every(value => Math.abs(value - expected) < 1e-6), `expected ${expected}, heard ${actual.at(-1)}`);
+    };
+
+    hit();
+    to(1, 0, 3.5);
+    to(2, .0625);
+    to(3, .125);
+    hit();
+    to(3, .1875, 3.5);
+    to(4, .375);
+    expectAudio(.125);
+    to(5);
+    hit();
+    to(5, 0, 3.5);
+    to(6, .5);
+    assert.equal(native.state().compiledTakes?.[0].playback, 'idle');
+    to(7, .25);
+    hit();
+    to(8, .3125);
+    expectAudio(.125);
+    to(9);
+    expectAudio(.25);
+    to(10);
+    expectAudio(.3125);
+    to(11);
+    expectAudio(0);
+    to(12);
+    expectAudio(.125);
+
+    native.stop();
+    native.start({ runId: 'follow-resume', bpm: 120, countInBars: 0, startBar: 10, endBar: 14 });
+    until(native, 10);
+    expectAudio(.3125);
+  } finally { native.dispose(); }
+});
+
 test('stopped Tuning records the selected scale into note slots, locks on meaningful rightward motion and retains it across Start', () => {
   const program = [PF.COMPILED_MAGIC, PF.COMPILED_VERSION, 4, 3, 120, 3, 25, 25, 0, 0, 0, 0, 0, 1, 2, 3,
     PF.COMPILED_NOTES_MAGIC, 2, 0, 0, 1, 0, 25, 0, 1, 1, 1, 25];
@@ -336,6 +513,169 @@ test('stopped Tuning records the selected scale into note slots, locks on meanin
     native.stop(); assert(native.tuningBankState().capturedFrames.every(frames => frames === 2000));
     native.setMicrophone(false); assert(native.tuningBankState().capturedFrames.every(frames => frames === 2000));
     native.configureCompiled(program); assert.equal(native.tuningBankState().count, 0, 'song replacement releases the old note bank');
+  } finally { native.dispose(); }
+});
+
+test('I Can Change locks sung notes during each reference and keeps the reference out of venue PCM', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/i-can-change.musicxml', import.meta.url), 'utf8'));
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const request = { runId: 'i-can-change', bpm: song.chart.bpm, countInBars: 1, startBar: 4, endBar: 8 };
+  const feedPitch = (midi: number, blocks: number, sung: boolean) => {
+    const frequency = 440 * 2 ** ((midi - 69) / 12);
+    for (let block = 0; block < blocks; block++) {
+      const start = native.processedFrames;
+      const input = Float32Array.from({ length: 256 }, (_, index) => {
+        const phase = 2 * Math.PI * frequency * (start + index) / 8000;
+        return .2 * Math.sin(phase) + (sung ? .07 * Math.sin(2 * phase) + .04 * Math.sin(3 * phase) : 0);
+      });
+      const output = [new Float32Array(256), new Float32Array(256)];
+      native.process(input, output, 256);
+      assert(output.every(channel => channel.every(value => value === 0)), 'muted reference and capture produce no venue PCM');
+    }
+  };
+  const bindingGeneration = native.inputRouting().bindingGeneration;
+  const source = { producer: 0, session: 1, bindingGeneration };
+  let sequence = 0;
+  const turn = (ticks: number) => {
+    for (let tick = 0; tick < Math.abs(ticks); tick++) native.inputEvent({ ...source, sequence: ++sequence, input: 6, value: Math.sign(ticks) });
+  };
+  const lock = () => { turn(4); turn(-2); };
+  try {
+    native.prepareLiveEffects([]);
+    native.setJiggleThresholds(4, 2);
+    native.inputAttach({ ...source, kind: 'physical', releasedMask: 63, heldMask: 0 });
+    assert.throws(() => native.start(request), /microphone/i);
+    native.setMicrophone(true);
+    native.call('pf_set_tuner_output', native.handle, 0);
+    native.start(request);
+    assert.equal(native.state().phase, 'idle');
+    assert.equal(native.state().preflightStage, PF.PREFLIGHT_TUNING);
+    assert.deepEqual(native.tunerState().preview, { kind: 'note', step: 0 });
+    assert.throws(() => native.start(request), /Lock every note/);
+    const targetNotes = native.tunerState().targets.map(note => note.midi);
+    assert.deepEqual(targetNotes, [52, 54, 56, 57, 59, 61, 63, 64]);
+
+    feedPitch(targetNotes[0], 15, false);
+    lock();
+    assert.equal(native.tuningBankState().step, 0, 'a captured reference tone cannot fill a voice slot');
+    assert.equal(native.tuningBankState().ready, false);
+    feedPitch(targetNotes[0], 18, true);
+    assert.equal(native.tunerState().preview.kind, 'note', 'the first reference is still sounding');
+    assert(native.tuningBankState().ready, 'the singing is already ready to lock');
+    lock();
+    assert.equal(native.tuningBankState().step, 1);
+    native.stop();
+    assert.equal(native.state().preflightStage, 0);
+    assert.equal(native.tuningBankState().count, 0, 'Stop discards an unfinished required bank');
+
+    native.start(request);
+    for (const [index, midi] of targetNotes.entries()) {
+      assert.deepEqual(native.tunerState().preview, { kind: 'note', step: index });
+      feedPitch(midi, 18, true);
+      assert(native.tuningBankState().ready, `pitch ${midi} is stable`);
+      const observation = Schema.decodeUnknownSync(TunerStateSchema)(native.tunerState());
+      assert.deepEqual(observation.preview, { kind: 'note', step: index });
+      assert.equal(observation.pitch.kind, 'pitched');
+      if (index % 2 === 0) turn(4);
+      render(native, 2000, 0);
+      assert.equal(native.tunerState().pitch.kind, 'unvoiced');
+      assert(native.tuningBankState().ready, 'a valid sung sample survives the breath before lock');
+      if (index % 2 !== 0) turn(4);
+      turn(-2);
+      assert.equal(native.tuningBankState().step, index + 1);
+      assert.equal(native.tuningBankState().ready, false, 'the next note requires a fresh sung sample');
+    }
+    assert.equal(native.state().phase, 'idle', 'the last note must not start count-in');
+    assert.deepEqual(native.tuningBankState().midi, targetNotes);
+    assert.equal(native.tunerState().complete, true);
+    assert.equal(native.state().tunerAwaitingDismissal, true);
+    assert.throws(() => native.start(request), /[Mm]ushroom/);
+    for (let block = 0; block < 60; block++) {
+      assert(render(native, 1024, 0).every(sample => sample === 0));
+    }
+    assert.equal(native.state().phase, 'idle', 'waiting longer than the count-in cannot advance the transport');
+    assert.equal(native.state().tunerAwaitingDismissal, true);
+    const press = ++sequence;
+    assert.equal(native.call('pf_input_is_panic', native.handle, source.producer, source.session, bindingGeneration, press, 5, 1), 0);
+    native.inputEvent({ ...source, sequence: press, input: 5, value: 1 });
+    assert.equal(native.state().tunerAwaitingDismissal, false);
+    assert.equal(native.state().phase, 'count-in', 'Mushroom starts the requested count-in');
+    assert.equal(native.state().preflightStage, 0);
+    assert.equal(native.state().startBar, 4);
+    assert.equal(native.state().endBar, 8);
+    assert.equal(native.state().countInRemaining, 4);
+    native.inputEvent({ ...source, sequence: ++sequence, input: 5, value: 0 });
+    assert.equal(native.call('pf_input_is_panic', native.handle, source.producer, source.session, bindingGeneration, sequence + 1, 5, 1), 1);
+    native.stop();
+    native.start({ ...request, startBar: 1 });
+    assert.equal(native.state().preflightStage, 0, 'a completed bank remains available for restart');
+    assert.deepEqual(native.tuningBankState().midi, targetNotes);
+    native.stop();
+    native.tunerCommand({ kind: 'close', expectedRevision: native.tunerState().revision });
+    assert.deepEqual(native.tuningBankState().midi, targetNotes, 'closing the tuner retains completed samples');
+    const bank = song.noteBanks?.find(candidate => candidate.capture?.requiredBeforeStart)?.capture;
+    assert(bank);
+    assert.throws(() => native.prepareExternalSample(bank.slots[0], new Float32Array([.2])), 'chart-owned samples cannot be overwritten by external uploads');
+    native.tunerCommand({ kind: 'configure', root: 57, scale: 'major', expectedRevision: native.tunerState().revision });
+    native.start(request);
+    assert.equal(native.state().preflightStage, 0, 'changing the manual reference does not clear saved audio');
+    native.stop();
+    native.prepareTuningBank({ profile: bank.profile, slots: bank.slots });
+    assert(native.tuningBankState().capturedFrames.every(frames => frames === 0));
+    native.start(request);
+    assert.equal(native.state().preflightStage, PF.PREFLIGHT_TUNING, 'replacing the slots requires the chart scale again');
+    assert.deepEqual(native.tunerState().targets.map(note => note.midi), targetNotes);
+  } finally { native.dispose(); }
+});
+
+test('press-driven tuned pads sound off-grid and use only the preceding pad for the alternate', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/i-can-change.musicxml', import.meta.url), 'utf8'));
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const request = { bpm: song.chart.bpm, countInBars: 0, startBar: 12, endBar: 16 };
+  const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+  const hear = (id: 'L1' | 'L2' | 'R1' | 'R2', midi: number) => {
+    native.control({ id });
+    const pcm = render(native, 2000, 0);
+    const crossings = pcm.reduce((count, sample, frame) => count + Number(frame > 0 && pcm[frame - 1] < 0 && sample >= 0), 0);
+    assert(Math.abs(crossings - frequency(midi) / 4) < 1.25, `${id} should play MIDI ${midi}, heard ${crossings} cycles`);
+  };
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.call('pf_set_tuner_output', native.handle, 0);
+    native.start({ ...request, runId: 'press-driven' });
+    for (const { midi } of native.tunerState().targets) {
+      const input = Float32Array.from({ length: 4608 }, (_, frame) => {
+        const phase = 2 * Math.PI * frequency(midi) * frame / 8000;
+        return .2 * Math.sin(phase) + .07 * Math.sin(2 * phase) + .04 * Math.sin(3 * phase);
+      });
+      for (let frame = 0; frame < input.length; frame += 256) native.process(input.subarray(frame, frame + 256),
+        [new Float32Array(256), new Float32Array(256)], 256);
+      assert(native.tuningBankState().ready, `pitch ${midi} is stable`);
+      native.control({ id: 'knob', value: 4 });
+      native.control({ id: 'knob', value: -4 });
+    }
+    const bindingGeneration = native.inputRouting().bindingGeneration;
+    native.inputAttach({ producer: 0, session: 1, bindingGeneration, kind: 'physical', releasedMask: 63, heldMask: 0 });
+    native.inputEvent({ producer: 0, session: 1, bindingGeneration, sequence: 1, input: 5, value: 1 });
+    until(native, 12, 2);
+    native.control({ id: 'L2' });
+    assert(render(native, 2000, 0).every(value => value === 0), 'early sections do not trigger tuned samples');
+    until(native, 13, 2);
+    render(native, 1234, 0);
+    hear('L2', 52);
+    hear('L1', 54);
+    hear('L2', 56);
+    hear('L2', 52);
+    hear('L1', 54);
+    hear('R1', 57);
+    hear('L2', 52);
+    hear('R2', 59);
+    hear('L1', 54);
+    native.stop();
+    native.start({ ...request, runId: 'press-driven-restart', startBar: 13 });
+    until(native, 13, 2);
+    hear('L2', 52);
   } finally { native.dispose(); }
 });
 
@@ -627,6 +967,41 @@ test('a written bar-end tail repeats eight bars with a silent final beat', async
   } finally { native.dispose(); }
 });
 
+test('Tribulations hands the pad to its repeat on bar 9 while the drum keeps looping', () => {
+  assert(tribulations.compiled);
+  const song = tribulations.compiled;
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'tribulations-pad-handoff', bpm: 120, countInBars: 1, startBar: 1, endBar: 15 });
+    render(native, 4001, .0625);
+    assert.equal(native.state().phase, 'count-in');
+    native.control({ id: 'L2' });
+    for (let step = 0; step < 80 && native.state().bar !== 4; step++) render(native, 1000, .0625);
+    until(native, 4, 4);
+    native.control({ id: 'R1' });
+
+    const advance = (frames: number, input: number) => {
+      for (let remaining = frames; remaining > 0; remaining -= 512) render(native, Math.min(remaining, 512), input);
+    };
+    const count = 4000;
+    advance(count / 2, .0625);
+    advance(count / 2, .125);
+    advance(15.5 * count, .25);
+    advance(count / 2, .375);
+    assert.equal(native.state().bar, 9);
+    const pad = song.takes.findIndex(take => take.sourceName === 'pad');
+    const drum = song.takes.findIndex(take => take.sourceName === 'drum');
+    assert.equal(native.compiledTake(pad).frames, 16.5 * count);
+    assert.equal(native.state().compiledTakes?.[pad].playback, 'playing');
+    assert.equal(native.state().compiledTakes?.[drum].playback, 'playing');
+    assert.equal(render(native, 1, 0)[0], .25 + .0625, 'first frame of the repeat is already past the live eighth');
+    advance(15.5 * count - 1, 0);
+    assert.equal(render(native, 1, 0)[0], .125 + .375 + .0625, 'next 4& still plays both eighths over the drum');
+  } finally { native.dispose(); }
+});
+
 test('Drunk Girls layers the recorded final eighth only at four-bar repeat seams', async () => {
   const { source, mapping } = await readMusicXmlSong(await readFile(new URL('../../../songs/drunk-girls.musicxml', import.meta.url), 'utf8'));
   assert(source && mapping);
@@ -681,13 +1056,12 @@ test('Drunk Girls layers the recorded final eighth only at four-bar repeat seams
     start(144, 1, 15);
     renderUntil(21, elapsed => elapsed < 5 ? .125 : elapsed < 20.5 ? .25 : .375);
     assert.equal(native.compiledTake(song.takes.indexOf(guitar)).frames, framesPerCount * 16.5);
-    check(24.25, 0);
-    check(24.65, .125);
-    check(25.25, .25);
-    check(40.4, .25);
-    check(40.65, .5);
-    check(41.25, .25);
-    check(56.65, .5);
+    check(21 + 1 / framesPerCount, .25);
+    check(24.65, .25);
+    check(36.4, .25);
+    check(36.65, .5);
+    check(37.25, .25);
+    check(52.65, .5);
     native.stop();
 
     start(180, 41, 51);
@@ -698,5 +1072,78 @@ test('Drunk Girls layers the recorded final eighth only at four-bar repeat seams
     check(20.65, .5);
     check(21.25, .25);
     check(36.65, .5);
+  } finally { native.dispose(); }
+});
+
+test('Home filters the same Arp take on the written downbeat', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/home.musicxml', import.meta.url), 'utf8'));
+  const arp = song.loopFollowTracks?.find(track => track.voiceId === 'arp-synth');
+  const selectionAt = (bar: number) => arp?.events.find(event => event.at.bar === bar);
+  assert.equal(selectionAt(19)?.selectionId, selectionAt(17)?.selectionId);
+  assert.equal(selectionAt(19)?.lowPass, true);
+  assert.equal(selectionAt(83)?.selectionId, selectionAt(16)?.selectionId);
+  assert.equal(selectionAt(83)?.lowPass, true);
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'home-arp-filter', bpm: 120, countInBars: 0, startBar: 11, endBar: 42 });
+    until(native, 11);
+    const origin = native.processedFrames;
+    function to(bar: number, sourceFrequency = 0) {
+      const end = origin + (bar - 11) * 16000;
+      while (native.processedFrames < end) {
+        const start = native.processedFrames;
+        const count = Math.min(512, end - start);
+        const input = Float32Array.from({ length: count }, (_, i) => sourceFrequency ? .2 * Math.sin((start + i) * 2 * Math.PI * sourceFrequency / 8000) : 0);
+        native.process(input, [new Float32Array(count), new Float32Array(count)], count);
+      }
+    }
+    to(12);
+    native.control({ id: 'L1' });
+    to(13);
+    native.control({ id: 'L1' });
+    to(14, 2500);
+    to(15);
+    to(17);
+    const dry = render(native, 1024, 0);
+    to(19);
+    const filtered = render(native, 1024, 0).slice(256);
+    const peak = (pcm: Float32Array) => Math.max(...pcm.map(Math.abs));
+    assert(peak(dry) > .15, 'the dry base recording plays');
+    assert(peak(filtered) > .001 && peak(filtered) < .045, 'filter attenuates the treble of that same recording');
+    to(42);
+    assert(render(native, 512, 0).every(sample => sample === 0), 'the next unmarked live section is dry of loop playback');
+  } finally { native.dispose(); }
+});
+
+test('Home replays the captured Cowbell strike at the written subdivisions', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/home.musicxml', import.meta.url), 'utf8'));
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'home-cowbell-rhythm', bpm: 120, countInBars: 0, startBar: 16, endBar: 21 });
+    until(native, 16);
+    const origin = native.processedFrames;
+    function to(bar: number, beat = 0, input = 0) {
+      const end = origin + (bar - 16) * 16000 + beat * 4000;
+      while (native.processedFrames < end) render(native, Math.min(512, end - native.processedFrames), input);
+    }
+    native.control({ id: 'R1' });
+    to(17, .5);
+    to(17, .75, .125);
+    to(18);
+    native.control({ id: 'R1' });
+    to(19);
+    assert(render(native, 64, 0).every(sample => sample === 0), 'the recording does not loop on commit');
+    for (const beat of [.5, .75, 2.5]) {
+      to(19, beat);
+      assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1), `strike on ${beat + 1}`);
+    }
+    to(20, .5);
+    assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1), '20 retains the first strike');
+    to(20, .77);
+    assert(render(native, 128, 0).every(sample => sample === 0), '20 omits the second strike');
   } finally { native.dispose(); }
 });

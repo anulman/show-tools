@@ -23,14 +23,16 @@
   "tunedNotes": {
     "capture": { "profile": 1, "slots": [0, 1, 2, 3, 4, 5, 6, 7], "root": 52, "scale": "major", "requiredBeforeStart": true },
     "toleranceMs": 100,
+    "onPress": [
+      { "buttonId": "L2", "slot": 0, "after": { "buttonId": "L1", "slot": 2 } },
+      { "buttonId": "L1", "slot": 1 },
+      { "buttonId": "R1", "slot": 3 },
+      { "buttonId": "R2", "slot": 4 }
+    ],
     "bindings": [
       { "buttonId": "L2", "slot": 0 },
       { "buttonId": "L1", "slot": 1 },
-      { "buttonId": "R1", "patterns": [
-        { "notation": "4", "slot": 2 },
-        { "notation": "1&2&3&4&", "slot": 3 },
-        { "notation": "1&2&3&", "slot": 3 }
-      ] },
+      { "buttonId": "R1", "slot": 3 },
       { "buttonId": "R2", "slot": 4 }
     ]
   },

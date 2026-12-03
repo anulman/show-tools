@@ -36,6 +36,18 @@
       <div class="position"><div><span id="bar-number">01</span><span class="unit">BAR</span></div><span class="position-divider">/</span><div><span id="beat-number">1</span><span class="unit">BEAT</span></div><div id="beat-dots" class="beat-dots" aria-label="Four beats"><i></i><i></i><i></i><i></i></div></div>
     </div>
     <div class="transport-actions"><button id="start" class="primary" type="button"><span aria-hidden="true">▶</span><span>Start</span></button><button id="stop" class="secondary stop" type="button" disabled>■ Stop</button></div>
+    <section id="input-level" class="input-level" aria-labelledby="input-level-label" aria-describedby="input-level-targets">
+      <div class="input-level-heading">
+        <h2 id="input-level-label">Mic input</h2>
+        <span id="input-level-reading">Waiting for audio</span>
+      </div>
+      <div id="input-level-meter" class="input-level-meter" role="meter" aria-label="Microphone sample peak" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" aria-valuetext="Waiting for audio">
+        <div class="input-level-band"></div>
+        <div class="input-level-fill"></div>
+        <div class="input-level-hold"></div>
+      </div>
+      <p id="input-level-targets">Peak targets <span>−12 dBFS · more headroom</span><span>−6 dBFS · hotter capture</span></p>
+    </section>
     <div class="transport-options">
       <label class="field"><span>TEMPO · BPM</span><input id="bpm" type="number" inputmode="decimal" min="40" max="240" step="1" value="98" aria-label="Tempo in BPM"></label>
       <label class="field"><span>COUNT-IN</span><select id="count-in" aria-label="Count-in bars"><option value="1">1 bar</option><option value="2">2 bars</option><option value="0">None</option></select></label>

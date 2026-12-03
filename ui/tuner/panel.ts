@@ -139,7 +139,7 @@ export function mountTuner(root: HTMLElement, options: TunerPanelOptions): Tuner
     const { rotate } = options.required;
     for (const control of [fields, audition, actions, bankCard, listen, connection]) control.remove();
     const gesture = element('div', 'tuner-actions');
-    gesture.append(element('p', 'tuner-muted', 'Listen to each reference, then sing it steadily. Turn the knob clockwise and back to lock the note.'));
+    gesture.append(element('p', 'tuner-muted', 'Sing along with each reference. Turn the knob clockwise and back when your note is steady.'));
     gesture.append(button('Turn clockwise', () => rotate(1)), button('Turn counterclockwise', () => rotate(-1)));
     scaleCard.append(gesture);
   }
@@ -183,7 +183,7 @@ export function mountTuner(root: HTMLElement, options: TunerPanelOptions): Tuner
     confirm.disabled ||= !current || state?.complete === true;
     reset.disabled ||= !state?.targets.length;
     target.textContent = current ? noteLabel(current) : '—';
-    progress.textContent = state?.complete ? (options.required ? 'Scale captured. Starting the song…' : 'Scale complete. Reset to practice again.')
+    progress.textContent = state?.complete ? (options.required ? 'Scale captured. Press Mushroom to start the count-in.' : 'Scale complete. Reset to practice again.')
       : current && state ? `Note ${state.step + 1} of ${state.targets.length}` : options.required ? 'Preparing the tuning scale…' : 'Set a scale to begin.';
     confirm.textContent = state && state.step === state.targets.length - 1 ? 'Confirm & finish' : 'Confirm';
     const preview = state?.preview;

@@ -10,6 +10,11 @@ namespace compiled {
 // The same crossing must choose the same sample in the block splitter and cue scheduler.
 inline double boundary_frame(double frame) noexcept { return std::ceil(frame - 1e-7); }
 struct VoiceInfo { bool ready = false, looping = false, muted = false; int status = PF_EMPTY, light = PF_OFF, pending = PF_NONE; double release_ms = 0, gain = 1; };
+struct TuningSetup {
+  uint32_t profile = 0, count = 0;
+  int root = 0, scale = 0;
+  double slots[13]{};
+};
 class Program {
  public:
   static std::unique_ptr<Program> create(const double* data, uint32_t fields, double rate, const patches::Rack& definition, uint32_t revision) noexcept;
@@ -33,6 +38,7 @@ class Program {
   int preflight_reference_midi() const noexcept { return preflight_reference_midi_; }
   int preflight_bars(int step) const noexcept;
   bool preflight_ready(int step) const noexcept;
+  const TuningSetup& tuning_setup() const noexcept { return tuning_setup_; }
   void stop(bool finish_printed = false) noexcept;
   uint64_t printed_tail_frames() const noexcept;
   void microphone_lost() noexcept;
@@ -51,7 +57,7 @@ class Program {
   VoiceInfo channel_info(int button, double bpm) const noexcept;
   bool prepare_tuning_bank(uint32_t profile, const double* slots, uint32_t count, uint32_t clip_frames,
     uint32_t stable_frames, double confidence, double tolerance_cents) noexcept;
-  void process_tuning_bank(const float* input, uint32_t frames, bool eligible, double confidence, double pitch_midi, double target_midi, uint32_t step) noexcept;
+  void process_tuning_bank(const float* input, uint32_t frames, bool eligible, double confidence, double pitch_midi, double target_midi, uint32_t step, bool retain_ready) noexcept;
   bool tuning_bank_configured() const noexcept { return note_capture_count_ > 0; }
   bool tuning_bank_ready(uint32_t step) const noexcept;
   bool lock_tuning_note(uint32_t step, double midi) noexcept;
@@ -87,14 +93,19 @@ class Program {
   struct Cue;
   struct Member;
   struct PlaybackCue;
-  struct FollowCue { double at = 0; int voice = 0, window = -1, member = -1; };
+  struct FollowCue { double at = 0; int voice = 0, window = -1, member = -1, mode = PF_FOLLOW_SLICE; };
   struct Pending;
   struct Due;
   struct InstrumentNote { int button = 0; uint32_t slot = 0; double at = 0, tolerance = 0; bool played = false; };
   std::unique_ptr<InstrumentNote[]> notes_;
   int note_count_ = 0;
+  struct NotePress { int slot = -1, after_button = -1, alternate_slot = -1; };
+  NotePress note_press_[PF_CHANNELS];
+  double note_press_begin_ = 0, note_press_end_ = 0;
+  int previous_note_button_ = -1;
   int preflight_takes_[PF_COMPILED_MAX_TAKES]{}, preflight_count_ = 0;
   int preflight_reference_midi_ = -1, active_preflight_take_ = -1;
+  TuningSetup tuning_setup_;
   InstrumentNote* due_note(int button) noexcept;
   int launch_external(uint32_t slot, bool audition = false) noexcept;
   struct ExternalWindow { uint32_t slot = 0; double begin = 0, end = 0; };
@@ -125,11 +136,11 @@ class Program {
   void set_backing_voice(int voice, bool resume) noexcept;
 
   struct RotationWindow { double begin = 0, end = 0; };
-  struct SelectionWindow { int selection = -1, take = -1; double begin = 0, end = 0, period = 0; int64_t start[2]{-1, -1}, cut[2]{-1, -1}, finish[2]{-1, -1}; std::unique_ptr<patches::Rack> initial[2], scan_initial[2]; bool automatic = false, overlap_final_eighth = false; double repeat_begin = -1; int64_t repeat_frame[2]{-1, -1}; uint32_t scan_begin[2]{}; double quality[2]{}; };
+  struct SelectionWindow { int selection = -1, take = -1; double begin = 0, end = 0, period = 0; int64_t start[2]{-1, -1}, cut[2]{-1, -1}, finish[2]{-1, -1}; std::unique_ptr<patches::Rack> initial[2], scan_initial[2]; bool automatic = false, overlap_final_eighth = false, wah_bend = false; double repeat_begin = -1; int64_t repeat_frame[2]{-1, -1}; uint32_t scan_begin[2]{}, sustain_period[2]{}; double quality[2]{}, coherent_cycle[2]{}; };
   struct CommitPlan { uint32_t period = 0; bool invalid_draft = false; };
   struct ActiveCapture { int take = -1, bank = -1; uint64_t generation = 0; };
   struct EdgeCapturePair { int button = -1, takes[2]{}, arms[2]{}; bool used = false; };
-  struct EdgePlaybackPair { int button = -1, selections[2]{}, takes[2]{}; bool fired[2]{}; double at = 0; };
+  struct EdgePlaybackPair { int button = -1, selections[2]{}, takes[2]{}; int presses = 0; double at = 0; };
   struct EdgeCapture { int pair = -1, step = 0; uint64_t source = 0, hold = 0; };
   EdgeCapturePair edge_capture_pairs_[PF_COMPILED_MAX_TAKES / 2];
   std::unique_ptr<EdgePlaybackPair[]> edge_playback_pairs_;
@@ -138,6 +149,7 @@ class Program {
   int edge_press(int button, uint64_t owner, uint64_t source, double frame, bool microphone) noexcept;
   int arm_edge_capture(int pair, int step, uint64_t owner, uint64_t source, bool microphone) noexcept;
   void cancel_edge_capture() noexcept;
+  int store_edge_capture(double frame) noexcept;
   void reset_edge_pairs() noexcept;
   double edge_deadline(const EdgeCapturePair& pair) const noexcept;
   Program() = default;
@@ -147,9 +159,11 @@ class Program {
   bool restart_pickup(const Cue& arm) const noexcept;
   void reset_reachable_takes(bool count_in) noexcept;
   int press_buttons(uint32_t rows, uint64_t owner, double frame, double bpm, bool microphone, bool report_rows, uint64_t source) noexcept;
+  double playback_target(const Cue& cue) const noexcept;
   int press_selected(int cue, double frame, double bpm, bool microphone, bool recovering) noexcept;
   bool reservation_available(int take, int button, int committing) const noexcept;
   int available_bank(int take) const noexcept;
+  bool skips_missing_layer_commit(const Cue& cue) const noexcept;
   int preflight_commit(const Cue& cue, CommitPlan& plan) const noexcept;
   int preflight_start(const Cue& cue, const Cue* staged_commit, uint32_t staged_period, int& bank) const noexcept;
   void discard_invalid_draft(const Cue& cue) noexcept;
@@ -159,11 +173,13 @@ class Program {
   bool selections_overlap(int first, int second) const noexcept;
   bool selection_profiles_overlap(int first, int second) const noexcept;
   bool selection_profile(int selection, int profile) const noexcept;
+  SelectionWindow* view_for(int selection, int take) const noexcept;
+  bool layer_view_ready(int selection, int take, int bank) const noexcept;
   bool selection_ready(int selection, int voice) const noexcept;
   bool start_intro_loop(Take& take, const SelectionWindow& window, bool capture_handoff) noexcept;
   void observe_sustain(SelectionWindow& window) noexcept;
   void observe_windows(double frame) noexcept;
-  bool select(int voice, int selection, bool automatic, int mode = PF_LOOP_MODE, bool retrigger = false, bool additive = false, bool resume_intro = false) noexcept;
+  bool select(int voice, int selection, bool automatic, int mode = PF_LOOP_MODE, bool retrigger = false, bool additive = false, bool resume_intro = false, bool layer_window_handoff = false, const Cue* launch = nullptr) noexcept;
   int gate_press(int button, double frame, bool microphone) noexcept;
   void stop_selection(int selection, bool hard = false) noexcept;
   bool play_take(int take, double gain = 1) noexcept;
@@ -201,8 +217,6 @@ class Program {
   std::unique_ptr<Member[]> members_;
   std::unique_ptr<PlaybackCue[]> playback_;
   std::unique_ptr<Pending[]> pending_;
-  struct OverlapLaunch { int selection = -1; double position = 0; };
-  OverlapLaunch overlap_launch_[PF_CHANNELS]{};
   std::unique_ptr<Due[]> due_;
   std::unique_ptr<patches::Rack> voices_[PF_VOICE_PROFILES], tails_[PF_VOICE_PROFILES];
   bool detached_tail_[PF_VOICE_PROFILES]{};
@@ -222,6 +236,7 @@ class Program {
   bool muted_[PF_CHANNELS]{}, suppressed_[PF_VOICE_PROFILES]{};
   double gain_[PF_CHANNELS]{1, 1, 1, 1};
   uint64_t drain_[PF_VOICE_PROFILES + 2]{};
+  float filter_coefficient_ = 0, filter_ramp_ = 0;
   double rate_ = 0, bpm_ = 120, early_ = 0, late_ = 0, anchor_frame_ = 0, anchor_position_ = 0, query_position_ = 0, query_frame_ = 0;
   ActiveCapture active_capture_;
   bool captures_cancelled_ = false;

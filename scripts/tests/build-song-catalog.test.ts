@@ -89,7 +89,7 @@ test('rehearsal catalog promotes timing-only Daft Punk and All I Want and preser
       const out = join(f.directory, name);
       await build(process.execPath, ['--import', 'tsx', 'scripts/build-rehearsal-catalog.ts', '--base', base, '--out', out]);
       const { catalog, files } = await readSongCatalog(out);
-      assert.equal(catalog.entries.length, 7);
+      assert.equal(catalog.entries.length, 9);
       return { out, files };
     };
     const installed = await upgrade(four, 'installed');

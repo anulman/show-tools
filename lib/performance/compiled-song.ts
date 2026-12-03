@@ -1,3 +1,4 @@
+import { readArrangementRhythm } from './arrangement-rhythm.js';
 import { Schema } from 'effect';
 import { CONTROL_IDS, type Chart, type ChartBar, type ChartSection } from './model.js';
 import { PF } from './wasm-abi.js';
@@ -69,10 +70,16 @@ function validNoteCapture({ profile, slots, target, requiredBeforeStart }: NoteB
 const OverrideSchema = Schema.Struct({
   a1: Schema.String, notation: Schema.String, ...ActionFields,
 });
+const NotePressSchema = Schema.Struct({
+  slot: Schema.Int,
+  after: Schema.optionalKey(Schema.Struct({ buttonId: ButtonSchema, slot: Schema.Int })),
+});
+
 export const SongMappingSchema = Schema.Struct({
   mappingVersion: Schema.Literal(6), notationVersion: Schema.Literals(['dyc-v1', 'terse-v2']), songId: Schema.String,
   spreadsheetId: Schema.String, sheetId: Schema.Int, sheetName: Schema.String,
-  titleCell: Schema.String, bpmCell: Schema.String, sectionRow: Schema.Int, barRow: Schema.Int, leadInColumn: Schema.Int,
+  titleCell: Schema.String, bpmCell: Schema.String, bpmUnit: Schema.optionalKey(Schema.Literal('quarter')),
+  sectionRow: Schema.Int, barRow: Schema.Int, leadInColumn: Schema.Int,
   startBar: Schema.Int, endBar: Schema.Int,
   inputBindings: Schema.optionalKey(InputBindingsSchema),
   terminalStops: Schema.optionalKey(list(Schema.String)),
@@ -80,21 +87,25 @@ export const SongMappingSchema = Schema.Struct({
   knobCues: Schema.optionalKey(list(Schema.Struct({ ...KnobActionFields, cell: Schema.String }))),
   prelude: Schema.optionalKey(list(Schema.Struct({ label: Schema.NonEmptyString, counts: Schema.Int }))),
   meter: Schema.Struct({ numerator: Schema.Int, denominator: Schema.Int }),
-  controls: list(Schema.Struct({ buttonId: ButtonSchema, voiceId: Schema.String, cueRow: Schema.Int, arrangementRow: Schema.Int, nameNoteCell: Schema.String, follow: Schema.optionalKey(Schema.Literals(['piano', 'guitar'])), playbackMode: Schema.optionalKey(Schema.Literals(['loop', 'one-shot'])) })),
+  controls: list(Schema.Struct({ buttonId: ButtonSchema, voiceId: Schema.String, cueRow: Schema.Int, arrangementRow: Schema.Int, nameNoteCell: Schema.String, follow: Schema.optionalKey(Schema.Literals(['piano', 'guitar'])),
+    rhythmFollow: Schema.optionalKey(Schema.Literal(true)),
+    filteredMarks: Schema.optionalKey(list(Schema.Struct({ mark: Schema.NonEmptyString, sourceMark: Schema.NonEmptyString }))),
+    playbackMode: Schema.optionalKey(Schema.Literals(['loop', 'one-shot'])) })),
   tunedNotes: Schema.optionalKey(Schema.Struct({
     capture: Schema.Struct({ ...NoteCaptureFields, ...TunerTargetSchema.fields }),
     toleranceMs: Finite,
+    onPress: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, ...NotePressSchema.fields }))),
     bindings: list(Schema.Union([
       Schema.Struct({ buttonId: ButtonSchema, slot: Schema.Int }),
       Schema.Struct({ buttonId: ButtonSchema, patterns: list(Schema.Struct({ notation: Schema.NonEmptyString, slot: Schema.Int })) }),
     ])),
   })),
-  sourceBindings: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, sourceName: Schema.String, voiceId: Schema.optionalKey(Schema.String), profile: Schema.optionalKey(Schema.Int), sourceCell: Schema.optionalKey(Schema.String), captureReplacement: Schema.optionalKey(Schema.Boolean), loopCounts: Schema.optionalKey(Finite), playbackMode: Schema.Literals(['loop', 'one-shot']), default: Schema.optionalKey(Schema.Boolean), sustain: Schema.optionalKey(Schema.Union([Schema.Struct({ beginCount: Finite, endCount: Finite, loopCounts: Finite }), Schema.Struct({ kind: Schema.Literal('periodic') })])) }))),
+  sourceBindings: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, sourceName: Schema.String, voiceId: Schema.optionalKey(Schema.String), profile: Schema.optionalKey(Schema.Int), sourceCell: Schema.optionalKey(Schema.String), captureReplacement: Schema.optionalKey(Schema.Boolean), loopCounts: Schema.optionalKey(Finite), playbackMode: Schema.Literals(['loop', 'one-shot']), default: Schema.optionalKey(Schema.Boolean), sustain: Schema.optionalKey(Schema.Union([Schema.Struct({ beginCount: Finite, endCount: Finite, loopCounts: Finite }), Schema.Struct({ kind: Schema.Literal('periodic'), knobExpression: Schema.optionalKey(Schema.Literal('wah-bend')) })])) }))),
   liveParts: list(Schema.Struct({ id: Schema.String, labelCell: Schema.String, role: Schema.Literals(['default-live', 'rotation-live']) })),
   rotationRule: Schema.optionalKey(Schema.Struct({ row: Schema.Int, voiceId: Schema.String, inactivityBeats: Finite })),
   cueWindow: Schema.NullOr(CueWindowSchema),
   capturePolicies: list(Schema.Struct({ voiceId: Schema.String, retention: Schema.Literals(['layer', 'variant', 'replace']), gain: Finite })),
-  layerGroups: list(Schema.Struct({ id: Schema.String, voiceId: Schema.String, armCells: list(Schema.String) })),
+  layerGroups: list(Schema.Struct({ id: Schema.String, voiceId: Schema.String, armCells: list(Schema.String), availability: Schema.optionalKey(Schema.Literal('ready')) })),
   variantRules: list(Schema.Struct({ voiceId: Schema.String, row: Schema.Int, fromBar: Schema.Int, sampledOnly: Schema.Boolean })),
   variantReuses: list(Schema.Struct({ cell: Schema.String, notation: Schema.String, sourceArmCell: Schema.String, sourceBar: Schema.optionalKey(Schema.Int), endCount: Finite })),
   overrides: list(OverrideSchema),
@@ -134,7 +145,7 @@ export const ChartSchema = Schema.Struct({
 });
 const SelectionWindowSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('full') }),
-  Schema.Struct({ kind: Schema.Literal('sustain') }),
+  Schema.Struct({ kind: Schema.Literal('sustain'), knobExpression: Schema.optionalKey(Schema.Literal('wah-bend')) }),
   Schema.Struct({ kind: Schema.Literal('prefix'), endCount: Finite }),
   Schema.Struct({ kind: Schema.Literal('slice'), beginCount: Finite, endCount: Finite, loopCounts: Finite }),
   Schema.Struct({ kind: Schema.Literal('intro-loop'), repeatBeginCount: Finite, endCount: Finite, overlapFinalEighth: Schema.optionalKey(Schema.Literal(true)) }),
@@ -142,6 +153,10 @@ const SelectionWindowSchema = Schema.Union([
 const ReleaseCapturePairSchema = Schema.Struct({ firstTakeId: Schema.String, secondTakeId: Schema.String });
 const PlaybackPairSchema = Schema.Struct({
   buttonId: ButtonSchema, first: PointSchema, firstSelectionId: Schema.String, secondSelectionId: Schema.String,
+});
+const FollowTrackSchema = Schema.Struct({
+  buttonId: ButtonSchema, voiceId: Schema.String, source: SourceRefSchema,
+  events: list(Schema.Struct({ at: PointSchema, selectionId: Schema.NullOr(Schema.String), lowPass: Schema.optionalKey(Schema.Literal(true)) })),
 });
 export const CompiledSongSchema = Schema.Struct({
   schemaVersion: Schema.Literal(7), notationVersion: Schema.Literals(['dyc-v1', 'terse-v2']), id: Schema.String, title: Schema.String,
@@ -153,20 +168,24 @@ export const CompiledSongSchema = Schema.Struct({
   sourceProfiles: Schema.optionalKey(list(Schema.Struct({ id: Schema.String, profile: Schema.Int, source: SourceRefSchema, name: Schema.String }))),
   parts: list(PartSchema), rotation: Schema.NullOr(RotationSchema),
   cueWindow: Schema.NullOr(CueWindowSchema),
-  noteBanks: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, toleranceMs: Finite, notes: list(Schema.Struct({ slot: Schema.Int, at: PointSchema })), capture: Schema.optionalKey(NoteBankCaptureSchema) }))),
-  externalSamples: Schema.optionalKey(list(Schema.Struct({ slot: Schema.Int, voiceId: Schema.String, begin: PointSchema, end: PointSchema, asset: Schema.optionalKey(ExternalSampleAssetSchema) }))),
+  noteBanks: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, toleranceMs: Finite, notes: list(Schema.Struct({ slot: Schema.Int, at: PointSchema })), capture: Schema.optionalKey(NoteBankCaptureSchema), onPress: Schema.optionalKey(NotePressSchema) }))),
+  externalSamples: Schema.optionalKey(list(Schema.Struct({
+    slot: Schema.Int, voiceId: Schema.String, begin: PointSchema, end: PointSchema,
+    additionalWindows: Schema.optionalKey(list(Schema.Struct({ begin: PointSchema, end: PointSchema }))),
+    asset: Schema.optionalKey(ExternalSampleAssetSchema),
+  }))),
   terminalStops: Schema.optionalKey(list(SourceRefSchema)),
   tail: Schema.optionalKey(Schema.Struct({ bar: Schema.Int, source: SourceRefSchema })),
   knobCues: Schema.optionalKey(list(KnobCueSchema)),
   authoredCues: Schema.optionalKey(list(AuthoredCueSchema)),
   preflight: Schema.optionalKey(PreflightSchema),
-  followTracks: Schema.optionalKey(list(Schema.Struct({
-    buttonId: ButtonSchema, voiceId: Schema.String, source: SourceRefSchema,
-    events: list(Schema.Struct({ at: PointSchema, selectionId: Schema.NullOr(Schema.String) })),
-  }))),
+  followTracks: Schema.optionalKey(list(FollowTrackSchema)),
+  loopFollowTracks: Schema.optionalKey(list(FollowTrackSchema)),
+  rhythmFollowTracks: Schema.optionalKey(list(FollowTrackSchema)),
   releaseCapturePairs: Schema.optionalKey(list(ReleaseCapturePairSchema)),
   playbackPairs: Schema.optionalKey(list(PlaybackPairSchema)),
   cues: list(CueSchema), takes: list(TakeSchema),
+  readyLayerAnchorIds: Schema.optionalKey(list(Schema.String)),
   selections: list(Schema.Struct({ id: Schema.String, voiceId: Schema.String, groupId: Schema.String, takeIds: list(Schema.String), gains: list(Finite), window: SelectionWindowSchema })),
   playback: list(Schema.Struct({ bar: Schema.Int, voiceId: Schema.String, selectionId: Schema.String })),
   diagnostics: list(DiagnosticSchema), executable: Schema.Boolean,
@@ -196,11 +215,27 @@ function validRepeatCapture(take: CompiledTake, beats: number, endCount: number,
   if (overlapFinalEighth) return take.begin.beat === beats - .5 && take.captureEnd.beat === 0 && captured === endCount + .5;
   return take.begin.beat === take.captureEnd.beat && (take.begin.beat === 0 || take.begin.beat >= beats - 1) && endCount <= captured;
 }
-function capturePhraseWindow(take: CompiledTake, range: NonNullable<SheetCue['playbackPhrases']>, beats: number): Extract<typeof SelectionWindowSchema.Type, { kind: 'slice' }> | undefined {
-  if (take.begin.beat !== 0 || take.captureEnd?.beat !== 0) return;
-  const labels = take.phrase.split('|').slice(0, take.captureEnd.bar - take.begin.bar)
+function completeCapturedBars(take: CompiledTake, beats: number, allowPickup: boolean): number {
+  if (!take.captureEnd || take.captureEnd.beat !== take.begin.beat
+    || take.begin.beat !== 0 && (!allowPickup || take.begin.beat < beats - 1)) return 0;
+  return Math.max(0, take.captureEnd.bar - take.begin.bar);
+}
+type CaptureSlice = Extract<typeof SelectionWindowSchema.Type, { kind: 'slice' }>;
+function readyLayerRepeatWindow(take: CompiledTake, range: NonNullable<SheetCue['repeatBars']>, beats: number): CaptureSlice | undefined {
+  if (range.overlapFinalEighth || range.last > completeCapturedBars(take, beats, true)) return;
+  const beginCount = (range.first - 1) * beats, endCount = range.last * beats;
+  return { kind: 'slice', beginCount, endCount, loopCounts: endCount - beginCount };
+}
+function capturePhraseWindow(take: CompiledTake, range: NonNullable<SheetCue['playbackPhrases']>, beats: number, allowPickup = false): CaptureSlice | undefined {
+  const bars = completeCapturedBars(take, beats, allowPickup);
+  if (!bars) return;
+  const labels = take.phrase.split('|').slice(0, bars)
     .map(phrase => Number(/^\/([1-9]\d*)\//.exec(phrase)?.[1]));
-  const selected = labels.flatMap((label, index) => label >= range.first && label <= range.last ? [{ label, index }] : []);
+  const restart = labels.findIndex((label, index) => index > 0 && label < labels[index - 1]);
+  const repeated = restart > 0 && labels.length % restart === 0
+    && labels.every((label, index) => label === labels[index % restart]);
+  const sourceLabels = repeated ? labels.slice(0, restart) : labels;
+  const selected = sourceLabels.flatMap((label, index) => label >= range.first && label <= range.last ? [{ label, index }] : []);
   const first = selected[0], last = selected.at(-1);
   if (first?.label !== range.first || last?.label !== range.last
     || selected.some(({ label, index }, i) => i > 0 && (index !== selected[i - 1].index + 1
@@ -231,7 +266,7 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
   const beats = song.meter.numerator;
   const armEarly = PF.COMPILED_EDGE_ARM_EARLY_TICKS / 960;
   const captureGrace = PF.COMPILED_EDGE_CAPTURE_GRACE_TICKS / 960;
-  const playbackTolerance = PF.COMPILED_EDGE_PLAYBACK_TOLERANCE_TICKS / 960;
+  const playbackGrace = 2 * PF.COMPILED_EDGE_PLAYBACK_TOLERANCE_TICKS / 960;
   const count = (point: typeof PointSchema.Type) => pointCount(point, beats);
   const groupId = (cell: typeof AuthoredCueSchema.Type, action: SheetCue) =>
     action.group === undefined ? null : `${cell.source.a1}/group-${action.group}`;
@@ -287,7 +322,10 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
         issue('Pair two named one-shot release captures in the same source profile. Group the first timed store with the second release arm, and end with a timed store.', first.cell.source);
         continue;
       }
-      const window = { start: count(firstTake.begin) - armEarly, end: count(secondTake.captureEnd) + captureGrace };
+      const window = {
+        start: Math.min((firstTake.begin.bar - 1) * beats, count(firstTake.begin) - armEarly),
+        end: count(secondTake.captureEnd) + captureGrace,
+      };
       if (captureWindows.some(other => window.start < other.end && other.start < window.end)) {
         issue('Release capture sequences cannot share time, including the hold and final-cut windows.', first.cell.source);
         continue;
@@ -306,7 +344,7 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
     const findSelection = (name: string) => {
       for (const take of latestTakes) {
         if (take.voiceId !== cell.voiceId || take.sourceName !== name || !take.captureEnd
-          || count(take.captureEnd) > at - playbackTolerance || !take.commitCueId) continue;
+          || count(take.captureEnd) > at - playbackGrace || !take.commitCueId) continue;
         const commit = cues.get(take.commitCueId);
         if (commit?.buttonId !== cell.buttonId || commit.playbackMode !== 'one-shot' || commit.launchPolicy !== 'store') continue;
         const selection = fullSelection(commit, take);
@@ -320,13 +358,13 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
       issue('Paired playback needs two named, committed full one-shot clips in its own button row, and room for both counts in the chart.', cell.source);
       continue;
     }
-    const start = at - playbackTolerance, end = at + 1 + playbackTolerance;
+    const start = at - playbackGrace, end = at + 1 + playbackGrace;
     const conflicts = song.cues.some(cue => {
       if (cue.buttonId !== cell.buttonId || cue.bar < 1) return false;
       const barStart = count({ bar: cue.bar, beat: 0 });
-      if (cue.cueBeat === null) return barStart <= end && barStart + beats > start;
+      if (cue.cueBeat === null) return barStart < end && barStart + beats > start;
       const cueAt = barStart + cue.cueBeat;
-      return cueAt >= start && cueAt <= end;
+      return cueAt >= start && cueAt < end;
     });
     if (conflicts) {
       issue('An ordinary cue in the same button row must fall outside the paired playback press window.', cell.source);
@@ -337,7 +375,7 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
   placed.sort((a, b) => a.at - b.at || a.pair.buttonId.localeCompare(b.pair.buttonId));
   const endByButton = new Map<typeof ButtonSchema.Type, number>();
   for (const { pair, at, source } of placed) {
-    if (at <= (endByButton.get(pair.buttonId) ?? -1)) {
+    if (at < (endByButton.get(pair.buttonId) ?? -1)) {
       issue('Paired playback intervals cannot overlap in one button row.', source);
       continue;
     }
@@ -345,7 +383,7 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
       issue(`A song can contain at most ${PF.MAX_EVENTS} playback pairs.`, source);
       break;
     }
-    endByButton.set(pair.buttonId, at + 1 + 2 * playbackTolerance);
+    endByButton.set(pair.buttonId, at + 1 + 2 * playbackGrace);
     playbackPairs.push(pair);
   }
   return { releaseCapturePairs, playbackPairs };
@@ -356,6 +394,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     const legacy = Schema.decodeUnknownSync(LegacyCompiledSongSchema, { onExcessProperty: 'error' })(input);
     return { ...legacy, schemaVersion: 7, cues: legacy.cues.map(migrateCompiledCueV6) } satisfies CompiledSong;
   })() : Schema.decodeUnknownSync(CompiledSongSchema, { onExcessProperty: 'error' })(input);
+  const readyLayerAnchors = new Set(song.readyLayerAnchorIds ?? []);
   const preparation = song.preflight?.cues ?? [];
   const preparedTakeIds = new Set(preparation.map(cue => cue.takeId));
   const isPreparationCue = (cue: CompiledCue) => preparedTakeIds.has(cue.takeId ?? '') || preparedTakeIds.has(cue.commitTakeId ?? '');
@@ -372,18 +411,22 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       if (song.executable) {
         const native = song.cues.filter(cue => cue.bar === cell.bar && cue.buttonId === cell.buttonId && !isPreparationCue(cue));
         const follows = song.followTracks?.some(track => track.buttonId === cell.buttonId);
+        const storeFollow = follows || song.rhythmFollowTracks?.some(track => track.buttonId === cell.buttonId);
         const loweredActions = cell.actions.filter(action => action.operation !== 'pp' && !(follows && isFollowMarker(action)));
         if (native.length !== loweredActions.length || loweredActions.some(action => {
           const expected = lowerSheetCue(action);
           const matchesPhrase = (cue: CompiledCue) => {
-            if (!action.playbackPhrases) return true;
+            if (!action.playbackPhrases && !action.repeatBars) return true;
             const selection = song.selections.find(candidate => candidate.id === cue.selectionId);
-            const take = selection?.takeIds.length === 1 ? song.takes.find(take => take.id === selection.takeIds[0]) : undefined;
-            const window = take && capturePhraseWindow(take, action.playbackPhrases, song.meter.numerator);
-            return cue.playbackMode === 'loop' && window !== undefined
-              && canonicalSongJson(selection?.window) === canonicalSongJson(window);
+            const take = song.takes.find(take => take.id === (action.repeatBars ? cue.commitTakeId : selection?.takeIds[0]));
+            const ready = take !== undefined && readyLayerAnchors.has(take.phraseAnchorTakeId);
+            if (action.repeatBars && !ready) return true;
+            if (!selection || !take || cue.playbackMode !== 'loop' || !ready && selection.takeIds.length !== 1) return false;
+            const window = action.repeatBars ? readyLayerRepeatWindow(take, action.repeatBars, song.meter.numerator)
+              : action.playbackPhrases && capturePhraseWindow(take, action.playbackPhrases, song.meter.numerator, ready);
+            return window !== undefined && canonicalSongJson(selection.window) === canonicalSongJson(window);
           };
-          return !native.some(cue => matchesPhrase(cue) && (cue.sourceName !== null || cue.voiceId === cell.voiceId) && cue.source.a1 === cell.source.a1 && cue.kind === expected.kind && cue.captureTail === expected.captureTail && cue.cueBeat === expected.cueBeat && canonicalSongJson(cue.execution) === canonicalSongJson(expected.execution) && cue.sourceName === action.sourceName && cue.launchPolicy === (action.operation === 'cx' || (follows && action.operation === 'c') ? 'store' : 'autoplay') && cue.groupId === (action.group === undefined ? null : `${cell.source.a1}/group-${action.group}`) && (action.operation !== 'h' || cue.playbackMode === 'held') && (action.operation !== 'g' || cue.playbackMode === 'gated') && (action.operation === 'po') === (cue.playbackMode === 'quantized-one-shot'));
+          return !native.some(cue => matchesPhrase(cue) && (cue.sourceName !== null || cue.voiceId === cell.voiceId) && cue.source.a1 === cell.source.a1 && cue.kind === expected.kind && cue.captureTail === expected.captureTail && cue.cueBeat === expected.cueBeat && canonicalSongJson(cue.execution) === canonicalSongJson(expected.execution) && cue.sourceName === action.sourceName && cue.launchPolicy === (action.operation === 'cx' || (storeFollow && action.operation === 'c') ? 'store' : 'autoplay') && cue.groupId === (action.group === undefined ? null : `${cell.source.a1}/group-${action.group}`) && (action.operation !== 'h' || cue.playbackMode === 'held') && (action.operation !== 'g' || cue.playbackMode === 'gated') && (action.operation === 'po') === (cue.playbackMode === 'quantized-one-shot'));
         })) throw new Error('Authored cues disagree with native lowering.');
       }
     }
@@ -398,7 +441,8 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     }
     for (const bar of [{ bar: 0, cues: song.chart.leadInCues }, ...song.chart.bars]) for (const button of ['L1', 'L2', 'R1', 'R2'] satisfies (keyof typeof bar.cues)[]) {
       const key = `${bar.bar}/${button}`, text = bar.cues[button];
-      if (bar.bar === 0 && (preparation.some(entry => entry.buttonId === button) || song.followTracks?.some(track => track.buttonId === button))) continue;
+      if (bar.bar === 0 && (preparation.some(entry => entry.buttonId === button) || song.followTracks?.some(track => track.buttonId === button)
+        || text === 'follow' && [...song.loopFollowTracks ?? [], ...song.rhythmFollowTracks ?? []].some(track => track.buttonId === button))) continue;
       const parsed = parseSheetCues(text, song.meter.numerator);
       const beats = noteCells.get(key);
       if (beats) {
@@ -429,7 +473,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
   if ([song.cueWindow.earlyMs, song.cueWindow.lateMs].some(value => !Number.isFinite(value) || value < 0 || value > 100)) throw new Error('Invalid executable cue window; use 0 through 100 milliseconds.');
   if (song.voices.length > 4 || new Set(song.voices.map(voice => voice.buttonId)).size !== song.voices.length
     || song.voices.length === 0 && (song.cues.length || song.takes.length || song.selections.length || song.playback.length
-      || song.noteBanks?.length || song.externalSamples?.length || song.terminalStops?.length || song.rotation
+      || song.noteBanks?.length || song.terminalStops?.length || song.rotation
       || [song.chart.leadInCues, ...song.chart.bars.map(bar => bar.cues)].some(cues => Object.values(cues).some(cue => cue.trim()))))
     throw new Error('Invalid executable button bindings.');
   const validGain = (value: number) => Number.isFinite(value) && value >= 0 && value <= 4;
@@ -514,11 +558,22 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       || anchor.phrase !== take.phrase || pointCount(take.begin, beats) < pointCount(anchor.begin, beats)
       || Math.round((pointCount(take.begin, beats) - pointCount(anchor.begin, beats)) * 960) % Math.round(period * 960) !== 0) throw new Error('Invalid executable phrase group or loop period.');
   }
+  unique(song.readyLayerAnchorIds ?? [], 'ready layer anchor');
+  for (const id of readyLayerAnchors) {
+    if (!song.takes.some(take => take.id === id && take.phraseAnchorTakeId === id)
+      || song.takes.some(take => take.phraseAnchorTakeId === id && (take.retention !== 'layer'
+        || !completeCapturedBars(take, beats, true) || !take.captureEnd || !take.loopEnd
+        || !samePoint(take.captureEnd, take.loopEnd)))) throw new Error('Invalid ready layer group.');
+  }
   for (const selection of song.selections) {
     if (!selection.takeIds.length || selection.takeIds.length !== selection.gains.length || new Set(selection.takeIds).size !== selection.takeIds.length
       || selection.gains.some(gain => !validGain(gain)) || selection.takeIds.some(id => !song.takes.some(t => t.id === id && t.voiceId === selection.voiceId && t.groupId === selection.groupId))) throw new Error('Invalid executable take selection.');
     if (selection.window.kind === 'sustain' && (selection.takeIds.length !== 1 || song.playback.some(cue => cue.selectionId === selection.id)
       || song.cues.some(cue => cue.selectionId === selection.id && (cue.kind !== 'play' || !['held', 'gated'].includes(cue.playbackMode))))) throw new Error('Invalid automatic sustain selection.');
+    if (selection.window.kind === 'sustain' && selection.window.knobExpression
+      && !song.cues.some(cue => cue.selectionId === selection.id && cue.kind === 'play' && cue.playbackMode === 'gated')) {
+      throw new Error('Knob expression requires a gated sustain cue.');
+    }
     if (selection.window.kind === 'prefix') {
       const take = song.takes.find(take => take.id === selection.takeIds[0]);
       const end = selection.window.endCount;
@@ -539,12 +594,16 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       ) throw new Error('Invalid executable intro and repeat range.');
     }
     if (selection.window.kind === 'slice') {
-      const take = song.takes.find(take => take.id === selection.takeIds[0]);
       const { beginCount, endCount, loopCounts } = selection.window;
-      if (selection.takeIds.length !== 1 || !take?.captureEnd || !take.loopEnd || beginCount < 0 || endCount <= beginCount || loopCounts < endCount - beginCount
+      const members = selection.takeIds.map(id => song.takes.find(take => take.id === id));
+      const anchor = members[0]?.phraseAnchorTakeId;
+      const ready = anchor !== undefined && readyLayerAnchors.has(anchor);
+      if ((ready ? loopCounts !== endCount - beginCount || [beginCount, endCount].some(value => !Number.isInteger(value / beats)) : members.length !== 1)
+        || beginCount < 0 || endCount <= beginCount || loopCounts < endCount - beginCount
         || [beginCount, endCount, loopCounts].some(value => !Number.isInteger(value * 960))
-        || endCount > pointCount(take.captureEnd, beats) - pointCount(take.begin, beats)
-        || beginCount + loopCounts > pointCount(take.loopEnd, beats) - pointCount(take.begin, beats)) throw new Error('Invalid executable capture slice.');
+        || members.some(take => !take?.captureEnd || !take.loopEnd || take.phraseAnchorTakeId !== anchor
+          || endCount > pointCount(take.captureEnd, beats) - pointCount(take.begin, beats)
+          || beginCount + loopCounts > pointCount(take.loopEnd, beats) - pointCount(take.begin, beats))) throw new Error('Invalid executable capture slice.');
     }
   }
   for (const cue of song.cues) {
@@ -589,8 +648,8 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       || !(take.periodCounts !== undefined ? take.periodCounts > 0 && Number.isInteger(take.periodCounts * 960) && Math.abs(pointCount(take.loopEnd, beats) - pointCount(take.begin, beats) - take.periodCounts) < 1e-8 : samePoint(take.loopEnd, commit.captureTail === 'silence-to-bar-end' ? { bar: take.captureEnd.bar + 1, beat: 0 } : take.captureEnd))
       || !song.selections.some(selection => selection.id === commit.selectionId && selection.takeIds.includes(take.id)
         && (selection.window.kind === 'full' || selection.window.kind === 'intro-loop' || selection.window.kind === 'slice'
-          && selection.window.endCount === capturedCounts
-          && selection.window.beginCount === selection.window.endCount - beats && selection.window.loopCounts === beats))) {
+          && (readyLayerAnchors.has(take.phraseAnchorTakeId) || selection.window.endCount === capturedCounts
+            && selection.window.beginCount === selection.window.endCount - beats && selection.window.loopCounts === beats)))) {
       throw new Error('Invalid executable capture graph.');
     }
   }
@@ -611,6 +670,13 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     if (song.noteBanks.reduce((count, bank) => count + bank.notes.length, 0) > PF.MAX_EVENTS)
       throw new Error('Manual note count exceeds the executable limit.');
     for (const bank of song.noteBanks) {
+      if (bank.onPress) {
+        const { slot, after } = bank.onPress;
+        if (!authoredCapture?.requiredBeforeStart || !authoredCapture.slots.includes(slot)
+          || (after && (after.buttonId === bank.buttonId || !authoredCapture.slots.includes(after.slot)
+            || !song.noteBanks.some(other => other.buttonId === after.buttonId && other.onPress))))
+          throw new Error('Invalid pad-triggered note assignment.');
+      }
       if (buttons.has(bank.buttonId) || bank.toleranceMs < 0 || bank.toleranceMs > 100 || !bank.notes.length) throw new Error('Invalid manual note bank.');
       buttons.add(bank.buttonId);
       if (bank.capture) {
@@ -634,10 +700,17 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
   }
   if (song.externalSamples) {
     const slots = new Set<number>();
+    let windowCount = 0;
     for (const sample of song.externalSamples) {
       if (!Number.isInteger(sample.slot) || sample.slot < 0 || sample.slot > 63 || slots.has(sample.slot)
-        || !sample.voiceId.trim() || !validPoint(sample.begin, false) || !validPoint(sample.end, true)
-        || pointCount(sample.end, beats) <= pointCount(sample.begin, beats)) throw new Error('Invalid external sample chart binding.');
+        || !sample.voiceId.trim()) throw new Error('Invalid external sample chart binding.');
+      let previousEnd = -1;
+      for (const window of [sample, ...sample.additionalWindows ?? []]) {
+        const begin = pointCount(window.begin, beats), end = pointCount(window.end, beats);
+        if (++windowCount > PF.MAX_EVENTS || !validPoint(window.begin, false) || !validPoint(window.end, true)
+          || begin < previousEnd || end <= begin) throw new Error('Invalid external sample chart window.');
+        previousEnd = end;
+      }
       if (song.noteBanks?.some(bank => bank.notes.some(note => note.slot === sample.slot))) throw new Error('External sample and note bank cannot own the same slot.');
       if (sample.asset) decodeExternalSampleWav(sample.asset);
       slots.add(sample.slot);
@@ -650,7 +723,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
   if (song.cues.some(cue => cue.selectionId !== null && !selectionReady(cue.selectionId, cueBoundary(cue)))
     || song.playback.some(playback => !selectionReady(playback.selectionId, { bar: playback.bar, beat: 0 }))) throw new Error('An executable selection cannot precede its captures.');
   const followed = new Set<string>();
-  if ((song.followTracks?.reduce((total, track) => total + track.events.length, 0) ?? 0) > PF.MAX_EVENTS)
+  if ([...song.followTracks ?? [], ...song.loopFollowTracks ?? [], ...song.rhythmFollowTracks ?? []].reduce((total, track) => total + track.events.length, 0) > PF.MAX_EVENTS)
     throw new Error('Too many compiled follow events.');
   for (const track of song.followTracks ?? []) {
     const markers = (song.authoredCues ?? []).filter(cell => cell.buttonId === track.buttonId)
@@ -670,13 +743,56 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       || markers.some(({ action, at }) => action.operation === 'p' && (!at || !track.events.some(event => event.selectionId && samePoint(at, event.at)))))
       throw new Error('Invalid compiled follow track.');
     followed.add(track.voiceId);
-    if (track.events.some(({ at, selectionId }, index) => {
-      if (!validPoint(at, false) || (index > 0 && pointCount(at, beats) <= pointCount(track.events[index - 1].at, beats))) return true;
+    if (track.events.some(({ at, selectionId, lowPass }, index) => {
+      if (lowPass || !validPoint(at, false) || (index > 0 && pointCount(at, beats) <= pointCount(track.events[index - 1].at, beats))) return true;
       if (selectionId === null) return false;
       const slice = song.selections.find(candidate => candidate.id === selectionId);
       return at.beat !== seam || slice?.voiceId !== track.voiceId || slice.window.kind !== 'slice'
         || slice.takeIds.length !== 1 || slice.takeIds[0] !== captures[0].id || !selectionReady(selectionId, at);
     })) throw new Error('Invalid compiled follow event.');
+  }
+  for (const track of song.loopFollowTracks ?? []) {
+    const { column, row } = coordinate(track.source.a1);
+    if (song.notationVersion !== 'terse-v2' || followed.has(track.voiceId) || !sourceValid(track.source)
+      || track.source.text.trim() !== 'follow' || column > song.chart.leadInColumn
+      || (column === song.chart.leadInColumn && song.chart.leadInCues[track.buttonId] !== 'follow')
+      || song.playback.some(event => event.voiceId === track.voiceId)
+      || !song.voices.some(voice => voice.id === track.voiceId && voice.buttonId === track.buttonId)
+      || !song.cues.some(cue => cue.voiceId === track.voiceId && cue.kind === 'arm' && coordinate(cue.source.a1).row === row)
+      || !track.events[0]?.selectionId) throw new Error('Invalid compiled loop follow track.');
+    followed.add(track.voiceId);
+    if (track.events.some(({ at, selectionId, lowPass }, index) => {
+      const previous = track.events[index - 1];
+      if (!validPoint(at, false) || at.beat !== 0 || (lowPass && selectionId === null) || (previous
+        && (previous.at.bar >= at.bar || (previous.selectionId === selectionId && previous.lowPass === lowPass)))) return true;
+      if (selectionId === null) return false;
+      const selection = song.selections.find(candidate => candidate.id === selectionId);
+      const take = song.takes.find(take => take.id === selection?.takeIds[0]);
+      const commit = song.cues.find(cue => cue.id === take?.commitCueId);
+      return !take || !selection || selection.voiceId !== track.voiceId || selection.takeIds.length !== 1
+        || preparedTakeIds.has(take.id) || commit?.selectionId !== selectionId || commit.playbackMode !== 'loop'
+        || !loopFollowBody(take, selection.window, beats) || !selectionReady(selectionId, at);
+    }) || loopFollowConflict(track, song.cues)) throw new Error('Invalid compiled loop follow event.');
+  }
+  for (const track of song.rhythmFollowTracks ?? []) {
+    const { row, column } = coordinate(track.source.a1);
+    const captures = song.takes.filter(take => take.voiceId === track.voiceId);
+    const [take] = captures;
+    const commit = song.cues.find(cue => cue.id === take?.commitCueId);
+    if (song.notationVersion !== 'terse-v2' || followed.has(track.voiceId) || !sourceValid(track.source)
+      || track.source.text.trim() !== 'follow' || column !== song.chart.leadInColumn || song.chart.leadInCues[track.buttonId] !== 'follow'
+      || !song.voices.some(voice => voice.id === track.voiceId && voice.buttonId === track.buttonId)
+      || song.playback.some(event => event.voiceId === track.voiceId) || captures.length !== 1 || !take
+      || preparedTakeIds.has(take.id) || commit?.launchPolicy !== 'store' || !track.events.length
+      || !song.cues.some(cue => cue.voiceId === track.voiceId && cue.kind === 'arm' && coordinate(cue.source.a1).row === row))
+      throw new Error('Invalid compiled rhythm follow track.');
+    followed.add(track.voiceId);
+    const selectionId = track.events[0].selectionId;
+    const hit = song.selections.find(selection => selection.id === selectionId);
+    if (!hit || hit.voiceId !== track.voiceId || hit.takeIds.length !== 1 || hit.takeIds[0] !== take.id || hit.window.kind !== 'slice'
+      || track.events.some((event, index) => event.selectionId !== selectionId || event.lowPass || !validPoint(event.at, false)
+        || !selectionReady(hit.id, event.at) || index > 0 && pointCount(event.at, beats) <= pointCount(track.events[index - 1].at, beats)))
+      throw new Error('Invalid compiled rhythm follow event.');
   }
   if (overlappingCaptures(song.takes.filter(take => !preparedTakeIds.has(take.id)), beats).length) throw new Error('Executable recording intervals must not overlap. Future arming may overlap an earlier recording.');
   const edges = resolveEdgeCues(song, message => { throw new Error(message); });
@@ -768,6 +884,28 @@ function parseKnobCue(text: string, beats: number) {
 }
 function normalizedPhrase(text: string): string { return text.trim().replace(/'/g, '').replace(/\s+/g, ' '); }
 
+function loopFollowBody(take: CompiledTake, window: typeof SelectionWindowSchema.Type, beats: number) {
+  if (!take.sourceName || take.retention !== 'variant' || take.phraseAnchorTakeId !== take.id
+    || !take.captureEnd || !take.loopEnd) return;
+  if (window.kind === 'full' && take.begin.beat === 0 && take.loopEnd.beat === 0 && take.captureEnd.bar > take.begin.bar)
+    return { first: take.begin.bar, end: take.captureEnd.bar };
+  if (window.kind !== 'intro-loop' || (take.begin.beat !== 0 && !window.overlapFinalEighth)) return;
+  const first = take.begin.bar + Number(Boolean(window.overlapFinalEighth)) + window.repeatBeginCount / beats;
+  const end = first + (window.endCount - window.repeatBeginCount) / beats;
+  if (Number.isInteger(first) && Number.isInteger(end) && end > first && end <= take.captureEnd.bar) return { first, end };
+}
+
+function loopFollowConflict(track: typeof FollowTrackSchema.Type, cues: readonly CompiledCue[]) {
+  return cues.find(cue => {
+    if (cue.voiceId !== track.voiceId || cue.kind === 'arm'
+      || (cue.kind === 'commit' || cue.kind === 'commit-arm') && cue.launchPolicy === 'store') return false;
+    const boundary = cueBoundary(cue);
+    const selectionId = track.events.findLast(event => event.at.bar <= boundary.bar)?.selectionId ?? null;
+    if (cue.kind === 'stop') return selectionId !== null && (cue.selectionId === null || cue.selectionId === selectionId);
+    return cue.selectionId !== selectionId || cue.playbackMode !== 'loop';
+  });
+}
+
 export async function compileSheetsSong(sourceInput: unknown, mappingInput: unknown): Promise<CompiledSong> {
   const source = Schema.decodeUnknownSync(SongSourceSchema)(sourceInput);
   const mapping = decodeSongMapping(mappingInput);
@@ -793,16 +931,17 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       if (binding.default) defaults.add(binding.buttonId);
     }
   }
-  if (mapping.controls.length < 1 || mapping.controls.length > 4 || new Set(mapping.controls.map(c => c.buttonId)).size !== mapping.controls.length || new Set(mapping.controls.map(c => c.voiceId)).size !== mapping.controls.length) issue('bindings', 'Map one through four distinct input buttons to distinct source voices.', ref(1, 1));
+  if (mapping.controls.length > 4 || new Set(mapping.controls.map(c => c.buttonId)).size !== mapping.controls.length || new Set(mapping.controls.map(c => c.voiceId)).size !== mapping.controls.length) issue('bindings', 'Map up to four distinct input buttons to distinct source voices.', ref(1, 1));
   if (new Set(mapping.overrides.map(o => o.a1)).size !== mapping.overrides.length) issue('duplicate-override', 'Each source cell can have only one explicit override.', ref(1, 1));
   if (new Set(mapping.capturePolicies.map(p => p.voiceId)).size !== mapping.capturePolicies.length) issue('duplicate-capture-policy', 'Each voice can have only one capture retention policy.', ref(1, 1));
   if (mapping.cueWindow === null) issue('cue-window', 'Specify the approved early/late cue window before loading this song.', ref(mapping.barRow, 1));
   else if ([mapping.cueWindow.earlyMs, mapping.cueWindow.lateMs].some(value => value < 0 || value > 100)) issue('cue-window', 'Cue windows must be finite milliseconds from 0 through 100; equal-distance ties reject.', ref(mapping.barRow, 1));
   const titleCell = coordinate(mapping.titleCell), bpmCell = coordinate(mapping.bpmCell);
   const title = at(source.values, titleCell.row, titleCell.column).trim();
-  const bpm = Number(at(source.values, bpmCell.row, bpmCell.column));
+  const writtenBpm = Number(at(source.values, bpmCell.row, bpmCell.column));
+  const bpm = mapping.bpmUnit === 'quarter' ? writtenBpm * mapping.meter.denominator / 4 : writtenBpm;
   if (!title) issue('title', 'The title cell is empty.', ref(titleCell.row, titleCell.column));
-  if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) issue('bpm', 'The initial reference BPM must be 40..240.', ref(bpmCell.row, bpmCell.column));
+  if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) issue('bpm', 'The initial reference tempo must be 40..240 BPM in chart counts.', ref(bpmCell.row, bpmCell.column));
   const columns = new Map<number, number>();
   const barRow = source.values[mapping.barRow - 1] ?? [];
   const prelude = mapping.prelude ?? [];
@@ -831,10 +970,10 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const address = coordinate('stopAllCell' in mapping.tail ? mapping.tail.stopAllCell : mapping.tail.barCell);
     const location = ref(address.row, address.column);
     if ((stopAllCell ? location.text.trim() !== '1x(all)' || !/^big red button$/i.test(at(source.values, address.row, 1).trim()) : address.row !== mapping.barRow)
-      || barRow[address.column - 1]?.trim() !== 'Tail' || barRow.filter(label => label.trim() === 'Tail').length !== 1
+      || barRow[address.column - 1]?.trim() !== 'Tail' || (stopAllCell && barRow.filter(label => label.trim() === 'Tail').length !== 1)
       || address.column <= Math.max(...columns.values()) || numberedFinalBar >= 4096) {
       if (stopAllCell) issue('tail-stop', 'Bind the Big red button cell containing 1x(all) in the single Tail column after the numbered chart.', location);
-      else issue('tail-binding', 'Identify the single Tail column after the numbered chart using its bar cell.', location);
+      else issue('tail-binding', 'Identify the playable Tail column after the numbered chart using its bar cell.', location);
     } else {
       tailBar = numberedFinalBar + 1;
       if (stopAllCell) tail = { bar: tailBar, source: location };
@@ -978,13 +1117,30 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       })) {
       issue('tuned-note-binding', 'Declare distinct mapped buttons, valid capture slots in scale order, unique rhythm assignments, and a tap window of 0 to 100 ms.', ref(1, 1));
     } else {
-      for (const binding of tunedNotes.bindings) noteBanks.push({ buttonId: binding.buttonId, toleranceMs: tunedNotes.toleranceMs, notes: [] });
+      for (const binding of tunedNotes.bindings) {
+        const onPress = tunedNotes.onPress?.find(rule => rule.buttonId === binding.buttonId);
+        noteBanks.push({ buttonId: binding.buttonId, toleranceMs: tunedNotes.toleranceMs, notes: [],
+          ...(onPress ? { onPress: { slot: onPress.slot, ...(onPress.after ? { after: onPress.after } : {}) } } : {}) });
+      }
     }
   }
   type StagedFollow = { beat: number; restarts: number[]; stop?: typeof PointSchema.Type };
   const stagedFollow = new Map<string, StagedFollow>();
-  for (const { buttonId, voiceId, cueRow, follow } of mapping.controls) {
+  const stagedLoopFollow = new Map<string, typeof SourceRefSchema.Type>();
+  for (const { buttonId, voiceId, cueRow, follow, rhythmFollow } of mapping.controls) {
+    const loopDirectives = (source.values[cueRow - 1] ?? []).flatMap((text, index) =>
+      text.trim() === 'follow' ? [ref(cueRow, index + 1)] : []);
+    if (loopDirectives.length) {
+      const [loopDirective] = loopDirectives;
+      const { column } = coordinate(loopDirective.a1);
+      if (loopDirectives.length > 1 || follow || mapping.notationVersion !== 'terse-v2'
+        || column > mapping.leadInColumn || (column !== mapping.leadInColumn && barRow[column - 1]?.trim() !== 'Lead-in'))
+        issue('loop-follow-directive', 'Write one bare follow in a Lead-in cell of a terse loop cue row.', loopDirectives[1] ?? loopDirective);
+      else stagedLoopFollow.set(buttonId, loopDirective);
+    }
     const directive = ref(cueRow, mapping.leadInColumn);
+    if (rhythmFollow && (directive.text.trim() !== 'follow' || follow))
+      issue('rhythm-follow-directive', 'Write bare follow in the lead-in for a rhythm-follow control.', directive);
     const beat = followBeat(directive.text, mapping.meter.numerator);
     if (follow && (mapping.notationVersion !== 'terse-v2' || beat === null))
       issue('follow-directive', 'Use follow(count) in the lead-in for this mapped arrangement row.', directive);
@@ -994,7 +1150,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const binding = tunedNotes?.bindings.find(binding => binding.buttonId === buttonId);
     for (const [bar, column] of [[0, mapping.leadInColumn], ...chronological]) {
       const location = ref(cueRow, column), text = location.text.trim();
-      if (!text || (bar === 0 && track)) continue;
+      if (!text || (bar === 0 && (track || (text === 'follow' && stagedLoopFollow.has(buttonId))))) continue;
       if (bar === 0 && mapping.notationVersion === 'terse-v2') {
         const spec = parsePreflightCue(text, mapping.meter.numerator);
         if (spec) { stagedPreparation.push({ buttonId, voiceId, source: location, spec }); continue; }
@@ -1069,7 +1225,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       cues.push({ id, bar, buttonId, voiceId, kind: action.kind,
         cueBeat: action.cueBeat, execution: action.execution, captureTail: action.captureTail, tempoBeatHint: action.tempoBeatHint,
         captureReplacement: mapping.sourceBindings?.find(binding => binding.buttonId === buttonId && (action.authored?.sourceName ? binding.sourceName === action.authored.sourceName : binding.default))?.captureReplacement ?? false,
-        launchPolicy: action.authored?.operation === 'cx' || (track && action.authored?.operation === 'c') ? 'store' : 'autoplay',
+        launchPolicy: action.authored?.operation === 'cx' || ((track || rhythmFollow) && action.authored?.operation === 'c') ? 'store' : 'autoplay',
         playbackMode: action.authored?.operation === 'h' ? 'held' : action.authored?.operation === 'g' ? 'gated' : action.authored?.operation === 'po' ? 'quantized-one-shot' : (mapping.sourceBindings?.find(binding => binding.buttonId === buttonId && (action.authored?.sourceName ? binding.sourceName === action.authored.sourceName : binding.default))?.playbackMode ?? mapping.controls.find(control => control.buttonId === buttonId)?.playbackMode ?? 'loop'),
         sourceName: action.authored?.sourceName ?? null,
         groupId: action.authored?.group === undefined ? null : `${location.a1}/group-${action.authored.group}`,
@@ -1081,6 +1237,14 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   }
   const playableNoteBanks = noteBanks.filter(bank => bank.notes.length)
     .map((bank, index) => index === 0 && noteCapture ? { ...bank, capture: noteCapture } : bank);
+  const pressRules = tunedNotes?.onPress ?? [];
+  const pressButtons = new Set(pressRules.map(rule => rule.buttonId));
+  if (pressButtons.size !== pressRules.length || pressRules.some(rule =>
+    !noteCapture?.requiredBeforeStart || !noteCapture.slots.includes(rule.slot)
+    || !playableNoteBanks.some(bank => bank.buttonId === rule.buttonId)
+    || (rule.after && (rule.after.buttonId === rule.buttonId || !noteCapture.slots.includes(rule.after.slot)
+      || !pressButtons.has(rule.after.buttonId)))))
+    issue('tuned-note-press', 'Assign each press-driven pad once, using captured slots and a distinct press-driven predecessor.', ref(1, 1));
   if (playableNoteBanks.reduce((count, bank) => count + bank.notes.length, 0) > PF.MAX_EVENTS)
     issue('tuned-note-limit', `This song exceeds the native limit of ${PF.MAX_EVENTS} manual note events.`, ref(1, 1));
   for (const override of mapping.overrides) if (!usedOverrides.has(override.a1)) issue('unused-override', 'The override does not identify a nonempty control cell inside the compiled range.', { sheetId: source.sheetId, a1: override.a1, text: '', note: '' });
@@ -1105,12 +1269,21 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     issue('knob-cue-binding', 'Only one knob cue can occupy a given chart position.', ref(mapping.barRow, 1));
   const mappedRows = new Set(mapping.controls.map(c => c.cueRow));
   if (mapping.rotationRule) mappedRows.add(mapping.rotationRule.row);
-  for (const row of mapping.notationVersion === 'dyc-v1' ? [17, 22, 23, 24] : source.values.flatMap((cells, index) => /^(knob|big red button|pedal|phone|L1|L2|R1|R2)$/i.test(cells[0]?.trim() ?? '') ? [index + 1] : [])) {
+  const padRows = source.values.flatMap((cells, index) => /^[LR][12]$/i.test(cells[0]?.trim() ?? '') ? [index + 1] : []);
+  const otherRows = mapping.notationVersion === 'dyc-v1' ? [17, 22, 23, 24]
+    : source.values.flatMap((cells, index) => /^(knob|big red button|pedal|phone)$/i.test(cells[0]?.trim() ?? '') ? [index + 1] : []);
+  for (const row of new Set([...padRows, ...otherRows])) {
     if (mappedRows.has(row)) continue;
-    const nonempty = [[0, mapping.leadInColumn], ...columns].filter(([, c]) => { const cell = ref(row, c); return cell.text.trim() && !boundKnobCells.has(cell.a1) && cell.a1 !== tail?.source.a1; });
-    if (!nonempty.length) continue;
-    const deferred = mapping.deferredRows.find(d => d.row === row);
-    for (const [, column] of nonempty) issue(deferred ? 'deferred-control' : 'unbound-control', deferred?.reason ?? 'This control row needs an explicit executable binding or operator-approved deferral.', ref(row, column), deferred ? 'info' : 'error', row === 17 ? 'Filters / Video / Performance Engine' : 'Performance Engine');
+    const unboundPad = padRows.includes(row);
+    const candidates = unboundPad ? (source.values[row - 1] ?? []).slice(1).map((_, index) => index + 2) : [...mappedColumns];
+    const deferred = unboundPad ? undefined : mapping.deferredRows.find(d => d.row === row);
+    for (const column of candidates) {
+      const cell = ref(row, column);
+      if (!cell.text.trim() || boundKnobCells.has(cell.a1) || cell.a1 === tail?.source.a1) continue;
+      issue(deferred ? 'deferred-control' : 'unbound-control',
+        deferred?.reason ?? (unboundPad ? 'This pad cue needs an explicit executable binding.' : 'This control row needs an explicit executable binding or operator-approved deferral.'),
+        cell, deferred ? 'info' : 'error', row === 17 ? 'Filters / Video / Performance Engine' : 'Performance Engine');
+    }
   }
   const takes: CompiledTake[] = [];
   for (const control of mapping.controls) {
@@ -1199,6 +1372,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   }
   const assigned = new Set<string>();
   const groupIds = new Set<string>();
+  const readyLayerAnchorIds = new Set<string>();
   const takeSource = (take: CompiledTake) => cues.find(cue => cue.id === take.armCueId)?.source ?? ref(mapping.barRow, 1);
   for (const group of mapping.layerGroups) {
     const fallback = group.armCells[0] ? coordinate(group.armCells[0]) : { row: mapping.barRow, column: 1 };
@@ -1210,19 +1384,39 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const members = group.armCells.map(cell => takes.find(take => take.voiceId === group.voiceId && takeSource(take).a1 === cell));
     const anchor = members[0];
     if (!anchor || members.some(take => !take)) { issue('layer-group', 'Every declared layer-group arm cell must identify a capture in this voice.', location); continue; }
-    const period = loopCounts(anchor, mapping.meter.numerator);
+    const beats = mapping.meter.numerator;
+    const period = loopCounts(anchor, beats);
+    const ready = group.availability === 'ready';
+    const control = mapping.controls.find(control => control.voiceId === group.voiceId);
+    if (ready) readyLayerAnchorIds.add(anchor.id);
+    const phraseOf = (take: CompiledTake) => {
+      if (!ready || !control) return take.phrase;
+      const bars = completeCapturedBars(take, beats, true);
+      const start = take.begin.bar + Number(take.begin.beat !== 0);
+      const cells = Array.from({ length: bars }, (_, offset) => {
+        const column = columns.get(start + offset);
+        return column ? normalizedPhrase(at(source.values, control.arrangementRow, column)) : '';
+      });
+      const markers = cells.map(cell => /^\/[1-9]\d*\//.exec(cell)?.[0]);
+      return (markers.every(Boolean) ? markers : cells).join('|');
+    };
+    const anchorPhrase = phraseOf(anchor);
     for (const take of members) {
       if (!take) continue;
       if (assigned.has(take.id) || take.retention !== 'layer') { issue('layer-group', 'Each layered capture belongs to exactly one declared layer group.', takeSource(take)); continue; }
       assigned.add(take.id);
-      const actual = loopCounts(take, mapping.meter.numerator);
-      if (take.phrase !== anchor.phrase || actual !== period || !period) {
-        issue('doubling-invariant', `Group ${group.id} expects phrase ${JSON.stringify(anchor.phrase)} and ${period ?? '?'} counted beats from ${takeSource(anchor).a1}; ${takeSource(take).a1} supplies ${JSON.stringify(take.phrase)} and ${actual ?? '?'}. No source or period was resized.`, takeSource(take));
-      } else if (pointCount(take.begin, mapping.meter.numerator) < pointCount(anchor.begin, mapping.meter.numerator)
-        || Math.round((pointCount(take.begin, mapping.meter.numerator) - pointCount(anchor.begin, mapping.meter.numerator)) * 960) % Math.round(period * 960) !== 0) {
+      const actual = loopCounts(take, beats);
+      const phrase = phraseOf(take);
+      const began = pointCount(take.begin, beats) - pointCount(anchor.begin, beats);
+      if (ready && (!completeCapturedBars(take, beats, true) || !take.captureEnd || !take.loopEnd
+        || !samePoint(take.captureEnd, take.loopEnd))) {
+        issue('layer-group', 'Ready layers require complete recorded bars between matching barline or pickup seams.', takeSource(take));
+      } else if (phrase !== anchorPhrase || actual !== period || !period) {
+        issue('doubling-invariant', `Group ${group.id} expects phrase ${JSON.stringify(anchorPhrase)} and ${period ?? '?'} counted beats from ${takeSource(anchor).a1}; ${takeSource(take).a1} supplies ${JSON.stringify(phrase)} and ${actual ?? '?'}. No source or period was resized.`, takeSource(take));
+      } else if (began < 0 || Math.round(began * 960) % Math.round(period * 960) !== 0) {
         issue('doubling-phase', 'Layer capture must begin at the declared phrase origin modulo its period.', takeSource(take));
       }
-      takes[takes.findIndex(candidate => candidate.id === take.id)] = { ...take, groupId: group.id, phraseAnchorTakeId: anchor.id };
+      takes[takes.findIndex(candidate => candidate.id === take.id)] = { ...take, phrase, groupId: group.id, phraseAnchorTakeId: anchor.id };
     }
   }
   for (const take of takes) if (take.retention === 'layer' && !assigned.has(take.id)) issue('layer-group', 'Declare the source arm cells and identity of this doubling group.', takeSource(take));
@@ -1230,12 +1424,18 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   const selectionPhrases = new Map<string, string>();
   for (const take of takes) {
     if (!take.captureEnd || !take.loopEnd || !take.groupId || take.retention === 'unresolved' || take.gain === null) continue;
-    const existing = take.retention === 'layer' ? selections.filter(s => s.groupId === take.groupId && s.voiceId === take.voiceId).at(-1) : undefined;
+    const ready = readyLayerAnchorIds.has(take.phraseAnchorTakeId);
+    const existing = take.retention === 'layer' ? selections.filter(s => s.groupId === take.groupId && s.voiceId === take.voiceId
+      && (!ready || s.window.kind === 'full')).at(-1) : undefined;
     const commitIndex = cues.findIndex(c => c.id === take.commitCueId);
     const commit = cues[commitIndex];
     const repeatBars = repeatBarsByCue.get(take.commitCueId ?? '');
     let window: CompiledSong['selections'][number]['window'] = { kind: 'full' };
-    if (repeatBars) {
+    const readyWindow = ready && repeatBars && commit.playbackMode === 'loop'
+      ? readyLayerRepeatWindow(take, repeatBars, mapping.meter.numerator) : undefined;
+    if (ready && repeatBars && !readyWindow) {
+      issue('repeat-range', 'Ready layers require a common loop slice within the recorded bars.', commit.source);
+    } else if (repeatBars && !ready) {
       const beats = mapping.meter.numerator;
       const endCount = repeatBars.last * beats;
       const singleTake = !takes.some(other => other.id !== take.id && other.groupId === take.groupId);
@@ -1246,12 +1446,13 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       } else window = { kind: 'intro-loop', repeatBeginCount: (repeatBars.first - 1) * beats, endCount,
         ...(repeatBars.overlapFinalEighth ? { overlapFinalEighth: true } : {}) };
     }
-    selections.push({ id: `${take.voiceId}/selection-${selections.filter(s => s.voiceId === take.voiceId).length + 1}`, voiceId: take.voiceId,
+    const fullSelection = { id: `${take.voiceId}/selection-${selections.filter(s => s.voiceId === take.voiceId).length + 1}`, voiceId: take.voiceId,
       groupId: take.groupId,
-      takeIds: [...existing?.takeIds ?? [], take.id], gains: [...existing?.gains ?? [], take.gain], window });
+      takeIds: [...existing?.takeIds ?? [], take.id], gains: [...existing?.gains ?? [], take.gain], window };
+    selections.push(fullSelection);
+    selectionPhrases.set(fullSelection.id, take.phrase);
+    if (readyWindow) selections.push({ ...fullSelection, id: `${fullSelection.id}/commit-slice`, window: readyWindow });
     if (commitIndex >= 0) cues[commitIndex] = { ...cues[commitIndex], selectionId: selections.at(-1)?.id ?? null };
-    const fullSelection = selections.at(-1);
-    if (fullSelection) selectionPhrases.set(fullSelection.id, take.phrase);
     const commitText = cues[commitIndex]?.source.text.trim();
     const storeSlices = commitText === 'cxb' && mapping.variantRules.some(rule => rule.voiceId === take.voiceId && rule.sampledOnly);
     if (commitText === 'clb' || storeSlices) {
@@ -1364,10 +1565,11 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const phrases = playbackPhrasesByCue.get(cue.id);
     if (phrases) {
       const parent = previous && selections.find(selection => selection.takeIds.includes(previous.id));
-      const window = previous && capturePhraseWindow(previous, phrases, mapping.meter.numerator);
-      if (playbackMode !== 'loop' || !previous || parent?.takeIds.length !== 1 || !window) {
+      const ready = previous !== undefined && readyLayerAnchorIds.has(previous.phraseAnchorTakeId);
+      const window = previous && capturePhraseWindow(previous, phrases, mapping.meter.numerator, ready);
+      if (playbackMode !== 'loop' || !previous || !parent || !ready && parent.takeIds.length !== 1 || !window) {
         const sourceCell = previous ? takeSource(previous).a1 : 'this voice';
-        issue('playback-phrases', `Select consecutive, numbered phrases from one committed loop with whole captured bars. Check the voice markers inside the take armed at ${sourceCell}.`, cue.source);
+        issue('playback-phrases', `Select consecutive, numbered phrases with whole captured bars. Check the voice markers inside the take armed at ${sourceCell}.`, cue.source);
         continue;
       }
       const id = `${parent.id}/phrases-${phrases.first}-${phrases.last}`;
@@ -1390,7 +1592,13 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
         const selection = selections.find(selection => selection.id === selectionId);
         if (selection) {
           const id = `${selection.id}/held`;
-          if (!selections.some(selection => selection.id === id)) selections.push({ ...selection, id, window: 'kind' in binding.sustain ? { kind: 'sustain' } : { kind: 'slice', ...binding.sustain } });
+          const sustain = binding.sustain;
+          const knobExpression = 'kind' in sustain ? sustain.knobExpression : undefined;
+          if (!selections.some(selection => selection.id === id)) {
+            selections.push({ ...selection, id, window: 'kind' in sustain
+              ? { kind: 'sustain', ...(knobExpression ? { knobExpression } : {}) }
+              : { kind: 'slice', ...sustain } });
+          }
           selectionId = id;
         }
       }
@@ -1438,7 +1646,114 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     });
     followTracks.push({ buttonId: control.buttonId, voiceId: control.voiceId, source, events });
   }
-  if (followTracks.reduce((total, track) => total + track.events.length, 0) > PF.MAX_EVENTS)
+  const loopFollowTracks: NonNullable<CompiledSong['loopFollowTracks']> = [];
+  for (const control of mapping.controls) {
+    const { buttonId, voiceId, arrangementRow } = control;
+    const directive = stagedLoopFollow.get(buttonId);
+    if (!directive || control.rhythmFollow) continue;
+    if (control.playbackMode !== 'loop' || mapping.variantRules.some(rule => rule.voiceId === voiceId)) {
+      issue('loop-follow-mode', 'Bare follow needs a loop control without another automatic playback rule.', directive);
+      continue;
+    }
+    const variants = new Map<string, { take: CompiledTake; selectionId: string }>();
+    for (const take of takes.filter(take => take.voiceId === voiceId)) {
+      if (!take.captureEnd) continue;
+      const commit = cues.find(cue => cue.id === take.commitCueId);
+      const selection = selections.find(selection => selection.id === commit?.selectionId);
+      const body = selection && loopFollowBody(take, selection.window, mapping.meter.numerator);
+      if (!commit || commit.playbackMode !== 'loop' || !selection || selection.takeIds.length !== 1 || !body || preparedTakeIds.has(take.id)) {
+        issue('loop-follow-capture', 'Use a named retained loop with a whole-bar body for bare follow.', commit?.source ?? directive);
+        continue;
+      }
+      const marks = new Set<string>();
+      for (let bar = body.first; bar < body.end; bar++) marks.add(normalizedPhrase(at(source.values, arrangementRow, columns.get(bar) ?? 0)));
+      const [mark] = marks;
+      const captureCell = ref(arrangementRow, columns.get(body.first) ?? mapping.leadInColumn);
+      if (marks.size !== 1 || !mark || /\s/.test(mark)) {
+        issue('loop-follow-mark', 'Write the same single voice mark throughout the recorded loop body.', captureCell);
+        continue;
+      }
+      if (variants.has(mark)) {
+        issue('loop-follow-mark', `Voice mark ${JSON.stringify(mark)} must identify one recorded loop.`, captureCell);
+        continue;
+      }
+      variants.set(mark, { take, selectionId: selection.id });
+    }
+    const events: typeof FollowTrackSchema.Type.events = [];
+    const filters = new Map(control.filteredMarks?.map(({ mark, sourceMark }) => [mark, sourceMark]));
+    if (filters.size !== (control.filteredMarks?.length ?? 0) || [...filters].some(([mark, sourceMark]) =>
+      !/^[^\s']+$/.test(mark) || variants.has(mark) || !variants.has(sourceMark))) {
+      issue('loop-follow-filter', 'Each filtered mark must uniquely refer to a recorded loop mark.', directive);
+      continue;
+    }
+    let previous: typeof events[number] | undefined;
+    for (const [bar, column] of chronological) {
+      const location = ref(arrangementRow, column);
+      const mark = location.text.trim();
+      let selectionId: string | null = null;
+      const sourceMark = filters.get(normalizedPhrase(mark));
+      if (sourceMark || mark.includes("'")) {
+        const variant = sourceMark ? variants.get(sourceMark) : /^[^\s']+'$/.test(mark) ? variants.get(normalizedPhrase(mark)) : undefined;
+        if (!variant?.take.captureEnd || pointCount(variant.take.captureEnd, mapping.meter.numerator) > pointCount({ bar, beat: 0 }, mapping.meter.numerator)) {
+          issue('loop-follow-variant', 'This sampled voice mark needs one matching loop committed by the downbeat.', location);
+          continue;
+        }
+        selectionId = variant.selectionId;
+      }
+      const lowPass = sourceMark && selectionId ? true : undefined;
+      if (selectionId !== (previous?.selectionId ?? null) || lowPass !== previous?.lowPass) {
+        previous = { at: { bar, beat: 0 }, selectionId, ...(lowPass ? { lowPass } : {}) };
+        events.push(previous);
+      }
+    }
+    if (!events.length) {
+      issue('loop-follow-arrangement', 'Mark at least one sampled bar with an apostrophe to follow its recorded loop.', directive);
+      continue;
+    }
+    const track = { buttonId, voiceId, source: directive, events };
+    const conflictingCue = loopFollowConflict(track, cues);
+    if (conflictingCue) issue('loop-follow-cue', 'This cue selects different playback from the followed voice row.', conflictingCue.source);
+    loopFollowTracks.push(track);
+  }
+  const rhythmFollowTracks: NonNullable<CompiledSong['rhythmFollowTracks']> = [];
+  for (const control of mapping.controls.filter(control => control.rhythmFollow)) {
+    const { voiceId, buttonId, arrangementRow } = control;
+    const directive = stagedLoopFollow.get(buttonId);
+    if (!directive) continue;
+    const captures = takes.filter(take => take.voiceId === voiceId);
+    const [take] = captures;
+    const parent = take && selections.find(selection => selection.takeIds.length === 1 && selection.takeIds[0] === take.id && selection.window.kind === 'full');
+    if (captures.length !== 1 || !take?.captureEnd || take.begin.beat !== 0 || !parent
+      || cues.some(cue => cue.voiceId === voiceId && (cue.kind === 'play' || cue.kind === 'stop'))) {
+      issue('rhythm-follow-capture', 'Rhythm follow needs one downbeat capture without manual playback cues.', directive);
+      continue;
+    }
+    const beats = mapping.meter.numerator;
+    const firstCell = ref(arrangementRow, columns.get(take.begin.bar) ?? mapping.leadInColumn);
+    const reading = readArrangementRhythm(firstCell.text, beats);
+    if (reading.kind !== 'hits') {
+      issue('rhythm-follow-source', 'Write the source strike rhythm in the first recorded bar.', firstCell);
+      continue;
+    }
+    const [beginCount, followingCount = beats] = reading.offsets;
+    const endCount = Math.min(followingCount, beginCount + .25);
+    const selectionId = take.id + '/rhythm-hit';
+    selections.push({ ...parent, id: selectionId, window: { kind: 'slice', beginCount, endCount, loopCounts: endCount - beginCount } });
+    const events: typeof FollowTrackSchema.Type.events = [];
+    for (const [bar, column] of chronological) {
+      if (bar < take.captureEnd.bar) continue;
+      const location = ref(arrangementRow, column);
+      const reading = readArrangementRhythm(location.text, beats);
+      if (reading.kind === 'text') issue('rhythm-follow-pattern', 'Write the individual strike subdivisions for rhythm follow.', location);
+      if (reading.kind === 'hits') for (const beat of reading.offsets) {
+        const at = { bar, beat };
+        if (pointCount(at, beats) >= pointCount(take.captureEnd, beats)) events.push({ at, selectionId });
+      }
+    }
+    if (events.length) rhythmFollowTracks.push({ buttonId, voiceId, source: directive, events });
+    else issue('rhythm-follow-arrangement', 'Write a rhythm after the captured bars.', directive);
+  }
+  if ([...followTracks, ...loopFollowTracks, ...rhythmFollowTracks].reduce((total, track) => total + track.events.length, 0) > PF.MAX_EVENTS)
     issue('follow-limit', `This song exceeds the native limit of ${PF.MAX_EVENTS} follow events.`, ref(1, 1));
   const voices = mapping.controls.map(control => ({ id: control.voiceId, buttonId: control.buttonId, arrangementRow: control.arrangementRow }));
   const { releaseCapturePairs, playbackPairs } = resolveEdgeCues({ authoredCues, cues, takes, selections, chart, voices, meter: mapping.meter },
@@ -1453,9 +1768,12 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     ...(knobCues.length ? { knobCues } : {}),
     ...(preparation.length ? { preflight: { referenceMidi: stagedPreparation[0].spec.referenceMidi, cues: preparation } } : {}),
     ...(followTracks.length ? { followTracks } : {}),
+    ...(loopFollowTracks.length ? { loopFollowTracks } : {}),
+    ...(rhythmFollowTracks.length ? { rhythmFollowTracks } : {}),
     ...(releaseCapturePairs.length ? { releaseCapturePairs } : {}),
     ...(playbackPairs.length ? { playbackPairs } : {}),
     ...(sourceProfiles.length ? { sourceProfiles } : {}),
+    ...(readyLayerAnchorIds.size ? { readyLayerAnchorIds: [...readyLayerAnchorIds] } : {}),
     ...(playableNoteBanks.length ? { noteBanks: playableNoteBanks } : {}),
     parts, rotation, cueWindow: mapping.cueWindow, ...(mapping.notationVersion === 'terse-v2' ? { authoredCues } : {}), cues, takes, selections, playback, diagnostics,
     executable: !diagnostics.some(d => d.severity === 'error'),
@@ -1471,6 +1789,7 @@ export function inspectCompiledSong(input: unknown): string {
   for (const cue of song.knobCues ?? []) lines.push(`KNOB CUE\t${cue.source.a1}\t${cue.direction}\t${cue.action} ${cue.voiceIds.join(', ')}\t${cue.execution}`);
   for (const stop of song.terminalStops ?? []) lines.push(`TERMINAL STOP\t${stop.a1}\t${stop.text}\ttransport end; no extra measure`);
   for (const track of song.followTracks ?? []) lines.push(`FOLLOW\t${track.source.a1}\t${track.source.text}\t${track.voiceId}\t${track.events.length} events`);
+  for (const track of song.loopFollowTracks ?? []) lines.push(`LOOP FOLLOW\t${track.source.a1}\t${track.source.text}\t${track.voiceId}\t${track.events.length} events`);
   if (song.tail) lines.push(`TAIL\t${song.tail.source.a1}\t${song.tail.source.text}\tstop backing playback at Tail count 1`);
   for (const part of song.parts) lines.push(`PART\t${part.source.a1}\t${part.name}\t${part.id}\tprofile ${part.profile}\t${part.role.kind}${part.role.kind === 'pad' ? ` ${part.role.buttonId}` : ''}`);
   if (song.rotation) {
@@ -1507,7 +1826,7 @@ export function inspectCompiledSong(input: unknown): string {
   for (const selection of song.selections) if (selection.window.kind === 'sustain') lines.push(`SUSTAIN PREPARATION\t${selection.id}\tperiodic source analysis: 80 ms windows; 50..1200 Hz; reject nonperiodic source`);
   for (const selection of song.selections) if (selection.window.kind === 'prefix') lines.push(`SOURCE WINDOW\t${selection.id}\t${selection.takeIds[0]}\t0..${selection.window.endCount} counts, exclusive\toriginal source and loop period retained`);
   for (const selection of song.selections) if (selection.window.kind === 'intro-loop') lines.push(`INTRO LOOP	${selection.id}	${selection.takeIds[0]}	starts at 0; repeats ${selection.window.repeatBeginCount}..${selection.window.endCount} counts, exclusive${selection.window.overlapFinalEighth ? '; layer the final eighth on each repeat' : ''}`);
-  for (const selection of song.selections) if (selection.window.kind === 'slice') lines.push(`SOURCE SLICE\t${selection.id}\t${selection.takeIds[0]}\t${selection.window.beginCount}..${selection.window.endCount} counts, exclusive\tloop ${selection.window.loopCounts} counts; captured DSP history retained`);
+  for (const selection of song.selections) if (selection.window.kind === 'slice') lines.push(`SOURCE SLICE\t${selection.id}\t${selection.takeIds.join(', ')}\t${selection.window.beginCount}..${selection.window.endCount} counts, exclusive\tloop ${selection.window.loopCounts} counts; captured DSP history retained`);
   for (const diagnostic of song.diagnostics) lines.push(`${diagnostic.severity.toUpperCase()} ${diagnostic.code}\t${diagnostic.source.a1}\t${JSON.stringify(diagnostic.source.text)}\t${diagnostic.message}\towner ${diagnostic.owner}`);
   return lines.join('\n') + '\n';
 }

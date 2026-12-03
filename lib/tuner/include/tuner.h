@@ -32,7 +32,7 @@ class Engine {
   bool cue();
   bool playScale();
   bool confirm(uint32_t expectedRevision);
-  bool setListening(bool listening);
+  bool setListening(bool listening, bool throughNote = false);
   bool close();
   bool silence();
   bool microphoneLost();
@@ -45,12 +45,13 @@ class Engine {
   void stopPreview();
   void clearDetector(PitchStatus status);
   void analyze();
+  bool referenceBlocksPitch() const;
   PitchStatus idleStatus() const;
   double sampleRate_, detectorRate_;
   uint32_t downsample_, downsampleCount_ = 0;
   double downsampleSum_ = 0;
   Snapshot state_{};
-  bool microphoneReady_ = false;
+  bool microphoneReady_ = false, listenThroughNote_ = false;
   std::array<double, 2048> ring_{};
   std::array<double, 256> difference_{};
   uint32_t ringWrite_ = 0, ringCount_ = 0, hop_ = 0;

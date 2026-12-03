@@ -18,6 +18,7 @@ try {
   const songs = await Promise.all(SET_SONGS.map(async entry => {
     const existing = installed.get(entry.id);
     const promoted = entry.id === 'all-i-want' || entry.id === 'daft-punk';
+    const bundledChart = entry.id === 'home' || entry.id === 'christmas' || entry.id === 'new-york';
     if (existing) {
       const path = join(base, existing.path);
       const source = files.get(`${existing.path}/source.musicxml`);
@@ -28,7 +29,7 @@ try {
       ));
       if (!timingOnly) return { id: entry.id, musicXml: join(path, 'source.musicxml'), effects: join(path, 'effects.json') };
     }
-    if (!entry.rehearsal && !promoted) throw new Error(`Missing installed executable chart for ${entry.id}.`);
+    if (!entry.rehearsal && !promoted && !bundledChart) throw new Error(`Missing installed executable chart for ${entry.id}.`);
     const xml = await readBundledMusicXml(entry.id);
     const musicXml = join(workspace, entry.id + '.musicxml');
     await writeFile(musicXml, entry.rehearsal ? await rehearsalMusicXml(await readMusicXmlSong(xml)) : xml);

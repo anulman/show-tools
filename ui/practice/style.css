@@ -222,3 +222,43 @@
 .chart-preview-table{border-collapse:collapse;font-size:13px}
 .chart-preview-table th,.chart-preview-table td{border:1px solid var(--line);padding:6px 9px;white-space:nowrap}
 .chart-preview-table th[scope=row]{position:sticky;left:0;background:#f6f8f0;text-align:left}
+
+.input-level{grid-column:1/-1;display:grid;gap:6px;padding-top:9px;border-top:1px solid #46523d}
+.input-level-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.input-level h2{margin:0;font-size:12px;font-weight:650}
+#input-level-reading{color:#c1cfb5;font-size:12px;font-variant-numeric:tabular-nums}
+.input-level-meter{position:relative;height:9px;overflow:hidden;border-radius:4px;background:#46523d}
+.input-level-band,.input-level-fill,.input-level-hold{position:absolute;inset-block:0}
+.input-level-band{left:80%;right:calc(100% - var(--input-target-high,90%));background:#637254}
+.input-level-fill{left:0;width:var(--input-level,0%);background:#bbd89e}
+.input-level-hold{left:var(--input-hold,0%);width:2px;transform:translateX(-100%);background:#fff}
+.input-level:not([data-active]) .input-level-hold{display:none}
+.input-level[data-clip] :is(.input-level-fill,.input-level-hold){background:#ff9f8b}
+.input-level[data-clip] #input-level-reading{color:#ffb2a2}
+#input-level-targets{display:flex;flex-wrap:wrap;gap:3px 12px;margin:0;font-size:11px;color:#c1cfb5}
+@media (prefers-reduced-motion: no-preference) {
+  body:has(.input-level[data-peak-flash])::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    background: rgb(255 0 24 / 78%);
+    animation: mic-peak-flash 1200ms ease-out both;
+  }
+  @keyframes mic-peak-flash {
+    0%, 75% { opacity: 1; }
+    to { opacity: 0; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body:has(.input-level[data-input-hot])::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    border: 16px solid #ff0018;
+    background: rgb(255 0 24 / 20%);
+  }
+}

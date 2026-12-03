@@ -15,7 +15,7 @@ MAX_EXPANDED = 256 * 1024 * 1024
 MAX_MEMBERS = 2048
 SET_SONG_IDS = frozenset({
     "dance-yrself-clean", "drunk-girls", "i-can-change", "tribulations",
-    "daft-punk", "all-i-want", "you-wanted-a-hit",
+    "daft-punk", "all-i-want", "you-wanted-a-hit", "home", "christmas", "new-york",
 })
 MAX_JSON = 1024 * 1024
 MAX_CHECKSUMS = 128 * 1024
@@ -232,7 +232,7 @@ def validate_catalog(extracted, files):
         raise RuntimeError("Invalid song catalog schema")
     entries = catalog.get("entries")
     if not isinstance(entries, list) or len(entries) != len(SET_SONG_IDS):
-        raise RuntimeError("Release requires all seven set songs")
+        raise RuntimeError("Release catalog must match the registered set songs")
     ids, required = set(), {"catalog/catalog.json"}
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) != {"id", "path", "title", "packageDigest", "files"}:

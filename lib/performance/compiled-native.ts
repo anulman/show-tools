@@ -30,7 +30,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const kinds: Record<CompiledSong['cues'][number]['kind'], number> = { arm: PF.ARM, commit: PF.COMMIT, 'commit-arm': PF.COMMIT_ARM, stop: PF.STOP, play: PF.PLAY };
   const profileRows = song.takes.flatMap((take, index) => take.profile === undefined || take.profile === indexOf(voices, take.voiceId) ? [] : [index, take.profile]);
   const profiles = profileRows.length ? [PF.COMPILED_PROFILES_MAGIC, profileRows.length / PF.COMPILED_PROFILES_FIELDS, ...profileRows] : [];
-  const legacy = song.inputBindings === undefined && !song.releaseCapturePairs?.length && !song.playbackPairs?.length && !profileRows.length && song.notationVersion === 'dyc-v1' && !song.externalSamples?.length && !song.noteBanks?.length && !song.knobCues?.length && !song.preflight && !song.tail && song.cues.every(cue =>
+  const legacy = song.inputBindings === undefined && !song.releaseCapturePairs?.length && !song.playbackPairs?.length && !profileRows.length && !song.readyLayerAnchorIds?.length && song.notationVersion === 'dyc-v1' && !song.externalSamples?.length && !song.noteBanks?.length && !song.knobCues?.length && !song.preflight && !song.tail && song.cues.every(cue =>
     !cue.captureReplacement && cue.launchPolicy === 'autoplay' && cue.playbackMode === 'loop' && cue.groupId === null && cue.sourceName === null
     && (cue.execution.kind !== 'beat' || !cue.execution.barOffset));
   const cueFields = legacy ? PF.COMPILED_LEGACY_CUE_FIELDS : PF.COMPILED_CUE_FIELDS;
@@ -67,12 +67,23 @@ function encodeProgram(song: CompiledSong): Float64Array {
     return rows.length ? [overlap ? PF.COMPILED_OVERLAP_LOOP_MAGIC : PF.COMPILED_INTRO_LOOP_MAGIC,
       rows.length / PF.COMPILED_INTRO_LOOP_FIELDS, ...rows] : [];
   });
-  const external = song.externalSamples?.length ? [PF.COMPILED_EXTERNAL_MAGIC, song.externalSamples.length,
-    ...song.externalSamples.flatMap(sample => [sample.slot, sample.begin.bar, sample.begin.beat, sample.end.bar, sample.end.beat])] : [];
+  const externalRows = (song.externalSamples ?? []).flatMap(sample =>
+    [sample, ...sample.additionalWindows ?? []].flatMap(({ begin, end }) => [sample.slot, begin.bar, begin.beat, end.bar, end.beat]));
+  const external = externalRows.length ? [PF.COMPILED_EXTERNAL_MAGIC, externalRows.length / PF.COMPILED_EXTERNAL_FIELDS, ...externalRows] : [];
   const notes = song.noteBanks?.length ? [PF.COMPILED_NOTES_MAGIC, song.noteBanks.reduce((count, bank) => count + bank.notes.length, 0),
     ...song.noteBanks.flatMap(bank => bank.notes.flatMap(note => [CONTROL_IDS.indexOf(bank.buttonId), note.slot, note.at.bar, note.at.beat, bank.toleranceMs]))] : [];
+  const notePressRows = (song.noteBanks ?? []).flatMap(({ buttonId, onPress }) => onPress ? [
+    CONTROL_IDS.indexOf(buttonId), onPress.slot, onPress.after ? CONTROL_IDS.indexOf(onPress.after.buttonId) : -1, onPress.after?.slot ?? -1,
+  ] : []);
+  const notePress = notePressRows.length ? [PF.COMPILED_NOTE_PRESS_MAGIC, notePressRows.length / PF.COMPILED_NOTE_PRESS_FIELDS, ...notePressRows] : [];
+  const requiredBank = song.noteBanks?.find(bank => bank.capture?.requiredBeforeStart)?.capture;
+  const tuning = requiredBank?.target ? [PF.COMPILED_TUNING_MAGIC, requiredBank.slots.length, requiredBank.profile,
+    requiredBank.target.root, { major: 0, 'natural-minor': 1, chromatic: 2 }[requiredBank.target.scale], ...requiredBank.slots] : [];
   const sustains = song.selections.flatMap((selection, index) => selection.window.kind === 'sustain' ? [index] : []);
   const autoSustains = sustains.length ? [PF.COMPILED_SUSTAIN_MAGIC, sustains.length, ...sustains] : [];
+  const expressed = song.selections.flatMap((selection, index) =>
+    selection.window.kind === 'sustain' && selection.window.knobExpression === 'wah-bend' ? [index] : []);
+  const knobExpression = expressed.length ? [PF.COMPILED_WAH_BEND_MAGIC, expressed.length, ...expressed] : [];
   const inputRows = inputBindingRows(song.inputBindings ?? []);
   const inputs = song.inputBindings === undefined ? [] : [INPUT_PACKET_MAGIC, inputRows.length, ...inputRows.flat()];
   const edges = song.releaseCapturePairs?.length || song.playbackPairs?.length ? [PF.COMPILED_EDGE_MAGIC,
@@ -89,12 +100,20 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const tail = song.tail ? [PF.COMPILED_TAIL_MAGIC, 1, song.tail.bar] : [];
   const preflight = song.preflight ? [PF.COMPILED_PREFLIGHT_MAGIC, song.preflight.cues.length, song.preflight.referenceMidi ?? -1,
     ...song.preflight.cues.map(cue => indexOf(takes, cue.takeId))] : [];
-  const follow = song.followTracks?.flatMap(track => track.events.map(event => ({
-    ...event, voice: indexOf(voices, track.voiceId),
-  }))).sort((a, b) => a.at.bar - b.at.bar || a.at.beat - b.at.beat || a.voice - b.voice) ?? [];
-  const followRows = follow.length ? [PF.COMPILED_FOLLOW_MAGIC, follow.length,
-    ...follow.flatMap(event => [event.at.bar, event.at.beat, event.voice, optionalIndex(selections, event.selectionId)])] : [];
-  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...profiles, ...autoSustains, ...edges, ...knob, ...tail, ...preflight, ...followRows, ...inputs];
+  const followModes = Boolean(song.loopFollowTracks?.length || song.rhythmFollowTracks?.length);
+  const follow = [
+    { tracks: song.followTracks ?? [], mode: PF.FOLLOW_SLICE },
+    { tracks: song.loopFollowTracks ?? [], mode: PF.FOLLOW_LOOP },
+    { tracks: song.rhythmFollowTracks ?? [], mode: PF.FOLLOW_HIT },
+  ].flatMap(({ tracks, mode }) => tracks.flatMap(track => track.events.map(event => ({
+    ...event, voice: indexOf(voices, track.voiceId), mode: event.lowPass ? PF.FOLLOW_LOW_PASS_LOOP : mode,
+  })))).sort((a, b) => a.at.bar - b.at.bar || a.at.beat - b.at.beat || a.voice - b.voice);
+  const followRows = follow.length ? [followModes ? PF.COMPILED_FOLLOW_MODES_MAGIC : PF.COMPILED_FOLLOW_MAGIC, follow.length,
+    ...follow.flatMap(event => [event.at.bar, event.at.beat, event.voice, optionalIndex(selections, event.selectionId),
+      ...(followModes ? [event.mode] : [])])] : [];
+  const readyLayers = song.readyLayerAnchorIds?.length ? [PF.COMPILED_READY_LAYERS_MAGIC, song.readyLayerAnchorIds.length,
+    ...song.readyLayerAnchorIds.map(id => indexOf(takes, id))] : [];
+  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...notePress, ...profiles, ...autoSustains, ...knobExpression, ...edges, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
   if (header.length !== PF.COMPILED_HEADER_FIELDS || takeRows.length !== song.takes.length * PF.COMPILED_TAKE_FIELDS
     || cueRows.length !== song.cues.length * cueFields || fields.some(value => !Number.isFinite(value))) throw new Error('Invalid compiled native program layout.');
   if (song.meter.denominator !== (song.meter.numerator === 6 ? 8 : 4)) throw new Error('This native build supports 4/4 and 6/8 compiled programs.');

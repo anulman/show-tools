@@ -64,9 +64,12 @@ function runAudio(native: NativePerformance, rate: number) {
   const beatFrames = rate / 2;
   let frame = 0;
   const faults: string[] = [];
-  const render = (frames: number, input = 0) => {
+  const render = (frames: number, input: number | ((frame: number) => number) = 0) => {
     const output = [new Float32Array(frames), new Float32Array(frames)];
-    native.process(new Float32Array(frames).fill(input), output, frames);
+    const pcm = typeof input === 'number'
+      ? new Float32Array(frames).fill(input)
+      : Float32Array.from({ length: frames }, (_, offset) => input(frame + offset));
+    native.process(pcm, output, frames);
     frame += frames;
     for (const event of native.events()) if (event.type === 'fault') faults.push(event.error ?? 'Native audio fault');
     return output[0];
@@ -91,14 +94,14 @@ function physical(native: NativePerformance, session: number) {
   return { edge, revoke: () => native.inputRevoke({ producer: 0, session }) };
 }
 
-async function compiledFixture() {
-  const { xml } = await importSheetMusicXml({ source, mapping });
+async function compiledFixture(cueSource = source, cueMapping = mapping) {
+  const { xml } = await importSheetMusicXml({ source: cueSource, mapping: cueMapping });
   const { song } = await readMusicXmlSong(xml);
   assert.equal(song.executable, true, JSON.stringify(song.diagnostics));
   return song;
 }
 
-for (const rate of [44100, 48000]) test(`release captures actual word lengths and beat-specific taps overlap at ${rate} Hz`, async () => {
+for (const rate of [44100, 48000]) test(`release captures actual word lengths and ordered paired taps overlap at ${rate} Hz`, async () => {
   const song = await compiledFixture(), native = engine(encodeCompiledProgram(song), rate);
   const { beatFrames, faults, render, until, frame } = runAudio(native, rate);
   const { edge } = physical(native, 1);
@@ -110,25 +113,27 @@ for (const rate of [44100, 48000]) test(`release captures actual word lengths an
   try {
     native.setMicrophone(true);
     native.start({ runId: 'words', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
-    until(2, 3);
-    advance(.72);
+    until(2, 1);
     edge(1);
     assert.deepEqual(native.state().recording, { id: 'R2', status: 'armed' });
-    advance(.42);
-    assert.equal(native.compiledTake(0).frames, 0, 'holding through the guide leaves capture armed');
+    until(2, 4);
+    advance(.14);
+    assert.equal(native.compiledTake(0).frames, 0, 'holding from the start of the bar through the guide leaves capture armed');
     const firstStart = frame();
     edge(0);
     assert.deepEqual(native.state().recording, { id: 'R2', status: 'recording' });
     advance(1.02, .15);
     foreignEdge(1, 1); foreignEdge(2, 0);
     assert.equal(native.compiledTake(0).ready, false, 'another binding cannot cut this source');
-    const firstFrames = frame() - firstStart;
     edge(1);
-    assert.equal(native.compiledTake(0).frames, firstFrames, 'the cut follows the physical press');
-    assert.deepEqual(native.state().recording, { id: 'R2', status: 'armed' });
-    advance(.18);
+    assert.equal(native.compiledTake(0).ready, false, 'the middle press keeps recording the first word');
+    assert.deepEqual(native.state().recording, { id: 'R2', status: 'recording' });
+    advance(.18, .15);
+    const firstFrames = frame() - firstStart;
     const secondStart = frame();
     edge(0);
+    assert.equal(native.compiledTake(0).frames, firstFrames, 'the second release stores the full first word');
+    assert.deepEqual(native.state().recording, { id: 'R2', status: 'recording' });
     advance(1.08, .27);
     assert.equal(native.compiledTake(1).ready, false, 'passing the beat-2 guide does not commit');
     const secondFrames = frame() - secondStart;
@@ -139,30 +144,92 @@ for (const rate of [44100, 48000]) test(`release captures actual word lengths an
 
     const tap = () => { edge(1); edge(0); };
     const hears = (level: number) => render(64).some(sample => Math.abs(sample - level) < .001);
-    until(4, 3); advance(.70);
+    until(4, 3); advance(.45);
     tap();
-    assert(hears(0), 'a press earlier than a quarter beat cannot play the first word');
-    advance(.10);
+    assert(hears(0), 'a press before the pair window is ignored');
+    advance(.15);
     tap();
-    assert(hears(.15), 'a press inside the early window plays the first word');
+    assert(hears(.15), 'the first press plays the first word at 0.4 beat early');
+    until(4, 4); advance(.5);
     tap();
-    assert(hears(.15), 'another press in the first window plays neither word again');
-    until(4, 4); advance(.50);
+    assert(hears(.42), 'a second press between the guides plays the second word over the first');
     tap();
-    assert(hears(.15), 'a press between windows does not advance to the second word');
-    advance(.27);
+    assert(hears(.42), 'extra presses after both words have no effect');
+
+    until(5, 2); advance(.45);
     tap();
-    assert(hears(.42), 'the second word starts near its own beat while the first is sounding');
-    until(5, 2); advance(.30);
+    assert(hears(.15), 'the next pair starts with the first word even on a late first press');
+    until(5, 3); advance(.39);
     tap();
-    assert(hears(0), 'a press more than a quarter beat late misses the first word of 2/3');
-    until(5, 3); advance(.22);
+    assert(hears(.42), 'the second word can be triggered late too');
+    until(6, 2); advance(.66);
     tap();
-    assert(hears(.27), 'the second word stays on beat 3 even when beat 2 was missed');
-    until(6, 2); advance(.80);
-    tap();
-    assert(hears(.15), 'an unpaired word hit has the same quarter-beat tolerance');
+    assert(hears(.15), 'an unpaired word accepts its own wider window');
     assert.deepEqual(faults, []);
+  } finally { native.dispose(); }
+});
+
+test('a late first release always records the first word and both words play afterward', async () => {
+  const song = await compiledFixture(), native = engine(encodeCompiledProgram(song), 48000);
+  const { beatFrames, until, render, faults } = runAudio(native, 48000);
+  const { edge } = physical(native, 1);
+  try {
+    native.setMicrophone(true);
+    native.start({ runId: 'late-first-release', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    until(2, 1); edge(1);
+    until(2, 4); render(beatFrames * .75);
+    edge(0);
+    render(2400, .15);
+    edge(1);
+    render(2400, .15);
+    edge(0);
+    render(2400, .27);
+    edge(1); edge(0);
+    assert.equal(native.compiledTake(0).frames, 4800);
+    assert.equal(native.compiledTake(1).frames, 2400);
+    until(4, 4);
+    render(beatFrames * .4);
+    edge(1); edge(0);
+    assert(render(64).some(sample => Math.abs(sample - .15) < .001));
+    render(beatFrames * .5);
+    edge(1); edge(0);
+    assert(render(64).some(sample => Math.abs(sample - .27) < .001));
+    assert.deepEqual(faults, []);
+  } finally { native.dispose(); }
+});
+
+test('a held release-captured word accepts the paired tap window and ends on release', async () => {
+  const heldSource = structuredClone(source);
+  heldSource.values[5][7] = '3h(girls)';
+  const heldMapping: SongMapping = {
+    ...mapping,
+    sourceBindings: mapping.sourceBindings?.map(binding => binding.sourceName === 'girls'
+      ? { ...binding, sustain: { kind: 'periodic' } }
+      : binding),
+  };
+  const song = await compiledFixture(heldSource, heldMapping), native = engine(encodeCompiledProgram(song), 48000);
+  const { beatFrames, until, render } = runAudio(native, 48000);
+  const { edge } = physical(native, 1);
+  try {
+    native.setMicrophone(true);
+    native.start({ runId: 'hold-word', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    until(2, 4);
+    edge(1); edge(0);
+    until(3, 1, .15);
+    edge(1); edge(0);
+    render(beatFrames / 2, sample => .27 * Math.sin(2 * Math.PI * sample / 200));
+    edge(1); edge(0);
+
+    until(6, 2);
+    render(beatFrames * .68);
+    edge(1); edge(0);
+    assert.equal(native.state().compiledTakes?.[1].playback, 'idle', 'outside a quarter beat is too early');
+    render(beatFrames * .1);
+    edge(1);
+    assert.equal(native.state().compiledTakes?.[1].playback, 'playing', 'a press over 25 ms early starts the held word');
+    assert(render(beatFrames).some(sample => Math.abs(sample) > .1));
+    edge(0);
+    assert.equal(native.state().compiledTakes?.[1].playback, 'idle', 'release stops the held word');
   } finally { native.dispose(); }
 });
 
@@ -188,7 +255,7 @@ test('retiring the input cancels an armed or in-flight word without publishing i
   } finally { native.dispose(); }
 });
 
-for (const cancellation of ['stop', 'microphone loss', 'mushroom', 'deadline'] as const) {
+for (const cancellation of ['stop', 'microphone loss', 'mushroom'] as const) {
   test(`a ${cancellation} cancels the unfinished second word and retains the first`, async () => {
     const song = await compiledFixture(), native = engine(encodeCompiledProgram(song), 48000);
     const { until, render } = runAudio(native, 48000);
@@ -204,14 +271,41 @@ for (const cancellation of ['stop', 'microphone loss', 'mushroom', 'deadline'] a
       assert.equal(native.compiledTake(0).ready, true);
       if (cancellation === 'stop') native.stop();
       else if (cancellation === 'microphone loss') native.setMicrophone(false);
-      else if (cancellation === 'mushroom') edge(1, 5);
-      else until(4, 1, .4);
+      else edge(1, 5);
       assert.equal(native.state().recording, null);
       assert.equal(native.compiledTake(0).frames, 1200);
       assert.equal(native.compiledTake(1).ready, false);
     } finally { native.dispose(); }
   });
 }
+
+for (const { endBar, loop } of [{ endBar: 3, loop: false }, { endBar: 3, loop: true }, { endBar: 6, loop: false }]) test(`a missed final press stores the second word at the deadline (end bar ${endBar}, loop ${loop})`, async () => {
+  const extendedSource = structuredClone(source);
+  extendedSource.values[5][4] = '1cx(drunk)+1ru(girls) 3cx(girls)';
+  const song = await compiledFixture(extendedSource), native = engine(encodeCompiledProgram(song), 48000);
+  const { beatFrames, until, render, frame, faults } = runAudio(native, 48000);
+  const { edge } = physical(native, 1);
+  try {
+    native.setMicrophone(true);
+    native.start({ runId: 'words', bpm: 120, countInBars: 0, startBar: 1, endBar, loop });
+    until(2, 4);
+    edge(1); edge(0);
+    until(3, 1, .15);
+    edge(1); edge(0);
+    const secondStart = frame();
+    until(3, 4, .27);
+    const deadline = frame() + beatFrames;
+    render(beatFrames / 2, .27);
+    assert.equal(native.compiledTake(1).ready, false);
+    render(beatFrames, .27);
+    assert.equal(native.state().recording, null);
+    assert.equal(native.compiledTake(1).ready, true);
+    const cut = native.compiledTake(1).frames + secondStart;
+    assert(cut >= deadline - 64 && cut <= deadline, 'the take ends on the next bar line');
+    assert(render(64).every(sample => sample === 0), 'the automatic save stays silent');
+    assert.deepEqual(faults, []);
+  } finally { native.dispose(); }
+});
 
 test('a release arm with a missing second store cannot compile into a runnable chart', async () => {
   const invalidSource = structuredClone(source);
