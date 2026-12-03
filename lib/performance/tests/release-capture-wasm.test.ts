@@ -168,6 +168,33 @@ for (const rate of [44100, 48000]) test(`release captures actual word lengths an
   } finally { native.dispose(); }
 });
 
+test('a first release near the second guide records Girls in its own slot', async () => {
+  const individualSource = structuredClone(source);
+  individualSource.values[5][5] = '';
+  individualSource.values[5][6] = '1p(girls)';
+  const song = await compiledFixture(individualSource), native = engine(encodeCompiledProgram(song), 48000);
+  const { beatFrames, until, render, faults } = runAudio(native, 48000);
+  const { edge } = physical(native, 1);
+  try {
+    native.setMicrophone(true);
+    native.start({ runId: 'girls-only', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    until(2, 4);
+    edge(1);
+    render(beatFrames * .75);
+    edge(0);
+    render(2400, .27);
+    edge(1); edge(0);
+    assert.equal(native.compiledTake(0).ready, false);
+    assert.equal(native.compiledTake(1).frames, 2400);
+    until(4, 4);
+    until(5, 1);
+    render(beatFrames * .28);
+    edge(1); edge(0);
+    assert(render(64).some(sample => Math.abs(sample - .27) < .001), 'a word plays at its individual cue even three tenths of a beat late');
+    assert.deepEqual(faults, []);
+  } finally { native.dispose(); }
+});
+
 test('retiring the input cancels an armed or in-flight word without publishing it', async () => {
   const song = await compiledFixture(), native = engine(encodeCompiledProgram(song), 48000);
   const { until, render } = runAudio(native, 48000);

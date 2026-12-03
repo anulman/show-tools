@@ -16,6 +16,7 @@ constexpr double edge_arm_early = PF_COMPILED_EDGE_ARM_EARLY_TICKS / 960.;
 constexpr double edge_arm_late = PF_COMPILED_EDGE_ARM_LATE_TICKS / 960.;
 constexpr double edge_capture_grace = PF_COMPILED_EDGE_CAPTURE_GRACE_TICKS / 960.;
 constexpr double edge_playback_tolerance = PF_COMPILED_EDGE_PLAYBACK_TOLERANCE_TICKS / 960.;
+constexpr double individual_word_playback_tolerance = .375;
 constexpr double quantized_one_shot_tolerance = .25;
 int word_playback_slot(double offset) noexcept {
   if (std::abs(offset) <= edge_playback_tolerance + epsilon) return 0;
@@ -1185,7 +1186,7 @@ int Program::resolve(int button, double frame, double bpm) noexcept {
     const double word_offset = query_position_ - ((cue.bar - 1) * beats_ + cue.cue);
     bool applicable = cue.cue < 0 ? cue_on_current_bar(cue) : phase_ == PF_PLAYING && (cue.mode == PF_QUANTIZED_ONESHOT_MODE
       ? std::abs(word_offset) <= quantized_one_shot_tolerance + epsilon
-      : cue.word_window ? std::abs(word_offset) <= edge_playback_tolerance + epsilon
+      : cue.word_window ? std::abs(word_offset) <= individual_word_playback_tolerance + epsilon
       : delta >= -early_ * rate_ / 1000 - epsilon && delta <= late_ * rate_ / 1000 + epsilon);
     if (!applicable) continue;
     double distance = cue.cue < 0 ? 0 : std::abs(delta);
@@ -1320,12 +1321,21 @@ int Program::release_input(uint64_t owner, uint64_t source, double frame, double
   bpm_ = bpm; query_position_ = position(frame, bpm); query_frame_ = frame;
   const auto& pair = edge_capture_pairs_[edge_capture_.pair];
   if (!microphone || phase_ != PF_PLAYING || query_position_ >= edge_deadline(pair)) { cancel_edge_capture(); return PF_OK; }
-  if (edge_capture_.step == 0 && active_capture_.take == pair.takes[0]) {
+  if (edge_capture_.step == 0) {
+    const double first = takes_[pair.takes[0]].begin, second = takes_[pair.takes[1]].begin;
     const int pair_id = edge_capture_.pair;
-    const int stored = store_edge_capture(frame);
-    if (stored != PF_OK) return stored;
-    const int armed = arm_edge_capture(pair_id, 1, owner, source, microphone);
-    if (armed != PF_OK) return armed;
+    const bool handoff = active_capture_.take == pair.takes[0];
+    if (handoff || query_position_ >= (first + second) / 2) {
+      if (handoff) {
+        const int stored = store_edge_capture(frame);
+        if (stored != PF_OK) return stored;
+      } else {
+        cancel_edge_capture();
+        if (query_position_ > second + edge_arm_late) return PF_OK;
+      }
+      const int armed = arm_edge_capture(pair_id, 1, owner, source, microphone);
+      if (armed != PF_OK) return armed;
+    }
   }
   const auto& cue = cues_[pair.arms[edge_capture_.step]];
   int bank = -1;
@@ -2460,7 +2470,7 @@ VoiceInfo Program::channel_info(int button, double bpm) const noexcept {
     const double word_offset = query_position_ - ((cue.bar - 1) * beats_ + cue.cue);
     const bool timed = cue.mode == PF_QUANTIZED_ONESHOT_MODE
       ? phase_ == PF_PLAYING && std::abs(word_offset) <= quantized_one_shot_tolerance + epsilon
-      : cue.word_window ? phase_ == PF_PLAYING && std::abs(word_offset) <= edge_playback_tolerance + epsilon
+      : cue.word_window ? phase_ == PF_PLAYING && std::abs(word_offset) <= individual_word_playback_tolerance + epsilon
       : delta >= -early_ * rate_ / 1000 && delta <= late_ * rate_ / 1000;
     if ((cue.cue < 0 && cue_on_current_bar(cue)) || (cue.cue >= 0 && timed)) { info.light = PF_CUE; break; }
   }
