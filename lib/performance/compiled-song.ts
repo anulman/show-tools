@@ -231,10 +231,12 @@ function readyLayerRepeatWindow(take: CompiledTake, range: NonNullable<SheetCue[
   const beginCount = (range.first - 1) * beats, endCount = range.last * beats;
   return { kind: 'slice', beginCount, endCount, loopCounts: endCount - beginCount };
 }
-function capturePhraseWindow(take: CompiledTake, range: NonNullable<SheetCue['playbackPhrases']>, beats: number, allowPickup = false): CaptureSlice | undefined {
-  const bars = completeCapturedBars(take, beats, allowPickup);
+function capturePhraseWindow(take: CompiledTake, range: NonNullable<SheetCue['playbackPhrases']>, beats: number, labelsStartAfterPickup: boolean): CaptureSlice | undefined {
+  const bars = completeCapturedBars(take, beats, true);
   if (!bars) return;
-  const labels = take.phrase.split('|').slice(0, bars)
+  // Plain captures describe the pickup's bar too. The first slice leads into the next bar.
+  const firstLabel = take.begin.beat !== 0 && !labelsStartAfterPickup ? 1 : 0;
+  const labels = take.phrase.split('|').slice(firstLabel, firstLabel + bars)
     .map(phrase => Number(/^\/([1-9]\d*)\//.exec(phrase)?.[1]));
   const restart = labels.findIndex((label, index) => index > 0 && label < labels[index - 1]);
   const repeated = restart > 0 && labels.length % restart === 0
@@ -432,8 +434,10 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
             const ready = take !== undefined && readyLayerAnchors.has(take.phraseAnchorTakeId);
             if (action.repeatBars && !ready) return true;
             if (!selection || !take || cue.playbackMode !== 'loop' || !ready && selection.takeIds.length !== 1) return false;
+            const commitSelectionId = song.cues.find(candidate => candidate.id === take.commitCueId)?.selectionId;
+            const introLoop = song.selections.some(candidate => candidate.id === commitSelectionId && candidate.window.kind === 'intro-loop');
             const window = action.repeatBars ? readyLayerRepeatWindow(take, action.repeatBars, song.meter.numerator)
-              : action.playbackPhrases && capturePhraseWindow(take, action.playbackPhrases, song.meter.numerator, ready);
+              : action.playbackPhrases && capturePhraseWindow(take, action.playbackPhrases, song.meter.numerator, ready || introLoop);
             return window !== undefined && canonicalSongJson(selection.window) === canonicalSongJson(window);
           };
           return !native.some(cue => matchesPhrase(cue) && (cue.sourceName !== null || cue.voiceId === cell.voiceId) && cue.source.a1 === cell.source.a1 && cue.kind === expected.kind && cue.captureTail === expected.captureTail && cue.cueBeat === expected.cueBeat && canonicalSongJson(cue.execution) === canonicalSongJson(expected.execution) && cue.sourceName === action.sourceName && cue.launchPolicy === (action.operation === 'cx' || (storeFollow && action.operation === 'c') ? 'store' : 'autoplay') && cue.groupId === (action.group === undefined ? null : `${cell.source.a1}/group-${action.group}`) && (action.operation !== 'h' || cue.playbackMode === 'held') && (action.operation !== 'g' || cue.playbackMode === 'gated') && (action.operation === 'po') === (cue.playbackMode === 'quantized-one-shot'));
@@ -1621,10 +1625,11 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     if (phrases) {
       const parent = previous && selections.find(selection => selection.takeIds.includes(previous.id));
       const ready = previous !== undefined && readyLayerAnchorIds.has(previous.phraseAnchorTakeId);
-      const window = previous && capturePhraseWindow(previous, phrases, mapping.meter.numerator, ready);
+      const window = previous && capturePhraseWindow(previous, phrases, mapping.meter.numerator,
+        ready || parent?.window.kind === 'intro-loop');
       if (playbackMode !== 'loop' || !previous || !parent || !ready && parent.takeIds.length !== 1 || !window) {
         const sourceCell = previous ? takeSource(previous).a1 : 'this voice';
-        issue('playback-phrases', `Select consecutive, numbered phrases with whole captured bars. Check the voice markers inside the take armed at ${sourceCell}.`, cue.source);
+        issue('playback-phrases', `Select consecutive, numbered phrases from a capture with matching barline or pickup seams. Check the voice markers inside the take armed at ${sourceCell}.`, cue.source);
         continue;
       }
       const id = `${parent.id}/phrases-${phrases.first}-${phrases.last}`;

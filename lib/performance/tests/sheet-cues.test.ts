@@ -83,6 +83,34 @@ test('playback phrase ranges use only labels from the selected take', async () =
   assert(missing.diagnostics.some(issue => issue.code === 'playback-phrases' && issue.source.a1 === 'H20'));
 });
 
+test('numbered phrase selections use the bar that a pickup leads into', async () => {
+  const { source, mapping } = terseCaptureInput();
+  const values = source.values.map(row => [...row]);
+  for (const control of mapping.controls) values[control.cueRow - 1].fill('');
+  values[11].splice(1, 5, '/9/-', '/1/-', '/2/-', '/1/-', '/2/-');
+  values[19][1] = 'r(strum)4&';
+  values[19][7] = 'p4&~2';
+  values[19][8] = 'pb~1..2';
+  for (const commit of ['c(strum)4&~1..2', 'c(strum)4&']) {
+    values[19][5] = commit;
+    const { xml } = await importSheetMusicXml({ source: { ...source, values }, mapping });
+    const { song } = await readMusicXmlSong(xml);
+    assert(song.executable, JSON.stringify(song.diagnostics));
+    assert.deepEqual(song.takes[0].begin, { bar: 0, beat: 3.5 });
+    assert.deepEqual(song.takes[0].captureEnd, { bar: 4, beat: 3.5 });
+    const play = song.cues.filter(cue => cue.kind === 'play');
+    assert.deepEqual(play.map(cue => song.selections.find(selection => selection.id === cue.selectionId)?.window), [
+      { kind: 'slice', beginCount: 4, endCount: 8, loopCounts: 4 },
+      { kind: 'slice', beginCount: 0, endCount: 8, loopCounts: 8 },
+    ]);
+    assert.deepEqual(play.map(cue => cue.execution), [
+      { kind: 'beat', beat: 3.5 },
+      { kind: 'next-bar' },
+    ]);
+    assert(encodeCompiledProgram(song).length > 0);
+  }
+});
+
 test('ready layers share a pickup-aligned phrase window and keep a full playback view', async () => {
   const { source, mapping } = terseCaptureInput();
   const values = source.values.map(row => [...row]);
