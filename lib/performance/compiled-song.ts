@@ -1160,7 +1160,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   type StagedFollow = { kind: 'piano' | 'guitar' | 'marked'; beat: number; restarts: number[]; stop?: typeof PointSchema.Type };
   const stagedFollow = new Map<string, StagedFollow>();
   const stagedLoopFollow = new Map<string, typeof SourceRefSchema.Type>();
-  for (const { buttonId, voiceId, cueRow, follow, rhythmFollow } of mapping.controls) {
+  for (const { buttonId, voiceId, cueRow, follow, rhythmFollow, playbackMode } of mapping.controls) {
     const loopDirectives = (source.values[cueRow - 1] ?? []).flatMap((text, index) =>
       text.trim() === 'follow' ? [ref(cueRow, index + 1)] : []);
     if (loopDirectives.length) {
@@ -1180,7 +1180,9 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const beat = followBeat(directive.text, mapping.meter.numerator);
     if (follow && (mapping.notationVersion !== 'terse-v2' || beat === null))
       issue('follow-directive', 'Use follow(count) in the lead-in for this mapped arrangement row.', directive);
-    const kind = follow ?? (combinedArm ? 'marked' : null);
+    const markedFollow = combinedArm || (beat !== null && !rhythmFollow
+      && playbackMode === 'loop' && mapping.notationVersion === 'terse-v2');
+    const kind = follow ?? (markedFollow ? 'marked' : null);
     const track: StagedFollow | null = kind && beat !== null ? { kind, beat, restarts: [] } : null;
     if (track) stagedFollow.set(buttonId, track);
     const noteBank = noteBanks.find(bank => bank.buttonId === buttonId);
