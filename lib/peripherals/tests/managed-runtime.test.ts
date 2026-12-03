@@ -292,3 +292,103 @@ process.on('exit',()=>fs.appendFileSync(${JSON.stringify(log)},'exit\\n'));
     await new Promise<void>(resolve => server.close(() => resolve())); await controller.close(); await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('the physical pedal reconnects after jiggle setup misses acknowledgment', { timeout: 15000 }, async () => {
+  const { createGateway } = await import('../../remote-performance/gateway.js');
+  const { decodeNativeOutcome } = await import('../../remote-performance/session-schema.js');
+  const directory = await mkdtemp(join(tmpdir(), 'pedal-reconnect-'));
+  const helper = join(directory, 'helper');
+  const helperStarts = join(directory, 'helper-starts');
+  const tap = join(directory, 'tap');
+  const tokenFile = join(directory, 'token');
+  const token = 'd'.repeat(32);
+  const pedalMap = decodePeripheralInputMap({ ...inputMap, switches: [
+    { controlId: 'pedal', sourceId: 'synthetic', type: 1, code: 41 },
+  ] });
+  const controller = new PersistentDesk(sessionProfile(directory), installedPackage().installed);
+  const config = { host: '127.0.0.1', port: 0, origin: 'http://127.0.0.1', token: Buffer.from(token), staticRoot: directory };
+  const admissions: number[] = [];
+  const liveAudio = () => {
+    const audio = controller.snapshot().audio;
+    if (audio.kind === 'fault') throw new Error(audio.error);
+    return audio.kind === 'ready' ? audio : undefined;
+  };
+  let setups = 0;
+  const server = createGateway(config, {
+    snapshot: () => controller.snapshot(),
+    subscribe: listener => controller.subscribe(listener),
+    async command(target, input) {
+      if (input && typeof input === 'object' && 'command' in input) {
+        if (input.command === 'configureJiggle') {
+          setups++;
+          if (setups === 1) return { outcome: 'unknown' };
+          if (setups === 2) {
+            const result = await controller.command(target, input);
+            assert.equal(result.outcome, 'applied');
+            return decodeNativeOutcome({ ...result, hostEpoch: 'old-native-epoch' });
+          }
+          if (setups === 3) return { outcome: 'rejected', error: 'Wait for song selection to finish before sending this command' };
+        }
+        if (input.command === 'inputAttach') admissions.push(setups);
+      }
+      return controller.command(target, input);
+    },
+    confirmedRetirement: target => controller.confirmedRetirement(target),
+    setAudio: () => { throw new Error('The peripheral service cannot enable audio'); },
+    close: () => controller.close(),
+  });
+  const abort = new AbortController();
+  let running: Promise<void> | undefined;
+  try {
+    await writeFile(tokenFile, token, { mode: 0o600 });
+    await writeFile(helper, `#!${process.execPath}
+const fs = require('node:fs'), rl = require('node:readline');
+const session = Number(process.argv[2]);
+const send = record => process.stdout.write(JSON.stringify({ session, ...record }) + '\\n');
+fs.appendFileSync(${JSON.stringify(helperStarts)}, 'start\\n');
+send({ type: 'ready', version: 2, switches: [{ controlId: 'pedal', state: 'released' }] });
+const timer = setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(tap)})) return;
+  clearInterval(timer);
+  send({ type: 'button', controlId: 'pedal', sequence: 1, down: true });
+  send({ type: 'button', controlId: 'pedal', sequence: 2, down: false });
+}, 5);
+rl.createInterface({ input: process.stdin }).on('line', line => { if (line === 'quit') process.exit(0); });
+`, { mode: 0o700 });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    config.origin = `http://127.0.0.1:${address.port}`;
+    controller.setAudio('on');
+    const audio = await until(liveAudio);
+    running = servePeripheral({
+      version: 2, origin: config.origin, tokenFile, helperExecutable: helper, inputMap: pedalMap,
+      bindingRevision: 1, jiggle: { minimumTravel: 4, minimumReversal: 2 },
+    }, abort.signal, {
+      present: async () => true, fingerprint: async () => 'same-board', retryMs: 10,
+      report: () => {},
+    });
+    await until(() => liveAudio()?.performance.state.inputRouting?.producers.some(value => value.kind === 'physical') || undefined,
+      'the service did not retry jiggle setup and admit the physical source');
+    assert.deepEqual(admissions, [4], 'only current-engine jiggle acknowledgment admits the source');
+    assert.equal(await readFile(helperStarts, 'utf8'), 'start\n', 'retries keep the same physical helper');
+    const target = { attempt: audio.attempt, hostEpoch: audio.performance.hostEpoch };
+    const started = await controller.command(target, { command: 'start', args: { bpm: 120, countInBars: 0, startBar: 1, endBar: 4, loop: true } });
+    assert.equal(started.outcome, 'applied');
+    await writeFile(tap, '');
+    const hit = await until(() => {
+      const state = liveAudio()?.performance.state.tempoHits;
+      return state?.count === 1 ? state.latest ?? undefined : undefined;
+    }, 'the pedal tap did not reach the native tempo estimator');
+    assert.equal(hit.source, 'pedal');
+    assert.equal(liveAudio()?.attempt, audio.attempt, 'setup recovery does not restart native audio');
+  } finally {
+    abort.abort();
+    await running?.catch(() => {});
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await controller.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -45,8 +45,8 @@ double level(pf_engine* engine, int id) {
   }
   return -1;
 }
-std::vector<double> empty_program(std::initializer_list<double> bindings = {}) {
-  std::vector<double> data{PF_COMPILED_MAGIC, PF_COMPILED_VERSION, 4, 6, 120, 6, 25, 25, 0, 0, 0, 0, 0, 1, 2, 3};
+std::vector<double> empty_program(std::initializer_list<double> bindings = {}, int beats_per_bar = 4) {
+  std::vector<double> data{PF_COMPILED_MAGIC, PF_COMPILED_VERSION, double(beats_per_bar), 6, 120, 6, 25, 25, 0, 0, 0, 0, 0, 1, 2, 3};
   data.push_back(PF_INPUT_MAGIC);
   data.push_back(bindings.size() / PF_INPUT_BINDING_FIELDS);
   data.insert(data.end(), bindings);
@@ -208,6 +208,47 @@ void pedal_tempo_waits_for_the_next_downbeat(int count_in, bool cancel) {
   if (count_in == 0) require(state[PF_BAR_NUMBER] == 2, "the pedal takes effect on the next song bar");
   require(std::abs(clock[BT_S_NEXT_BEAT_FRAME] - (downbeat + 5000)) < 1e-7,
           "the fractional sample after the downbeat uses the new interval");
+}
+void six_eighth_note_pedal_taps_keep_the_written_bar() {
+  Engine engine;
+  load(engine, empty_program({}, 6));
+  attach(engine, 0, 1, PF_INPUT_PHYSICAL, 63);
+  ok(engine, pf_start(engine, 150, 0, 1, 6, 0, 0));
+  auto advance = [&](uint32_t frames) {
+    while (frames) {
+      const auto size = std::min(frames, 128u);
+      render(engine, size);
+      frames -= size;
+    }
+  };
+  std::array<double, PF_FIELDS> state{};
+  std::array<double, PF_TEMPO_FIELDS> tempo{};
+  std::array<double, BT_S_COUNT> clock{};
+  constexpr unsigned frames_per_written_count = 3200;
+  advance(2 * frames_per_written_count + 1);
+  pf_snapshot(engine, state.data());
+  require(state[PF_BAR_NUMBER] == 1 && state[PF_BEAT_NUMBER] == 2,
+    "the first eighth-note pedal tap can occur on count two");
+  bt_snapshot(pf_tracker(engine), clock.data());
+  const double epoch = clock[BT_S_EPOCH];
+  const double phase = clock[BT_S_PHASE];
+  for (int tap = 0; tap < 6; ++tap) {
+    event(engine, 0, 1, 2 * tap + 1, 4, 1);
+    event(engine, 0, 1, 2 * tap + 2, 4, 0);
+    pf_snapshot(engine, state.data());
+    require(state[PF_BAR_NUMBER] == (tap == 5 ? 2 : 1) && state[PF_BEAT_NUMBER] == (tap == 5 ? 1 : tap + 2),
+      "each tap follows the next written count across the bar line");
+    pf_tempo_info(engine, tempo.data());
+    bt_snapshot(pf_tracker(engine), clock.data());
+    require(tempo[PF_TEMPO_COUNT] == tap + 1 && clock[BT_S_EPOCH] == epoch,
+      "every numbered eighth-note pedal tap is counted without restarting the clock");
+    if (tap == 0) require(!tempo[PF_TEMPO_ESTIMATED] && clock[BT_S_PHASE] == phase,
+      "the first pedal tap does not infer a downbeat or reset phase");
+    else require(tempo[PF_TEMPO_ESTIMATED] && tempo[PF_TEMPO_BPM] == 150,
+      "150 eighth notes per minute estimates 150 chart counts, without a dotted-quarter conversion");
+    if (tap < 5) advance(frames_per_written_count);
+  }
+  require(state[PF_BEATS_PER_BAR] == 6, "each written bar retains six counts");
 }
 void mushroom_capture_checks(bool pending, bool second_press) {
   Engine engine;
@@ -732,6 +773,7 @@ int main() {
   pedal_tempo_waits_for_the_next_downbeat(1, false);
   pedal_tempo_waits_for_the_next_downbeat(2, false);
   pedal_tempo_waits_for_the_next_downbeat(1, true);
+  six_eighth_note_pedal_taps_keep_the_written_bar();
   mushroom_capture_checks(true, false);
   mushroom_capture_checks(false, false);
   mushroom_capture_checks(false, true);

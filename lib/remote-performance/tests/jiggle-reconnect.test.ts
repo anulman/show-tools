@@ -11,7 +11,7 @@ import song from '../../../songs/dance-yrself-clean.js';
 import { compiledProgramBytes } from '../../performance/compiled-native.js';
 import { encodeCommand, encodeInitialProfiles } from '../commands.js';
 import { HostConnection } from '../host-connection.js';
-import { decodeSnapshot } from '../observation.js';
+import { createSnapshotDecoder } from '../observation.js';
 import { prepareHost } from '../prepare.js';
 
 async function until<T>(read: () => T | undefined | Promise<T | undefined>): Promise<T> {
@@ -30,7 +30,7 @@ test('native IPC reconnect reapplies jiggle settings without losing partial moti
   const socket = join(directory, 'socket');
   const host = spawn(binary, [socket, '8000', '127', '32', '30', '.25', '--step']);
   let connection: HostConnection | undefined;
-  let current: ReturnType<typeof decodeSnapshot> = null;
+  let current: ReturnType<ReturnType<typeof createSnapshotDecoder>> = null;
   const snapshot = () => { assert.ok(current); return current; };
   try {
     await until(() => { if (host.exitCode !== null) throw new Error('Native host exited'); return stat(socket).then(() => true).catch(() => undefined); });
@@ -44,6 +44,7 @@ test('native IPC reconnect reapplies jiggle settings without losing partial moti
     await prepareHost(socket, manifest, packet, profiles);
     const connect = async () => {
       current = null;
+      const decodeSnapshot = createSnapshotDecoder();
       const opened = new HostConnection(socket, frame => { if (frame.tag === 5) current = decodeSnapshot(frame.payload, opened.processEpoch); });
       connection = opened;
       await until(() => current ?? undefined);

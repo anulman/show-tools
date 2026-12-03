@@ -5,7 +5,7 @@
 
 namespace native_host {
 constexpr uint32_t frame_magic = 0x31544853;
-constexpr uint16_t frame_version = 1;
+constexpr uint16_t frame_version = 2;
 constexpr uint32_t max_frame_payload = 8 * 1024 * 1024;
 constexpr uint32_t frame_header_size = 16;
 struct FrameHeader { uint16_t tag; uint32_t length, sequence; };

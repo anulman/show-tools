@@ -11,8 +11,8 @@ try:
    x=s.recv(n-len(b)); assert x; b+=x
   return b
  def recv():
-  m,v,t,l,q=struct.unpack('<IHHII',getn(16)); assert (m,v)==(0x31544853,1); return t,q,getn(l)
- def send(t,q,b=b''): s.sendall(struct.pack('<IHHII',0x31544853,1,t,len(b),q)+b)
+  m,v,t,l,q=struct.unpack('<IHHII',getn(16)); assert (m,v)==(0x31544853,2); return t,q,getn(l)
+ def send(t,q,b=b''): s.sendall(struct.pack('<IHHII',0x31544853,2,t,len(b),q)+b)
  tag,seq,hello=recv(); assert tag==1; ident=hello[:32]; send(2,0)
  t,q,b=recv(); assert t==5 and struct.unpack_from('<I',b,16)[0]==0
  table=[0x50464331,6,4,4,120,4,25,25,3,7,4,0,0,1,2,3,0,1,0,2,0,1,2,0,0,0,2,0,3,0,1,3,0,0,1,3,0,4,0,1,4,0,2,0,0,0,-1,3,1,0,0,-1,-1,0,0,0,1,-1,5,1,0,1,0,0,0,0,0,2,-1,4,1,0,-1,1,1,0,1,1,2,-1,3,1,0,2,-1,-1,0,0,0,3,3,6,2,3.25,-1,-1,-1,0,1,1,3,-1,4,1,0,-1,2,2,0,0,0,4,-1,7,0,0,-1,-1,0,0,0,0,1,1,0,1,1,1,1,2,2,1]
@@ -42,9 +42,11 @@ try:
  assert result(1)[0]==0
  changed=bytearray(setup)
  struct.pack_into('<d',changed,len(changed)-24,2)
- generation=inputs(snapshot())[0]; assert generation>=1
+ installed=snapshot(); assert struct.unpack_from('<I',installed,16)[0]==len(manifest)
+ generation=inputs(installed)[0]; assert generation>=1
  profiles=struct.pack('<I6I6I',1,1,0,0,0,0,0,2,1,1,1,1,1)+struct.pack('<II4d',1,1,100,.2,.5,0)
  send(3,2,ident+struct.pack('<H',10)+profiles); assert result(2)[0]==0
+ assert struct.unpack_from('<I',snapshot(),16)[0]==0, 'steady-state publication repeated the entire song manifest'
  stale=struct.pack('<I6I6I',1,1,0,0,0,0,0,2,1,1,1,1,1)+struct.pack('<II4d',1,1,200,.2,.5,0)
  send(3,3,ident+struct.pack('<H',10)+stale); assert result(3)[0]!=0
  send(3,4,ident+struct.pack('<H6d',1,120,1,1,4,0,0)); assert result(4)[0]==0
@@ -108,10 +110,10 @@ def fragmented_input_priority(invalidation, panic, saturated=False):
     return data
    def receive_frame():
     magic,version,tag,length,sequence=struct.unpack('<IHHII',read_exact(16))
-    assert (magic,version)==(0x31544853,1)
+    assert (magic,version)==(0x31544853,2)
     return tag,sequence,read_exact(length)
    def frame(tag,sequence,payload=b''):
-    return struct.pack('<IHHII',0x31544853,1,tag,len(payload),sequence)+payload
+    return struct.pack('<IHHII',0x31544853,2,tag,len(payload),sequence)+payload
    tag,sequence,hello=receive_frame(); assert tag==1
    identity=hello[:32]; client.sendall(frame(2,0))
    def result(sequence):

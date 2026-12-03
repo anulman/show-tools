@@ -6,7 +6,7 @@ import { PF } from '../../performance/wasm-abi.js';
 import { PF as LIGHT } from '../../performance/light-abi.js';
 import { tunerImageFixture } from './tuner-fixture.js';
 import { lightFixture } from './light-fixture.js';
-import { decodeSnapshot, parseManifest, parseManifestProgram } from '../observation.js';
+import { createSnapshotDecoder, parseManifest, parseManifestProgram } from '../observation.js';
 
 function counted(values: number[]) {
 	const bytes = Buffer.alloc(4 + values.length * 8);
@@ -20,7 +20,7 @@ test('an unprepared native host has no tuner observation yet', () => {
     PF.VOICE_PROFILES * PF.MAX_LIVE_EFFECTS * PF.VOICE_EFFECT_FIELDS, PF.LIVE_FIELDS,
     PF.COMPILED_MAX_TAKES * PF.TAKE_FIELDS, PF.TEMPO_FIELDS, LIGHT.LIGHT_FIELDS, PF.TUNER_FIELDS, PF.INPUT_INFO_FIELDS];
   const payload = Buffer.concat([Buffer.alloc(52), ...arrays.map(length => counted(Array(length).fill(0)))]);
-  assert.equal(decodeSnapshot(payload, 'unprepared'), null);
+  assert.equal(createSnapshotDecoder()(payload, 'unprepared'), null);
 });
 
 test('validates manifest digest and decodes copied native arrays', async () => {
@@ -42,7 +42,16 @@ test('validates manifest digest and decodes copied native arrays', async () => {
 		Array(PF.VOICE_PROFILES * PF.MAX_LIVE_EFFECTS * PF.VOICE_EFFECT_FIELDS).fill(0), Array(PF.LIVE_FIELDS).fill(0),
 		Array(PF.COMPILED_MAX_TAKES * PF.TAKE_FIELDS).fill(0), Array(PF.TEMPO_FIELDS).fill(0), lights, tunerImageFixture(), inputs];
 	const payload = Buffer.concat([header, manifest, digest, ...arrays.map(counted)]);
+	const decodeSnapshot = createSnapshotDecoder();
 	const decoded = decodeSnapshot(payload, 'run');
+	const compactHeader = Buffer.from(header);
+	compactHeader.writeUInt32LE(0, 16);
+	const compact = Buffer.concat([compactHeader, digest, ...arrays.map(counted)]);
+	assert.equal(decodeSnapshot(compact, 'run')?.song, decoded?.song);
+	assert.throws(() => createSnapshotDecoder()(compact, 'run'), /unknown song manifest/);
+	const wrongDigest = Buffer.from(compact);
+	wrongDigest[20] ^= 1;
+	assert.throws(() => decodeSnapshot(wrongDigest, 'run'), /unknown song manifest/);
 	assert.deepEqual(decoded?.lights, lights);
 	assert.equal(decoded?.state.channels.length, 4);
 	assert.equal(decoded?.state.runId, 'run:2');
