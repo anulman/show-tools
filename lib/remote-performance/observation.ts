@@ -73,7 +73,9 @@ export function parseManifestProgram(bytes: Buffer, digest: Buffer) {
 	return { ...metadata, packet: decoded.bytes };
 }
 
-const message = (code: number) => `Native error ${code}`;
+const message = (code: number) => code === PF.CAPTURE_BUSY
+  ? 'A capture is armed or recording. Finish it first.'
+  : `Native error ${code}`;
 function decodeSnapshot(payload: Buffer, runId: string, resolveManifest: (bytes: Buffer, digest: Buffer) => ReturnType<typeof parseManifest>) {
 	const reader = new Reader(payload);
 	const revision = reader.u64();
