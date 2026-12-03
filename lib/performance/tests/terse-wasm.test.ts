@@ -968,34 +968,26 @@ test('You Wanted a Hit follows the straight kick and the fill from one pickup-al
   } finally { native.dispose(); }
 });
 
-test('All My Friends captures Piano 1 once and switches slices on the written pickups', async () => {
+test('All My Friends follows named Piano 1 loops captured at matching pickups', async () => {
   const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/all-my-friends.musicxml', import.meta.url), 'utf8'));
-  const piano = song.takes.findIndex(take => take.voiceId === 'piano-1');
-  const track = song.followTracks?.find(candidate => candidate.voiceId === 'piano-1');
-  assert(track && piano >= 0);
-  assert.equal(song.takes.filter(take => take.voiceId === 'piano-1').length, 1);
-  assert.deepEqual(song.takes[piano].begin, { bar: 1, beat: 3.5 });
-  assert.deepEqual(song.takes[piano].captureEnd, { bar: 4, beat: 3.5 });
-  const selectionAt = (bar: number) => {
-    const event = track.events.find(entry => entry.at.bar === bar);
-    assert(event);
-    assert.equal(event.at.beat, 3.5);
-    return song.selections.findIndex(selection => selection.id === event.selectionId);
-  };
-  const accented = selectionAt(4), straight = selectionAt(38);
-  assert.deepEqual(song.selections[accented].window, { kind: 'slice', beginCount: 0, endCount: 4, loopCounts: 4 });
-  assert.deepEqual(song.selections[straight].window, { kind: 'slice', beginCount: 4, endCount: 8, loopCounts: 4 });
-  assert.equal(selectionAt(40), accented);
-  assert.deepEqual(track.events.at(-1), { at: { bar: 264, beat: 3.5 }, selectionId: null });
+  const straight = song.takes.findIndex(take => take.sourceName === 'straight');
+  const fill = song.takes.findIndex(take => take.sourceName === 'roll');
+  assert(straight >= 0 && fill >= 0);
+  assert.deepEqual(song.takes[straight].begin, { bar: 1, beat: 3.5 });
+  assert.deepEqual(song.takes[straight].captureEnd, { bar: 3, beat: 3.5 });
+  assert.deepEqual(song.takes[fill].begin, { bar: 5, beat: 3.5 });
+  assert.deepEqual(song.takes[fill].captureEnd, { bar: 7, beat: 3.5 });
   const native = engine(Array.from(encodeCompiledProgram(song)));
   try {
     native.prepareLiveEffects([]);
     native.setMicrophone(true);
     native.start({ runId: 'piano-marked-follow', bpm: song.chart.bpm, countInBars: 1, startBar: 1, endBar: 45 });
-    for (const [bar, selection] of [[5, accented], [39, straight], [41, accented]]) {
+    for (const [bar, active, idle] of [[8, fill, straight], [39, straight, fill], [41, fill, straight]]) {
       for (let block = 0; (native.state().bar ?? 0) < bar && block < 2000; block++) render(native, 1024);
       assert.equal(native.state().bar, bar);
-      assert.equal(native.compiledTake(piano).selectionIndex, selection);
+      const takes = native.state().compiledTakes;
+      assert.equal(takes?.[active]?.playback, 'playing');
+      assert.equal(takes?.[idle]?.playback, 'idle');
     }
   } finally { native.dispose(); }
 });

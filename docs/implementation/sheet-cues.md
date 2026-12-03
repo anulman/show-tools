@@ -28,7 +28,7 @@ Put bare `follow` in a Lead-in cell before the pad's mapped Lead-in column. Keep
 
 On a loop row, `follow r4&` records from the count-in pickup and selects one recorded bar per sampled mark at the preceding 4&. End that capture with `c4&` and end playback with `x4&`. In You Wanted a Hit, `-'` selects the first straight kick bar and `!'` selects the last captured bar, the fill.
 
-For All My Friends, write `follow(4&)` in Piano 1's cue lead-in and `r4&` and `c4&` at the written capture bars. The first captured window leading into a given mark supplies its sampled counterpart. Here `!'` uses bar 2's window and `-'` uses bar 3's. Each window starts at the preceding 4&. Write `x4&` at the final release.
+All My Friends uses bare `follow` to switch between named Piano 1 loops. Captures may run between downbeats or matching pickups in the last beat. For a pickup capture, mark the pattern in the bars after the initial pickup through the bar containing the closing pickup. Here `!'` selects `roll` and `-'` selects `straight`, with chart-driven switches on the downbeat.
 
 On a mapped follow row, put `follow(4)` or `follow(3&)` in the lead-in and use the same count on the row’s `r` and `c`. One continuous capture supplies all the slices. The commit stores it. The engine starts each slice at the written seam. Use one `x` with a written count or `xb` for the final automatic release.
 
