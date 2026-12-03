@@ -7,7 +7,7 @@ const timeoutMs = 10000;
 
 export function calibratePhoneShake(
   tuning: TambourineTuning, direction: TambourineDirection | undefined, signal: AbortSignal,
-  prompt: (text: string) => void,
+  prompt: (text: string) => void, preserveTuning = false,
 ) {
   let accept: ((reading: MotionReading) => void) | undefined;
   const wait = () => new Promise<{ tuning: TambourineTuning; direction: TambourineDirection | undefined } | undefined>((resolve, reject) => {
@@ -57,7 +57,7 @@ export function calibratePhoneShake(
         const shake = Math.max(4, Math.min(tuning.shake, peak * .55));
         const hardShake = Math.max(shake + 1, Math.min(tuning.hardShake, peak * 1.15));
         finish();
-        resolve({ tuning: { ...tuning, shake, hardShake }, direction: calibratedDirection });
+        resolve({ tuning: preserveTuning ? tuning : { ...tuning, shake, hardShake }, direction: calibratedDirection });
       }
     };
   });
