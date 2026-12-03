@@ -18,6 +18,8 @@ on:
       - 'scripts/stage-session-release.py'
       - 'scripts/tests/stage-session-release.test.py'
       - 'scripts/build-session-release.ts'
+      - 'scripts/require-release-main.ts'
+      - 'scripts/tests/require-release-main.test.ts'
       - 'scripts/session-bundles.ts'
       - 'scripts/check-focused.ts'
       - 'scripts/tests/check-focused.test.ts'
@@ -99,6 +101,8 @@ jobs:
       - run: npm run typecheck
       - name: Test focused check selection
         run: node --import tsx --test scripts/tests/check-focused.test.ts
+      - name: Test that deployable releases require GitHub main
+        run: node --import tsx --test scripts/tests/require-release-main.test.ts
       - name: Test release staging without executing release code
         run: python3 scripts/tests/stage-session-release.test.py
       - name: Test remote controls without hardware

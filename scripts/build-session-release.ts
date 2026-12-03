@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { readSongCatalog } from './build-song-catalog.js';
+import { requireReleaseMain } from './require-release-main.js';
 import { SET_SONGS } from '../songs/routes.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -18,6 +19,12 @@ const options = Schema.decodeUnknownSync(Schema.Struct({
   'reviewed-revision': Schema.optionalKey(revisionString), 'desk-preview': Schema.optionalKey(Schema.Boolean),
 }))(parseArgs({ options: { 'native-artifact': { type: 'string' }, 'peripheral-artifact': { type: 'string' }, 'node-runtime': { type: 'string' },
   'song-catalog': { type: 'string' }, out: { type: 'string' }, 'reviewed-revision': { type: 'string' }, 'desk-preview': { type: 'boolean' } } }).values);
+const assertCommittedSource = () => {
+  if (execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim()) throw new Error('Commit or remove source changes before building a release');
+};
+assertCommittedSource();
+const sourceRevision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+const mainRevision = requireReleaseMain({ root, sourceRevision });
 const native = resolve(options['native-artifact']);
 const peripheral = await readPeripheralArtifact(root, resolve(options['peripheral-artifact']));
 const runtime = resolve(options['node-runtime']);
@@ -26,11 +33,6 @@ const output = resolve(options.out);
 const benchFiles = ['raw_keys.py', 'publish_marker.py', 'raw_motion.py'];
 const bench = new Map(await Promise.all(benchFiles.map(async name => [name, await readFile(join(root, 'lib/peripherals/bench', name))] as const)));
 const sha256 = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
-const assertCommittedSource = () => {
-  if (execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim()) throw new Error('Commit or remove source changes before building a release');
-};
-assertCommittedSource();
-const sourceRevision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 if (basename(output) !== `show-tools-session-release-${sourceRevision.slice(0, 7)}`) throw new Error('Output directory must identify the exact source revision');
 const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const commitIdentity = (revision: string) => ({ revision: git('rev-parse', '--verify', `${revision}^{commit}`),
@@ -85,6 +87,7 @@ for (const name of benchFiles) if (!tracked.has(`lib/peripherals/bench/${name}`)
 const reviewSources = new Set(git('ls-files', '-z', '--', 'lib', 'scripts/build-session-release.ts',
   'scripts/build-song-catalog.ts', 'scripts/build-rehearsal-catalog.ts', 'scripts/tests/build-song-catalog.test.ts', 'scripts/session-bundles.ts', 'scripts/peripheral-artifact.ts', 'scripts/build-peripheral-artifact.ts',
   'scripts/stage-session-release.py', 'scripts/tests/stage-session-release.test.py',
+  'scripts/require-release-main.ts', 'scripts/tests/require-release-main.test.ts',
   'scripts/build-ui.ts', 'scripts/generate-sampler-abi.ts', 'scripts/wasm-exports.ts', '.github/workflows/native-host.yml', '.github/workflows/peripherals.yml',
   'package.json', 'package-lock.json', ...(options['desk-preview'] ? ['scripts/build-desk-preview.ts', 'ui/desk-start', 'ui/practice', 'ui/tuner', 'songs'] : [])).split('\0').filter(Boolean));
 for (const name of Object.keys(SESSION_BUNDLES)) {
@@ -100,7 +103,7 @@ for (const path of [...reviewSources].sort()) {
   await mkdir(dirname(destination), { recursive: true });
   await cp(join(root, path), destination);
 }
-await writeFile(join(output, 'provenance/source.json'), JSON.stringify({ schemaVersion: 1, source: sourceIdentity,
+await writeFile(join(output, 'provenance/source.json'), JSON.stringify({ schemaVersion: 1, source: sourceIdentity, mainRevision,
   reviewed: reviewedIdentity, native: commitIdentity(nativeRevision), nativeSourcesEquivalent: true,
   peripheral: commitIdentity(peripheral.sourceRevision), peripheralSourcesEquivalent: true,
   build: { nodeVersion: process.version, platform: process.platform, arch: process.arch },

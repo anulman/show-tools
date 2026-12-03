@@ -332,7 +332,7 @@ For an installed song, authenticated `GET /api/charts/<id>` returns `songId`, `m
 
 Named publication updates future previews and leaves the loaded session on its current chart and takes. Explicitly load the song to use the new chart under the normal song selection rules. To reload the active song through the UI, switch songs and back while stopped. The Standby **Publish chart** action takes effect immediately and asks you to reload first if a named publication changed the chart since it was loaded.
 
-Build a relocatable Linux release after CI has produced the matching native artifact:
+Merge the change into GitHub `main`, then check out its current tip. Build a relocatable Linux release after CI has produced the matching native artifact. The builder reads GitHub directly and rejects stale or unmerged source.
 
 ```sh
 node --import tsx scripts/build-peripheral-artifact.ts --out NEW_PERIPHERAL_ARTIFACT_DIRECTORY

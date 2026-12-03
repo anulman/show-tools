@@ -12,19 +12,19 @@ Initial installation leaves the user unit disabled and user lingering unchanged.
 
 ## Inspect and stage the immutable release
 
-Use the reviewed `scripts/stage-session-release.py` from the matching source. Transport the exact archive through the separately reviewed peer-restricted artifact listener. Keep credentials out of the archive and listener.
+Use the current reviewed `scripts/stage-session-release.py` from `main`. On the EliteDesk, keep that copy at `/home/anulman/.local/share/show-tools/staging/stage-session-release.py`. Transport the exact archive through the separately reviewed peer-restricted artifact listener. Keep credentials out of the archive and listener.
 
 Run the stager with the archive path, independently supplied SHA256, byte count, full source revision, and canonical private application root:
 
 ```sh
-python3 stage-session-release.py ARCHIVE SHA256 BYTE_COUNT SOURCE_REVISION /home/anulman/.local/share/show-tools
+python3 /home/anulman/.local/share/show-tools/staging/stage-session-release.py ARCHIVE SHA256 BYTE_COUNT SOURCE_REVISION /home/anulman/.local/share/show-tools
 ```
 
 The stager derives archive root `show-tools-session-release-<source7>` and destination `releases/session-<source7>`. It validates the complete manifest, hashes, runtime pin, native provenance, review sources, paths and file types before promotion. It never executes release code or modifies services, profiles, or credentials. Repeating an identical stage verifies the existing release. A different existing release is not overwritten.
 
-Review `release.json`, `SHA256SUMS`, `provenance/source.json`, native compiler/package/runtime-dependency records, and the complete sources under `provenance/source/`. The source record compares reviewed and packaged Git trees and checks native-source equivalence with the CI artifact. Review the full installer ownership/drop-in checks, native lifecycle, identity resolver, and acquisition code before running the CLI.
+Review `release.json`, `SHA256SUMS`, `provenance/source.json`, native compiler/package/runtime-dependency records, and the complete sources under `provenance/source/`. The source record compares reviewed and packaged Git trees and checks native-source equivalence with the CI artifact. A new release must carry the GitHub `main` revision observed at build time and that revision must match the packaged source. Build with GitHub access. Staging can run offline from the reviewed archive and checksum. Review the full installer ownership/drop-in checks, native lifecycle, identity resolver, and acquisition code before running the CLI.
 
-Peripheral-enabled releases also include `native/peripheral/` with its own source revision, build input hashes, compiler record, and checksums. The bundled `bin/show-tools-peripheral` runs using the release's Node executable. Staging checks its layout and Linux executable without starting it. Device permissions and physical Linux acceptance remain separate installation checks. Older releases without this component retain their original staging contract.
+Peripheral-enabled releases also include `native/peripheral/` with its own source revision, build input hashes, compiler record, and checksums. The bundled `bin/show-tools-peripheral` runs using the release's Node executable. Staging checks its layout and Linux executable without starting it. Device permissions and physical Linux acceptance remain separate installation checks. Already installed releases retain their original manifests and remain available for rollback.
 
 ## Provision only the reviewed app paths
 
