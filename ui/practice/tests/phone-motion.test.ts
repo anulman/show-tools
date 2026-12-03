@@ -1,5 +1,6 @@
 import { tambourineGrooveDetector } from '../tambourine-groove.js';
 import { captureDownstrokeAxis, normalizeDownstrokeAxis } from '../tambourine-direction.js';
+import { calibratePhoneShake } from '../phone-calibration.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TAMBOURINE_DEFAULTS, enablePhoneMotion, browserMotionSurface, gyroscopeDetector, shakeDetector, tambourineDetector, type MotionReading, type MotionSurface, type TambourineSlot, type TambourineTrace, type TambourineTuning } from '../phone-motion.js';
@@ -10,6 +11,26 @@ function fixture(permission?: MotionSurface['permission']) {
     listen(listener) { receive = listener; return () => { removed++; receive = undefined; }; }, hide(listener) { hide = listener; return () => { removed++; hide = undefined; }; } };
   return { surface, read(x: number, time: number, gravity = false, rotation?: MotionReading['rotation']) { receive?.({ x, y: 0, z: 0, time, gravity, rotation }); }, hide() { hide?.(); }, removed: () => removed };
 }
+test('phone calibration refreshes a saved wrist axis for this run and cancels on Stop', async () => {
+  const signal = new AbortController();
+  const saved = { ...TAMBOURINE_DEFAULTS, shake: 10 };
+  const calibration = calibratePhoneShake(saved, [1, 0, 0], signal.signal, () => {});
+  const result = calibration.wait();
+  const read = (time: number, acceleration: number, speed: number) =>
+    calibration.read({ x: acceleration, y: 0, z: 0, time, gravity: false, rotation: { x: 0, y: speed, z: 0 } });
+  for (const time of [0, 40, 80, 130]) assert(read(time, 0, 0));
+  for (const time of [145, 160, 175]) assert(read(time, 8, 160));
+  for (const time of [195, 250, 320]) assert(read(time, 0, 0));
+  const fit = await result;
+  assert.deepEqual(fit?.direction, [0, 1, 0]);
+  assert(fit && fit.tuning.shake < saved.shake);
+  assert.equal(read(340, 0, 0), false, 'performance input resumes after calibration');
+  assert.equal(saved.shake, 10);
+  const pending = calibration.wait();
+  signal.abort();
+  assert.equal(await pending, undefined);
+  assert.equal(read(360, 0, 0), false);
+});
 test('motion permission gates listeners, delivers manual hits and cleans up on hide or song replacement', async () => {
   const env = fixture(async () => 'granted'), abort = new AbortController(); let hits = 0, current = true;
   const connection = await enablePhoneMotion({ surface: env.surface, signal: abort.signal, current: () => current, hit: () => hits++ });
