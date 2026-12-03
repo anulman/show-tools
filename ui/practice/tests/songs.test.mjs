@@ -5,12 +5,12 @@ import { playableBars } from '../../../lib/performance/chart.ts';
 
 test('loadable scripts keep song tempo, sheet columns, and trigger patterns separate', async () => {
   const loaded = await Promise.all(SONGS.map(entry => loadSong(entry.id)));
-  assert.deepEqual(loaded.map(song => song.id), ['dance-yrself-clean', 'drunk-girls', 'i-can-change', 'tribulations', 'daft-punk', 'all-i-want', 'you-wanted-a-hit', 'christmas', 'new-york']);
-  assert.deepEqual(loaded.map(song => song.chart.bpm), [98, 144, 117.1, 132, 154, 137, 127, 139.6, 142.6]);
-  assert.deepEqual(loaded.map(song => song.chart.bars[0].column), [3, 4, 5, 3, 4, 3, 2, 3, 3]);
+  assert.deepEqual(loaded.map(song => song.id), ['dance-yrself-clean', 'drunk-girls', 'i-can-change', 'tribulations', 'daft-punk', 'all-i-want', 'you-wanted-a-hit', 'home', 'christmas', 'new-york']);
+  assert.deepEqual(loaded.map(song => song.chart.bpm), [98, 144, 117.1, 132, 154, 137, 127, 124, 139.6, 142.6]);
+  assert.deepEqual(loaded.map(song => song.chart.bars[0].column), [3, 4, 5, 3, 4, 3, 2, 3, 3, 3]);
   const otherSongs = loaded.filter(song => song.id !== 'all-i-want');
-  assert.deepEqual(otherSongs.map(song => song.practice.endBar), [218, 137, 169, 160, 192, 244, 109, 156]);
-  assert.deepEqual(otherSongs.map(song => playableBars(song.chart)), [218, 137, 169, 160, 192, 244, 109, 156]);
+  assert.deepEqual(otherSongs.map(song => song.practice.endBar), [218, 137, 169, 160, 192, 244, 240, 109, 156]);
+  assert.deepEqual(otherSongs.map(song => playableBars(song.chart)), [218, 137, 169, 160, 192, 244, 240, 109, 156]);
   const allIWant = loaded[5];
   assert.equal(allIWant.practice.endBar, playableBars(allIWant.chart));
   assert.equal(allIWant.chart.bars[6].label, '1', 'numbered bar 1 follows six full pickup measures');
