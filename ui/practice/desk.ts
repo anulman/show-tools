@@ -9,6 +9,7 @@ import { calibratePhoneShake } from './phone-calibration.js';
 import { chartMotionInstrument } from './chart-motion-instrument.js';
 import { createTambourineTuning, readTambourineSettings } from './tambourine-tuning.js';
 import type { TambourineDirection } from './tambourine-direction.js';
+import { createWristAccent } from './wrist-accent.js';
 import { createTambourineTrace } from './tambourine-trace.js';
 import { audioMode, audioModeURL, defaultAudioMode, changeAudioMode, type AudioMode } from './audio-mode.js';
 import type { CatalogDocument } from '../../lib/voice-catalog/model.js';
@@ -816,11 +817,17 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     group.id = 'phone-motion-controls';
     group.className = 'voice-row';
     const seen = new Set<string>();
+    const isTribulations = song?.id === 'tribulations';
+    const auditionChoices = isTribulations ? ['tambourine', 'glockenspiel', 'sleigh-bells'].flatMap(id => {
+      const instrument = chartMotionInstrument(sources, id);
+      return instrument ? [{ id, ...instrument }] : [];
+    }) : [];
     const tambourineSlots = sources.filter(source => source.voiceId === 'tambourine').map(source => source.slot);
     const recordedTambourine = [0, 1, 2, 3].every(slot => tambourineSlots.includes(slot));
     for (const source of sources) {
-      const tambourine = song?.id === 'tribulations' && source.voiceId === 'tambourine' && (recordedTambourine || source.slot === 0);
+      const tambourine = isTribulations && source.voiceId === 'tambourine' && (recordedTambourine || source.slot === 0);
       const instrument = chartMotionInstrument(sources, source.voiceId);
+      if (isTribulations && instrument && source.voiceId !== 'tambourine') continue;
       const motionSource = tambourine || instrument ? source.voiceId : String(source.slot);
       if (seen.has(motionSource)) continue;
       seen.add(motionSource);
@@ -831,14 +838,18 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       const readDirection = tuning?.direction ?? ((): TambourineDirection | undefined =>
         saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined);
       const trace = recorded ? createTambourineTrace() : undefined;
+      const accent = recorded || instrument ? createWristAccent() : undefined;
       const name = instrument?.name ?? (tambourine ? 'Tambourine' : source.voiceId);
+      let auditionInstrument = auditionChoices[0];
+      let auditionRevision = 0;
+      const auditionLabel = () => auditionInstrument?.name ?? 'Tambourine';
       const addMotionButton = (auditioning: boolean) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'secondary';
         button.dataset.motionMode = auditioning ? 'audition' : 'chart';
-        const inactiveLabel = auditioning ? 'Audition Tambourine' : `Enable shake · ${name}`;
-        button.textContent = inactiveLabel;
+        const inactiveLabel = () => auditioning ? `Audition ${auditionLabel()}` : `Enable shake · ${name}`;
+        button.textContent = inactiveLabel();
         button.setAttribute('aria-pressed', 'false');
         let control: AbortController | undefined;
         async function enable(fromStart: boolean): Promise<boolean> {
@@ -848,7 +859,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           if (auditioning && remote && !audio) throw new Error('Switch hardware audio to Live to audition Tambourine.');
           phoneMotionAbort?.abort();
           const diagnostics = auditioning ? trace : undefined;
-          if (tuning) diagnostics?.start(tuning.read, remote ? 'Hardware' : 'Browser', tuning.direction);
+          if (tuning) diagnostics?.start(tuning.read, remote ? 'Hardware' : 'Browser', tuning.direction, accent?.accentThreshold);
           const cancel = new AbortController();
           phoneMotionAbort = control = cancel;
           if (fromStart) phoneMotionStartAbort = cancel;
@@ -871,19 +882,20 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           let audition: PerformanceSession | undefined;
           let pendingHits = Promise.resolve();
           let ready = false;
+          let downRevision: number | undefined;
           button.disabled = true;
           button.dataset.motion = 'pending';
-          button.textContent = auditioning ? 'Opening Tambourine audition…' : 'Enabling shake…';
+          button.textContent = auditioning ? `Opening ${auditionLabel()} audition…` : 'Enabling shake…';
           cancel.signal.addEventListener('abort', () => {
             control = undefined;
             if (phoneMotionAbort === cancel) phoneMotionAbort = undefined;
             if (fromStart && phoneMotionStartAbort === cancel) phoneMotionStartAbort = undefined;
             status?.remove();
             delete button.dataset.motion;
-            button.textContent = inactiveLabel;
+            button.textContent = inactiveLabel();
             button.setAttribute('aria-pressed', 'false');
             button.disabled = false;
-            if (auditioning) tuning?.setAuditionActive(false);
+            if (auditioning) { tuning?.setAuditionActive(false); accent?.setAuditionActive(false); }
             diagnostics?.note('Audition stopped');
             if (auditioning) queuePhoneAudition(async () => {
               await pendingHits;
@@ -898,14 +910,16 @@ export async function mountDesk(options: DeskMountOptions = {}) {
               tambourineTuning: () => calibrated?.tuning ?? readTuning(),
               tambourineDirection: () => calibrated ? calibrated.direction : readDirection(),
               tambourineCalibration: auditioning ? tuning?.capture : calibration?.read,
-              tambourineTrace: diagnostics?.record,
+              wristAccentThreshold: accent?.accentThreshold,
+              tambourineTrace: diagnostics ? entry => { diagnostics.record(entry); accent?.observeAccent(entry); } : undefined,
               signal: cancel.signal,
               current,
               hit: stroke => {
                 if (!ready || !current() || (!auditioning && !isRunning())) return;
                 const instance = auditioning ? audition : audio;
                 if (!instance || instance !== audio) return;
-                const slot = instrument ? instrument.slots[stroke] : recorded ? stroke : source.slot;
+                const selected = auditioning ? auditionInstrument : instrument;
+                const slot = selected ? selected.slots[stroke] : recorded ? stroke : source.slot;
                 if (slot === undefined) return;
                 if (!auditioning) {
                   const commandId = `phone-motion/${session}/${++sequence}`;
@@ -913,8 +927,11 @@ export async function mountDesk(options: DeskMountOptions = {}) {
                     if (current() && audio === instance) showError(error);
                   });
                 } else {
+                  const revision = auditionRevision;
+                  if (stroke < 2) downRevision = revision;
+                  if (stroke === 2 && downRevision !== undefined && downRevision !== revision) return;
                   pendingHits = pendingHits.then(async () => {
-                    if (!current() || instance !== audio) return;
+                    if (!current() || instance !== audio || revision !== auditionRevision) return;
                     diagnostics?.note(`Sending sample slot ${slot}`);
                     await instance.auditionTambourine(recorded ? 127 : stroke, recorded ? slot : undefined);
                     if (current()) diagnostics?.note(`Audio accepted sample slot ${slot}`);
@@ -952,10 +969,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             }
             if (!current()) { cancel.abort(); return false; }
             ready = true;
-            if (auditioning) tuning?.setAuditionActive(true);
+            if (auditioning) { tuning?.setAuditionActive(true); accent?.setAuditionActive(true); }
             diagnostics?.note('Audition ready');
             button.dataset.motion = 'active';
-            button.textContent = auditioning ? 'End Tambourine audition' : `Disable shake · ${name}`;
+            button.textContent = auditioning ? `End ${auditionLabel()} audition` : `Disable shake · ${name}`;
             button.setAttribute('aria-pressed', 'true');
             button.disabled = false;
             return true;
@@ -969,10 +986,36 @@ export async function mountDesk(options: DeskMountOptions = {}) {
         if (!auditioning && (tambourine || instrument)) armPhoneMotionOnStart ??= () => enable(true);
         button.addEventListener('click', () => { void act(() => enable(false)); });
         group.append(button);
+        return button;
       };
       addMotionButton(false);
-      if (tambourine) addMotionButton(true);
-      if (tuning) group.append(tuning.root);
+      const auditionButton = tambourine ? addMotionButton(true) : undefined;
+      if (auditionButton && auditionChoices.length > 1) {
+        const label = document.createElement('label');
+        label.className = 'field';
+        label.textContent = 'Audition sound';
+        const picker = document.createElement('select');
+        for (const choice of auditionChoices) {
+          const option = document.createElement('option');
+          option.value = choice.id;
+          option.textContent = choice.name;
+          picker.append(option);
+        }
+        picker.value = auditionInstrument?.id ?? '';
+        picker.addEventListener('change', () => {
+          const next = auditionChoices.find(choice => choice.id === picker.value);
+          if (!next || next === auditionInstrument) return;
+          auditionInstrument = next;
+          auditionRevision++;
+          const motion = auditionButton.dataset.motion;
+          auditionButton.textContent = motion === 'active' ? `End ${next.name} audition`
+            : motion === 'pending' ? `Opening ${next.name} audition…` : `Audition ${next.name}`;
+          trace?.note(`Audition sound: ${next.name}`);
+        });
+        label.append(picker);
+        group.append(label);
+      }
+      if (tambourine && accent) group.append(accent.root);
       if (trace) group.append(trace.root);
       if (currentChart && source.begin.beat === 0 && source.end.beat === 0 && !sources.some(other => other !== source && other.slot === source.slot)) {
         const hint = document.createElement('small');

@@ -1,5 +1,87 @@
 [
   {
+    "id": "tambourine",
+    "name": "Tambourine",
+    "gestures": {
+      "lightHit": 0,
+      "hardHit": 1,
+      "returnShake": 2,
+      "hardReturn": 3
+    },
+    "samples": [
+      {
+        "file": "tambourine/light-hit.wav",
+        "sha256": "0a04146264ab03c3e7836d87f3270750a4724ede2c32355dcc178ee538dae410",
+        "license": {
+          "author": "Versilian Studios LLC",
+          "id": "CC0-1.0",
+          "preparation": "44.1 kHz stereo PCM16. Original onset and gain retained. Trimmed to 950 ms with a 20 ms linear tail fade for the native manifest limit. Source SHA-256: 6fd5af9ec2d94c3b66fa871aecbc2e2844eea155a668fd0f15f07d59ae67dd40.",
+          "source": "https://github.com/sgossner/VCSL/blob/v1.2.2-RC/Idiophones/Struck%20Idiophones/Tambourine%201/Tamb1_Hit_v1_rr1_Mid.wav",
+          "title": "Tamb1_Hit_v1_rr1_Mid.wav",
+          "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+        }
+      },
+      {
+        "file": "tambourine/hard-hit.wav",
+        "sha256": "d00b7e8502a09aeb47f747a71778cd7ba2b489a6d14d9adb9e1ce8a3394b529c",
+        "license": {
+          "author": "Versilian Studios LLC",
+          "id": "CC0-1.0",
+          "preparation": "44.1 kHz stereo PCM16. Original onset and gain retained. Trimmed to 950 ms with a 20 ms linear tail fade for the native manifest limit. Source SHA-256: 885ebf1d70f8e888f576682e4e4112b92b69649162f392c83b3379c91a09cf41.",
+          "source": "https://github.com/sgossner/VCSL/blob/v1.2.2-RC/Idiophones/Struck%20Idiophones/Tambourine%201/Tamb1_Hit_v2_rr1_Mid.wav",
+          "title": "Tamb1_Hit_v2_rr1_Mid.wav",
+          "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+        }
+      },
+      {
+        "file": "tambourine/return.wav",
+        "sha256": "0fcb92a1494e25e163f49a738f1032552896224120361bfd410d84e009caf579",
+        "license": {
+          "author": "Versilian Studios LLC",
+          "id": "CC0-1.0",
+          "preparation": "44.1 kHz stereo PCM16. Original onset and gain retained. Trimmed to 950 ms with a 20 ms linear tail fade for the native manifest limit. Source SHA-256: 5876b66d1e8009b3ee884ff3bf52fbc420b44f9ddffffe830b4074d3dfc09924.",
+          "source": "https://github.com/sgossner/VCSL/blob/v1.2.2-RC/Idiophones/Struck%20Idiophones/Tambourine%201/Tamb1_Shake_rr1_Mid.wav",
+          "title": "Tamb1_Shake_rr1_Mid.wav",
+          "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+        }
+      },
+      {
+        "file": "tambourine/hard-return.wav",
+        "sha256": "0b545693e943717b9595d77dea0d7b9801b2ade06378f19f104d3a7099670568",
+        "license": {
+          "author": "Versilian Studios LLC",
+          "id": "CC0-1.0",
+          "preparation": "44.1 kHz stereo PCM16. Original onset and gain retained. Trimmed to 950 ms with a 20 ms linear tail fade for the native manifest limit. Source SHA-256: 5ab51f8cd9fba10ae7a7125b96a520c69e049687409532b745fddd5356c6d6f3.",
+          "source": "https://github.com/sgossner/VCSL/blob/v1.2.2-RC/Idiophones/Struck%20Idiophones/Tambourine%201/Tamb1_Shake_rr2_Mid.wav",
+          "title": "Tamb1_Shake_rr2_Mid.wav",
+          "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+        }
+      }
+    ]
+  },
+  {
+    "id": "glockenspiel",
+    "name": "Glockenspiel",
+    "gestures": {
+      "lightHit": 0,
+      "hardHit": 0
+    },
+    "samples": [
+      {
+        "file": "glockenspiel/c6.wav",
+        "sha256": "265b6c9c5ca84ff96364a7f183eed979444442e255f40ae73e839c81c00d25e4",
+        "license": {
+          "author": "Versilian Studios LLC",
+          "id": "CC0-1.0",
+          "preparation": "44.1 kHz stereo PCM16. Source starts at 0 ms. Trimmed to 950 ms with a 80 ms tail fade and a 1 ms fade in. Peak -10 dBFS. Source SHA-256: e942cbf502cf6731df2925945fe3234c876cb63f047d91007b6929887f9e4904.",
+          "source": "https://github.com/sgossner/VCSL/blob/v1.2.2-RC/Idiophones/Struck%20Idiophones/Glockenspiel/glock_medium_C6_01.wav",
+          "title": "glock_medium_C6_01.wav",
+          "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+        }
+      }
+    ]
+  },
+  {
     "id": "sleigh-bells",
     "name": "Sleigh bells",
     "gestures": {
