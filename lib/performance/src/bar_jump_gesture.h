@@ -51,7 +51,7 @@ class BarJumpGesture {
   void reset() { *this = {}; }
 
  private:
-  static constexpr double counts_per_bar = 24;
+  static constexpr double counts_per_bar = 48;
 
   bool owns(uint64_t owner) const { return owner != 0 && owner == owner_; }
 

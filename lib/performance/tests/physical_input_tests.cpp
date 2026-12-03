@@ -154,12 +154,12 @@ void pedal_bar_jump_cues_an_immediate_downbeat() {
 
   const auto initial = snapshot();
   input(4, 1);
-  input(7, 23);
+  input(7, 47);
   require(snapshot()[PF_PENDING_BAR] == 0, "fine motion does not steal chart focus");
   input(7, 1);
   require(snapshot()[PF_PENDING_BAR] == 3 && snapshot()[PF_BAR_NUMBER] == 2, "clockwise movement previews a later bar");
   until(engine, 2, 3);
-  input(6, -48);
+  input(6, -96);
   require(snapshot()[PF_PENDING_BAR] == 1 && snapshot()[PF_BEAT_NUMBER] == 3, "counterclockwise movement previews an earlier bar without seeking");
   const auto held = snapshot();
   input(4, 0);
@@ -172,7 +172,7 @@ void pedal_bar_jump_cues_an_immediate_downbeat() {
   require(tempo[PF_TEMPO_COUNT] == 0, "dialing never contributes tempo evidence");
   until(engine, 1, 2);
   input(4, 1);
-  input(7, 48);
+  input(7, 96);
   require(snapshot()[PF_PENDING_BAR] == 3, "preview armed before device detach");
   ok(engine, pf_input_revoke(engine, 0, 1));
   require(snapshot()[PF_PENDING_BAR] == 0 && snapshot()[PF_BAR_NUMBER] == 1, "device detach cancels the preview");
@@ -193,7 +193,7 @@ void bar_jump_preserves_an_unfinished_capture() {
   event(engine, 0, 1, 1, 0, 1);
   until(engine, 1);
   event(engine, 0, 1, 2, 4, 1);
-  event(engine, 0, 1, 3, 7, 48);
+  event(engine, 0, 1, 3, 7, 96);
   event(engine, 0, 1, 4, 4, 0);
   double state[PF_FIELDS], channel[PF_CHANNEL_FIELDS];
   pf_snapshot(engine, state);
