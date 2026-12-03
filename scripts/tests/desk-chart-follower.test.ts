@@ -101,6 +101,14 @@ test('hardware Sheets follows native practice through authenticated GETs with no
     assert.deepEqual(opened, []);
     assert(!messages.some(message => message.startsWith('Helper')));
     publish({ type: 'desk', view: ready });
+    const tuner = { ...performance.tuner, listening: true, preview: { kind: 'note', step: 0 }, pitch: {
+      kind: 'pitched', frequency: 164.81, midi: 52, cents: 0, confidence: .99, rms: .15,
+      note: { midi: 52, letter: 'E', accidental: 0, octave: 3 },
+    } };
+    publish({ type: 'native', serverEpoch: ready.serverEpoch, revision: ready.revision, attempt: 'attempt',
+      performance: { ...performance, tuner } });
+    publish({ type: 'native', serverEpoch: ready.serverEpoch, revision: ready.revision, attempt: 'attempt',
+      performance: { ...performance, tuner: { ...tuner, preview: { kind: 'future-preview' } } } });
     beat(1, 'count-in', null);
     await until(() => releaseFirst);
     beat(2, 'playing', 1);
