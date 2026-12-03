@@ -345,10 +345,12 @@ bool Playback::start(bool loop, uint32_t start_frame) noexcept {
   grains_ = {}; phase_ = 0; rate_ = 1; iteration_ = 0; loop_ = loop; release_remaining_ = 0; state_ = PlaybackState::playing;
   seek_phase(start_frame); return true;
 }
-bool Playback::start_printed_once(uint32_t start_frame) noexcept {
-  if (start_frame >= take_.length_ || !start(false)) return false;
-  phase_ = start_frame;
-  window_period_ = take_.length_;
+bool Playback::start_printed_once(uint32_t start_frame, double speed, uint32_t grain_frames) noexcept {
+  if (start_frame >= take_.length_ || !std::isfinite(speed) || speed <= 0 || !start(false)) return false;
+  source_begin_ = start_frame;
+  window_period_ = take_.length_ - start_frame;
+  printed_speed_ = speed;
+  printed_grain_frames_ = grain_frames;
   printed_once_ = true;
   return true;
 }
@@ -486,7 +488,7 @@ void Playback::stop() noexcept {
 uint64_t Playback::printed_once_remaining_frames() const noexcept {
   if (!printed_once_) return 0;
   if (state_ == PlaybackState::releasing) return release_remaining_;
-  return uint64_t(window_period_ - std::min(window_period_, uint32_t(phase_))) + shadow_->maximum_tail_frames();
+  return uint64_t(std::ceil(std::max(0., window_period_ - phase_) / printed_speed_)) + shadow_->maximum_tail_frames();
 }
 void Playback::reset() noexcept { rate_ = 1; shadow_->reset(); finish(); phase_ = 0; iteration_ = 0; clear_source_end(); printed_history_valid_ = true; }
 Stereo Playback::repeat_tail(double phase) const noexcept {
@@ -500,7 +502,7 @@ Stereo Playback::repeat_tail(double phase) const noexcept {
           before.right + (after.right - before.right) * fraction};
 }
 Stereo Playback::next() noexcept {
-  if (grains_.hop) grains_ = {};
+  if (!printed_once_ && grains_.hop) grains_ = {};
   if (state_ == PlaybackState::playing && phase_ >= window_period_) {
     if (loop_) {
       phase_ = repeat_phase_ + std::fmod(phase_ - window_period_, double(window_period_ - repeat_phase_));
@@ -509,8 +511,10 @@ Stereo Playback::next() noexcept {
   }
   if (state_ == PlaybackState::playing) {
     if (printed_once_) {
-      const auto output = take_.printed_[uint32_t(phase_)];
-      if (++phase_ >= window_period_) stop();
+      const double at = phase_;
+      const auto output = printed_speed_ == 1 ? take_.printed_[source_begin_ + uint32_t(at)] : next_warped(at, printed_grain_frames_);
+      phase_ = at + printed_speed_;
+      if (phase_ >= window_period_) stop();
       return output;
     }
     if (gate_.sample_rate && gate_.position != gate_.target) {
@@ -561,12 +565,15 @@ Stereo Playback::grain_sample(double phase) const noexcept {
   const uint32_t frame = uint32_t(phase);
   const uint64_t source = uint64_t(source_begin_) + frame;
   if (source >= source_end_ || source >= take_.length_) return {};
-  const Stereo before = take_.read_source(uint32_t(source));
+  const auto sample_at = [&](uint32_t frame) {
+    return printed_once_ ? take_.printed_[frame] : take_.read_source(frame);
+  };
+  const Stereo before = sample_at(uint32_t(source));
   const float fraction = float(phase - frame);
   const Stereo tail = repeat_tail(phase);
   if (fraction == 0) return {before.left + tail.left, before.right + tail.right};
   const Stereo after = frame + 1 < window_period_ && source + 1 < source_end_ && source + 1 < take_.length_
-    ? take_.read_source(uint32_t(source + 1)) : Stereo{};
+    ? sample_at(uint32_t(source + 1)) : Stereo{};
   return {before.left + (after.left - before.left) * fraction + tail.left,
           before.right + (after.right - before.right) * fraction + tail.right};
 }
@@ -601,8 +608,9 @@ double Playback::grain_start(double desired, double outgoing, uint32_t hop) cons
 }
 
 Stereo Playback::next_warped(double source_phase, uint32_t grain_frames) noexcept {
-  if (state_ != PlaybackState::playing || !loop_ || !window_period_ || !std::isfinite(source_phase)) return next();
+  if (state_ != PlaybackState::playing || (!loop_ && !printed_once_) || !window_period_ || !std::isfinite(source_phase)) return next();
   if (source_phase < 0 || source_phase >= window_period_) {
+    if (printed_once_) { stop(); return next(); }
     source_phase = std::fmod(source_phase, double(window_period_));
     if (source_phase < 0) source_phase += window_period_;
   }
@@ -629,7 +637,7 @@ Stereo Playback::next_warped(double source_phase, uint32_t grain_frames) noexcep
   }
   phase_ = source_phase + 1;
   printed_history_valid_ = false;
-  return shadow_->process(sample);
+  return printed_once_ ? sample : shadow_->process(sample);
 }
 
 bool Playback::render(float* left, float* right, uint32_t frames) noexcept {

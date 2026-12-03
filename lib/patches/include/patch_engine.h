@@ -107,7 +107,7 @@ class Playback {
   Playback(const Playback&) = delete;
   Playback& operator=(const Playback&) = delete;
   bool start(bool loop, uint32_t start_frame = 0) noexcept;
-  bool start_printed_once(uint32_t start_frame) noexcept;
+  bool start_printed_once(uint32_t start_frame, double speed = 1, uint32_t grain_frames = 0) noexcept;
   bool start_at_capture_end(bool loop) noexcept;
   bool start_window(bool loop, uint32_t begin, uint32_t end, uint32_t period, const Rack& initial) noexcept;
   bool start_sustain(uint32_t begin, uint32_t end, uint32_t overlap, uint32_t attack, const Rack& initial, double averaged_cycle = 0) noexcept;
@@ -129,7 +129,7 @@ class Playback {
   Stereo voice_output(Stereo source) noexcept;
   bool render(float* left, float* right, uint32_t frames) noexcept;
   PlaybackState state() const noexcept { return state_; }
-  uint32_t phase() const noexcept { return uint32_t(phase_); }
+  uint32_t phase() const noexcept { return uint32_t(phase_) + (printed_once_ ? source_begin_ : 0); }
   uint64_t release_remaining_frames() const noexcept { return release_remaining_; }
   uint64_t printed_once_remaining_frames() const noexcept;
   size_t memory_bytes() const noexcept;
@@ -161,6 +161,8 @@ class Playback {
   void finish() noexcept;
   bool loop_ = false;
   bool printed_history_valid_ = true, printed_once_ = false;
+  double printed_speed_ = 1;
+  uint32_t printed_grain_frames_ = 0;
   struct Grains {
     double outgoing = 0, incoming = 0, last_phase = 0;
     uint32_t hop = 0, elapsed = 0;
