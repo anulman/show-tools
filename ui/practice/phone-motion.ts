@@ -315,15 +315,15 @@ export async function enablePhoneMotion({
       if (!active) return;
       if (!current()) { stop(); return; }
       if (detectTambourine) {
-        if (tambourineCalibration?.(reading)) {
-          tambourineTrace?.({ reading, decision: 'calibrating', slots: [] });
-          return;
-        }
         if (wrist) {
           wristAvailable ||= Boolean(angularVelocity(reading) && gravityProjection(reading));
           if (wristAvailable) { wrist(reading); return; }
           firstReading ??= reading.time;
           if (reading.time - firstReading < 160) return;
+        }
+        if (tambourineCalibration?.(reading)) {
+          tambourineTrace?.({ reading, decision: 'calibrating', slots: [] });
+          return;
         }
         const nextTuning = tambourineTuning?.() ?? TAMBOURINE_DEFAULTS;
         const nextDirection = tambourineDirection?.();
