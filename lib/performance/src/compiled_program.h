@@ -127,7 +127,9 @@ class Program {
     int bar = 0, direction = 0;
     double at = 0;
     uint32_t voices = 0;
-    bool resume = false, next_bar = false;
+    enum class Execution { now, next_bar, guaranteed_next_bar };
+    bool resume = false;
+    Execution execution = Execution::now;
     State state = State::waiting;
   };
   std::unique_ptr<KnobCue[]> knob_cues_;

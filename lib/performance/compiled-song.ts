@@ -45,7 +45,7 @@ const AuthoredCueSchema = Schema.Struct({
 const KnobActionFields = {
   voiceIds: list(Schema.NonEmptyString),
   action: Schema.Literals(['stop', 'resume']),
-  execution: Schema.Literals(['now', 'next-bar']),
+  execution: Schema.Literals(['now', 'next-bar', 'guaranteed-next-bar']),
 };
 const KnobCueSchema = Schema.Struct({
   ...KnobActionFields,
@@ -661,7 +661,8 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     if (!validPoint(cue.at, false) || position <= previousKnobCue || !parsed || parsed.beat !== cue.at.beat || parsed.direction !== cue.direction
       || cue.source.sheetId !== song.source.sheetId || coordinate(cue.source.a1).column !== song.chart.bars[cue.at.bar - 1]?.column
       || !cue.voiceIds.length || new Set(cue.voiceIds).size !== cue.voiceIds.length || cue.voiceIds.some(id => !song.voices.some(voice => voice.id === id))
-      || (cue.execution === 'next-bar' && cue.at.bar >= bars)) throw new Error('Invalid authored knob cue.');
+      || (cue.execution !== 'now' && cue.at.bar >= bars)
+      || (cue.execution === 'guaranteed-next-bar' && cue.action !== 'resume')) throw new Error('Invalid authored knob cue.');
     previousKnobCue = position;
   }
   if (song.noteBanks) {
@@ -1257,7 +1258,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const gesture = parseKnobCue(location.text, mapping.meter.numerator);
     if (boundKnobCells.has(location.a1) || !/^knob$/i.test(ref(row, 1).text.trim()) || !bar || !gesture
       || !voiceIds.length || new Set(voiceIds).size !== voiceIds.length || voiceIds.some(id => !mapping.controls.some(control => control.voiceId === id))
-      || (execution === 'next-bar' && bar >= finalBar)) {
+      || (execution !== 'now' && bar >= finalBar) || (execution === 'guaranteed-next-bar' && action !== 'resume')) {
       issue('knob-cue-binding', 'Bind a single timed clockwise or counterclockwise cue to mapped voices inside the chart.', location);
       continue;
     }

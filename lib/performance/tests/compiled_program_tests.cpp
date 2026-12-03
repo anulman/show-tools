@@ -1712,6 +1712,23 @@ void chart_knob_cues_and_tail() {
     4, 1.5, 1, 1, 1, 0,
     PF_COMPILED_TAIL_MAGIC, 1, 6,
   };
+  for (double turn : {0., 1., 4.}) {
+    auto guaranteed = song;
+    const auto knob = std::find(guaranteed.begin(), guaranteed.end(), PF_COMPILED_KNOB_MAGIC);
+    knob[2 + PF_COMPILED_KNOB_FIELDS + 5] = 2;
+    Engine fallback;
+    prepare(fallback, guaranteed);
+    ok(fallback, pf_set_jiggle_thresholds(fallback, 4, 2));
+    ok(fallback, pf_start(fallback, 120, 1, 1, 6, 0, 0));
+    until(fallback, 1); ok(fallback, press(fallback, 1));
+    until(fallback, 3, 2); ok(fallback, pf_control(fallback, 5, -4, nullptr, 0));
+    auto playing = [&](int id) { return take(fallback, id)[PF_TAKE_PLAYBACK_STATE] == int(patches::PlaybackState::playing); };
+    until(fallback, 3, 4);
+    if (turn) ok(fallback, pf_control(fallback, 5, turn, nullptr, 0));
+    require(!playing(0) && !playing(1), "guaranteed resume preserves the break through the last beat");
+    until(fallback, 4);
+    require(playing(0) && playing(1), "guaranteed resume starts both loops on the next downbeat regardless of knob travel");
+  }
   Engine engine;
   prepare(engine, song);
   ok(engine, pf_set_jiggle_thresholds(engine, 4, 2));

@@ -95,7 +95,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
     ...song.knobCues.flatMap(cue => [
       cue.at.bar, cue.at.beat, cue.direction === 'cw' ? 1 : -1,
       cue.voiceIds.reduce((mask, id) => mask | (1 << indexOf(voices, id)), 0),
-      cue.action === 'resume' ? 1 : 0, cue.execution === 'next-bar' ? 1 : 0,
+      cue.action === 'resume' ? 1 : 0, { now: 0, 'next-bar': 1, 'guaranteed-next-bar': 2 }[cue.execution],
     ])] : [];
   const tail = song.tail ? [PF.COMPILED_TAIL_MAGIC, 1, song.tail.bar] : [];
   const preflight = song.preflight ? [PF.COMPILED_PREFLIGHT_MAGIC, song.preflight.cues.length, song.preflight.referenceMidi ?? -1,

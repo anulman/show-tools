@@ -607,9 +607,24 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
     native.inputEvent({ ...source, sequence: ++sequence, input: 5, value: 0 });
     assert.equal(native.call('pf_input_is_panic', native.handle, source.producer, source.session, bindingGeneration, sequence + 1, 5, 1), 1);
     native.stop();
-    native.start({ ...request, startBar: 1 });
+    native.start({ ...request, startBar: 1, endBar: 15 });
     assert.equal(native.state().preflightStage, 0, 'a completed bank remains available for restart');
     assert.deepEqual(native.tuningBankState().midi, targetNotes);
+    const backing = ['disco-beat', 'tom-toms'].map(voiceId => {
+      const index = song.takes.findIndex(take => take.voiceId === voiceId);
+      assert(index >= 0, `missing take for ${voiceId}`);
+      return index;
+    });
+    const playback = () => backing.map(index => native.state().compiledTakes?.[index]?.playback);
+    until(native, 12, 2);
+    assert.deepEqual(playback(), ['playing', 'playing']);
+    native.control({ id: 'R1' });
+    native.control({ id: 'L1' });
+    until(native, 12, 4);
+    assert.deepEqual(playback(), ['idle', 'idle'], 'both parts stay stopped through the break');
+    until(native, 13);
+    assert.deepEqual(playback(), ['playing', 'playing'], 'both parts resume on the downbeat without a turn');
+    assert(render(native, 64, 0).some(sample => sample !== 0));
     native.stop();
     native.tunerCommand({ kind: 'close', expectedRevision: native.tunerState().revision });
     assert.deepEqual(native.tuningBankState().midi, targetNotes, 'closing the tuner retains completed samples');
