@@ -147,7 +147,41 @@ test('loop launch reconstructs the source phase instead of resetting a late atta
   } finally { native.dispose(); }
 });
 
-test('named stop exits a gated instrument established through a different bank control', () => {
+test('late guitar presses recover the latest gate, loop, or stop', () => {
+  const cue = (bar: number, beat: number, kind: number, take: number, commit: number, selection: number, mode = 0) =>
+    [0, 0, bar, beat, kind, 0, 0, take, commit, selection, 0, 0, mode, 0, -1, 0];
+  const program = [PF.COMPILED_MAGIC, PF.COMPILED_VERSION, 4, 6, 120, 6, 25, 25, 1, 5, 2, 0, 0, 1, 2, 3,
+    0, 1, 0, 2, 0, 1, 2, 0, 0,
+    ...cue(1, 0, PF.ARM, 0, -1, -1), ...cue(2, 0, PF.COMMIT, -1, 0, 0),
+    ...cue(2, 2, PF.PLAY, -1, -1, 1, PF.GATED_MODE),
+    ...cue(4, 0, PF.PLAY, -1, -1, 0), ...cue(5, 0, PF.STOP, -1, -1, 0),
+    0, 0, 1, 1, 0, 1, PF.COMPILED_WINDOW_MAGIC, 1, 1, .25, .75, .5];
+  const native = engine(program);
+  try {
+    native.prepareLiveEffects([]); native.setMicrophone(true);
+    native.start({ runId: 'late-gate', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    until(native, 1); native.control({ id: 'L1' }); native.releaseChannel('L1');
+    until(native, 3);
+    const pressGuitar = () => native.control({ id: 'L1' });
+    const releaseGuitar = () => native.releaseChannel('L1');
+    const playback = () => native.state().compiledTakes?.[0].playback;
+    assert.equal(playback(), 'playing', 'unpressed gate leaves the loop running until the player acts');
+    pressGuitar(); render(native, 64);
+    assert.equal(playback(), 'playing', 'the late press starts the gated note');
+    releaseGuitar();
+    assert.equal(playback(), 'idle', 'release ends the gated note and the old loop stays off');
+    pressGuitar(); render(native, 64); releaseGuitar();
+    assert.equal(playback(), 'idle', 'the gate responds to subsequent holds');
+    until(native, 4, 2); pressGuitar(); releaseGuitar();
+    assert.equal(playback(), 'playing', 'the following loop cue supersedes the gate');
+    until(native, 5, 2); pressGuitar(); releaseGuitar(); render(native, 64);
+    assert.equal(playback(), 'idle', 'the next late press applies the stop');
+    pressGuitar(); releaseGuitar(); render(native, 64);
+    assert.equal(playback(), 'idle', 'a later press cannot reenter the old gate');
+  } finally { native.dispose(); }
+});
+
+for (const missedGate of [false, true]) test(`named stop supersedes a gate from a different bank control (missed gate ${missedGate})`, () => {
   const cue = (button: number, bar: number, kind: number, take: number, commit: number, selection: number, mode = 0, launch = 0) =>
     [button, 0, bar, 0, kind, 0, 0, take, commit, selection, 0, launch, mode, 0, -1, 0];
   const program = [PF.COMPILED_MAGIC, PF.COMPILED_VERSION, 4, 5, 120, 5, 25, 25, 1, 4, 2, 0, 0, 1, 2, 3,
@@ -161,7 +195,8 @@ test('named stop exits a gated instrument established through a different bank c
     native.start({ runId: 'gate-exit', bpm: 120, countInBars: 1, startBar: 1, endBar: 5 });
     until(native, 1); native.control({ id: 'L1' });
     until(native, 2); native.control({ id: 'L1' });
-    until(native, 3); native.control({ id: 'L2' }); render(native, 10); native.releaseChannel('L2');
+    until(native, 3);
+    if (!missedGate) { native.control({ id: 'L2' }); render(native, 10); native.releaseChannel('L2'); }
     until(native, 4); native.control({ id: 'L1' }); render(native, 10);
     assert.equal(native.state().compiledTakes?.[0].playback, 'idle');
     until(native, 4, 2); press(native); render(native, 1);

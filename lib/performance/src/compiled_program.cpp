@@ -123,7 +123,9 @@ struct Program::Cue {
   bool used = false, replacement_capture = false, announced = false, edge_capture = false;
   double word_window = 0;
   bool playback_intent() const noexcept { return kind == PF_STOP || kind == PF_PLAY; }
-  bool recoverable() const noexcept { return kind == PF_STOP || (kind == PF_PLAY && mode == PF_LOOP_MODE); }
+  bool recoverable() const noexcept {
+    return kind == PF_STOP || (kind == PF_PLAY && (mode == PF_LOOP_MODE || mode == PF_GATED_MODE));
+  }
 };
 struct Program::Member { int selection = 0, take = 0; double gain = 1; };
 struct Program::PlaybackCue { int bar = 1, voice = 0, selection = 0; };
@@ -1232,8 +1234,19 @@ int Program::recoverable_playback(int button, double frame, double bpm) const no
   const int group = cues_[latest].group;
   for (int id = 0; id < cue_count_; ++id) {
     const Cue& cue = cues_[id];
-    if ((id == latest || (group >= 0 && cue.group == group)) && cue.recoverable() && !cue.used
-      && (cue.bar >= start_ || cue.kind == PF_PLAY)) return id;
+    if ((id != latest && (group < 0 || cue.group != group)) || !cue.recoverable() || cue.used
+      || (cue.bar < start_ && cue.kind != PF_PLAY)) continue;
+    if (cue.kind == PF_PLAY && cue.mode == PF_GATED_MODE) {
+      const bool superseded = std::any_of(cues_.get(), cues_.get() + cue_count_, [&](const Cue& other) {
+        const double at = (other.bar - 1) * beats_ + std::max(0., other.cue);
+        return other.button != button && other.voice == cue.voice && other.used && other.recoverable()
+          && cue_in_pass(other) && at > latest_at && at <= now + epsilon
+          && (other.selection < 0 || (other.kind == PF_STOP ? selections_overlap(other.selection, cue.selection)
+            : selection_profiles_overlap(other.selection, cue.selection)));
+      });
+      if (superseded) continue;
+    }
+    return id;
   }
   return -1;
 }
