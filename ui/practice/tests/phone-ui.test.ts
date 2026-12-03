@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { sourceForVM } from '../../../scripts/source-for-vm.js';
-import { enablePhoneMotion, type MotionReading, type MotionSurface } from '../phone-motion.js';
+import { enablePhoneMotion, TAMBOURINE_DEFAULTS, type MotionReading, type MotionSurface } from '../phone-motion.js';
+import { calibratePhoneShake } from '../phone-calibration.js';
 import { normalizeTambourineTuning } from '../tambourine-tuning.js';
 import { chartBarLabel } from '../../../lib/performance/chart-position.js';
 import type { PracticeEvent } from '../../../lib/performance/model.js';
@@ -31,7 +32,7 @@ test('actual shake UI enables input without audio startup and sends scoped typed
   const surface: MotionSurface = { secure: true, available: true, async permission() { return 'granted'; },
     listen(receive) { listener = receive; return () => { removed++; listener = undefined; }; }, hide() { return () => {}; } };
   const commands: unknown[] = [], errors: unknown[] = [];
-  const context = { chartMotionInstrument, createTambourineTrace, createTambourineTuning: () => ({ root: new Node(), read: () => undefined, setAuditionActive() {} }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
+  const context = { chartMotionInstrument, TAMBOURINE_DEFAULTS, createTambourineTrace, createTambourineTuning: () => ({ root: new Node(), read: () => undefined, direction: () => undefined, setAuditionActive() {} }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
     phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
     document: { getElementById: () => null, createElement: () => new Node() },
     elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
@@ -81,8 +82,9 @@ for (const song of [christmas, tribulations]) {
       isRunning: () => context.running, acceptsRouteInput: () => true,
       chartBarOrdinal: () => 10, playableBars: () => 200,
       phoneMotionAbort: undefined, phoneMotionStartAbort: undefined, armPhoneMotionOnStart: undefined,
-      chartMotionInstrument, chartBarLabel, createTambourineTrace,
-      createTambourineTuning: () => ({ root: new Node(), read: () => undefined }),
+      chartMotionInstrument, chartBarLabel, createTambourineTrace, calibratePhoneShake, TAMBOURINE_DEFAULTS,
+      createTambourineTuning: () => ({ root: new Node(), read: () => undefined, direction: () => undefined }),
+      transport: { before() {} },
       window: { matchMedia: () => ({ matches: true }) },
       document: { getElementById: () => null, createElement: () => new Node() },
       crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
@@ -102,12 +104,18 @@ for (const song of [christmas, tribulations]) {
     const started = vm.runInContext('startPractice()', context);
     assert.deepEqual(events, ['permission', 'permission']);
     grant('granted');
-    await started;
-    assert.deepEqual(events, ['permission', 'permission', 'count-in']);
+    await new Promise(resolve => setImmediate(resolve));
     const shake = readListener();
     assert(shake);
-    shake({ x: 0, y: 0, z: 0, time: 100, gravity: false });
-    shake({ x: 16, y: 0, z: 0, time: 120, gravity: false });
+    const read = (x: number, time: number) => shake({ x, y: 0, z: 0, time, gravity: false });
+    read(20, 0);
+    read(0, 40); read(0, 100); read(0, 170);
+    read(8, 200); read(0, 230);
+    assert.deepEqual(events, ['permission', 'permission'], 'the calibration stroke never sounds or starts the count-in');
+    read(0, 300); read(0, 360);
+    await started;
+    assert.deepEqual(events, ['permission', 'permission', 'count-in']);
+    read(0, 380); read(16, 400);
     assert.match(events.at(-1) ?? '', /^external\/\d+$/);
     vm.runInContext('phoneMotionAbort.abort()', context);
     assert.equal(listener, undefined);
@@ -143,10 +151,10 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
       control() { assert.fail('Audition cannot issue a chart hit'); },
     };
     const context = {
-      chartMotionInstrument,
+      chartMotionInstrument, TAMBOURINE_DEFAULTS,
       createTambourineTrace: () => ({ ...createTambourineTrace(),
         recordClick(event: PracticeEvent, outputTime?: number) { clicks.push({ event, outputTime }); } }),
-      createTambourineTuning: () => ({ root: new Node(), read: () => undefined, setAuditionActive() {} }),
+      createTambourineTuning: () => ({ root: new Node(), read: () => undefined, direction: () => undefined, setAuditionActive() {} }),
       song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote, audio: remote || running ? audio : undefined,
       phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
       document: { getElementById: () => null, createElement: () => new Node() },

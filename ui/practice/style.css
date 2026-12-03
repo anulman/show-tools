@@ -176,6 +176,7 @@
 .tambourine-trace textarea { width: 100%; min-width: 0; resize: none; border: 1px solid var(--line); border-radius: 5px; padding: 6px; font: 11px/1.4 ui-monospace, monospace; }
 
 .transport-status{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.phone-calibration-status{font-weight:650;margin:0 0 8px}
 .transport-loading-label,.transport[data-song-loading] #phase-label{display:none}
 .transport[data-song-loading] .transport-loading-label{display:inline}
 .transport[data-song-loading]{--transport-skeleton:#53634a}

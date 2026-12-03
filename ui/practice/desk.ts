@@ -4,7 +4,8 @@ import { mountInputLevel } from './input-level.js';
 import { backupVocalProfiles, initialVoiceEffects } from '../../lib/performance/vocal-effects.js';
 import { dismissOnBackdrop } from './dialog.js';
 import { chartBarLabel, chartBarOrdinal } from '../../lib/performance/chart-position.js';
-import { enablePhoneMotion } from './phone-motion.js';
+import { enablePhoneMotion, TAMBOURINE_DEFAULTS } from './phone-motion.js';
+import { calibratePhoneShake } from './phone-calibration.js';
 import { chartMotionInstrument } from './chart-motion-instrument.js';
 import { createTambourineTuning } from './tambourine-tuning.js';
 import { createTambourineTrace } from './tambourine-trace.js';
@@ -848,6 +849,16 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           if (fromStart) phoneMotionStartAbort = cancel;
           const generation = songGeneration;
           const runGeneration = fromStart ? transportGeneration : undefined;
+          const status = fromStart ? document.createElement('p') : undefined;
+          if (status) {
+            status.setAttribute('role', 'status');
+            status.className = 'phone-calibration-status';
+            status.textContent = 'Waiting for motion permission…';
+            transport.before(status);
+          }
+          const calibration = status && calibratePhoneShake(tuning?.read() ?? TAMBOURINE_DEFAULTS, tuning?.direction(), cancel.signal,
+            prompt => { status.textContent = prompt; });
+          let calibrated: Awaited<ReturnType<NonNullable<typeof calibration>['wait']>>;
           const session = crypto.randomUUID();
           const current = () => !cancel.signal.aborted && generation === songGeneration && !switching
             && (runGeneration === undefined ? !starting && isRunning() === running : runGeneration === transportGeneration);
@@ -862,6 +873,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             control = undefined;
             if (phoneMotionAbort === cancel) phoneMotionAbort = undefined;
             if (fromStart && phoneMotionStartAbort === cancel) phoneMotionStartAbort = undefined;
+            status?.remove();
             delete button.dataset.motion;
             button.textContent = inactiveLabel;
             button.setAttribute('aria-pressed', 'false');
@@ -878,9 +890,9 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           try {
             const motion = enablePhoneMotion({
               sensor: recorded || instrument ? 'tambourine' : auditioning ? 'gyroscope' : 'shake',
-              tambourineTuning: tuning?.read,
-              tambourineDirection: tuning?.direction,
-              tambourineCalibration: auditioning ? tuning?.capture : undefined,
+              tambourineTuning: () => calibrated?.tuning ?? tuning?.read() ?? TAMBOURINE_DEFAULTS,
+              tambourineDirection: () => calibrated ? calibrated.direction : tuning?.direction(),
+              tambourineCalibration: auditioning ? tuning?.capture : calibration?.read,
               tambourineTrace: diagnostics?.record,
               signal: cancel.signal,
               current,
@@ -916,6 +928,11 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             const unlocked = auditioning ? ensureAudio(undefined, !remote) : undefined;
             void unlocked?.catch(() => {});
             await motion;
+            if (calibration) {
+              calibrated = await calibration.wait();
+              if (!calibrated) return false;
+              status?.remove();
+            }
             if (unlocked) {
               const instance = await unlocked;
               await queuePhoneAudition(async () => {
