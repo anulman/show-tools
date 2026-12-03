@@ -59,10 +59,10 @@ Use this pattern on one cue row with two named one-shot sources:
 | Written count | Cue | Input |
 | --- | --- | --- |
 | 4 | `4ru(drunk)` | Press and hold before count 4. Release as you start singing “Drunk.” |
-| 1 | `1cx(drunk)+1ru(girls)` | Press to cut “Drunk” and arm “Girls.” Hold until you are ready to sing, then release. |
-| 2 | `2cx(girls)` | Press to cut “Girls.” |
+| 1 | `1cx(drunk)+1ru(girls)` | Press and hold while you finish “Drunk.” Release to store “Drunk” and start recording “Girls” at the same instant. |
+| 3 | `3cx(girls)` | Press to store “Girls” when you finish singing. |
 
-The capture begins on each release and ends on the next press. You can arm the first clip from one count before its guide until half a count after. An unfinished sequence expires two counts after the final guide or at the end of the selected range. Expiry, Stop, Panic, input retirement, and microphone loss discard the unfinished clip and retain any already-stored clip.
+The counts guide your gestures. The edges set the recorded boundaries. You can begin the first hold from one count before its guide until half a count after. An unfinished sequence expires two counts after the final guide or at the end of the selected range. Expiry, Stop, Panic, input retirement, and microphone loss discard the unfinished clip and retain any already-stored clip.
 
 Write `4pp(drunk+girls)` on the first count of a playback pair. A tap near the first guide plays “Drunk,” and a tap near the second plays “Girls,” at the input time. If you miss a guide, the other word still belongs to its written count. The second guide count wraps to 1 in the next measure. For a 2/3 pair, write `2pp(drunk+girls)` in that measure. If both pairs start in one measure, write `2pp(drunk+girls) 4pp(drunk+girls)`. Each guide accepts one tap from a quarter count early to a quarter count late. The clips can overlap. A standalone timed one-shot of a word captured this way has the same quarter-count tolerance. Leave the second guide clear of a separate playback cue.
 
@@ -70,12 +70,12 @@ The Drunk Girls worksheet has separate recordings of “Drunk” for Girls and B
 
 | Cell | Displayed bar | Cue |
 | --- | --- | --- |
-| P24 | 4 | `4ru(drunk-g)` |
-| Q24 | 5 | `1cx(drunk-g)+1ru(girls) 2cx(girls)` |
-| X22 | 12 | `4ru(drunk-b)` |
-| Y22 | 13 | `1cx(drunk-b)+1ru(boys) 2cx(boys)` |
+| P24 | 4 | `4ru(d1)` |
+| Q24 | 5 | `1cx(d1)+1ru(g) 3cx(g)` |
+| X22 | 12 | `4ru(d2)` |
+| Y22 | 13 | `1cx(d2)+1ru(b) 3cx(b)` |
 
-For later playback, pair `drunk-g+girls` on R2 and `drunk-b+boys` on L1. The nine pickup measures offset the engine's chronological bar numbers. Preserve standalone held or gated cues outside the ordered pairs.
+For later playback, pair `d1+g` on R2 and `d2+b` on L1. The nine pickup measures offset the engine's chronological bar numbers. Preserve standalone held or gated cues outside the ordered pairs.
 
 ## Pre-song note capture
 

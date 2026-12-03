@@ -145,6 +145,7 @@ class Program {
   int edge_press(int button, uint64_t owner, uint64_t source, double frame, bool microphone) noexcept;
   int arm_edge_capture(int pair, int step, uint64_t owner, uint64_t source, bool microphone) noexcept;
   void cancel_edge_capture() noexcept;
+  int store_edge_capture(double frame) noexcept;
   void reset_edge_pairs() noexcept;
   double edge_deadline(const EdgeCapturePair& pair) const noexcept;
   Program() = default;

@@ -1263,6 +1263,21 @@ int Program::arm_edge_capture(int pair, int step, uint64_t owner, uint64_t sourc
   cues_[edge_capture_pairs_[pair].arms[step]].used = true;
   return PF_OK;
 }
+int Program::store_edge_capture(double frame) noexcept {
+  auto& pair = edge_capture_pairs_[edge_capture_.pair];
+  const int take = pair.takes[edge_capture_.step];
+  Cue& cut = cues_[takes_[take].commit_cue];
+  observe_windows(frame);
+  CommitPlan plan;
+  const int result = preflight_commit(cut, plan);
+  if (result != PF_OK) { cancel_edge_capture(); return result; }
+  edge_capture_ = {};
+  const int finished = finish_capture(cut, plan, false);
+  if (finished != PF_OK) return finished;
+  pair.used = true;
+  cut.used = true;
+  return PF_OK;
+}
 int Program::edge_press(int button, uint64_t owner, uint64_t source, double frame, bool microphone) noexcept {
   if (!source || phase_ != PF_PLAYING) return -1;
   if (edge_capture_.pair >= 0) {
@@ -1270,20 +1285,12 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
     if (pair.button == button) {
       if (source != edge_capture_.source || edge_capture_.hold) return PF_OK;
       if (query_position_ >= edge_deadline(pair)) { cancel_edge_capture(); return PF_OK; }
-      const int pair_id = edge_capture_.pair, step = edge_capture_.step, take = pair.takes[step];
-      if (active_capture_.take != take) return PF_NO_RECORDING;
-      const Cue& cut = cues_[takes_[take].commit_cue];
-      observe_windows(frame);
-      CommitPlan plan;
-      const int result = preflight_commit(cut, plan);
-      if (result != PF_OK) { cancel_edge_capture(); return result; }
-      edge_capture_ = {};
-      const int finished = finish_capture(cut, plan, false);
-      if (finished != PF_OK) return finished;
-      edge_capture_pairs_[pair_id].used = true;
-      cues_[takes_[take].commit_cue].used = true;
-      if (step == 0) return arm_edge_capture(pair_id, 1, owner, source, microphone);
-      return PF_OK;
+      if (active_capture_.take != pair.takes[edge_capture_.step]) return PF_NO_RECORDING;
+      if (edge_capture_.step == 0) {
+        edge_capture_.hold = owner;
+        return PF_OK;
+      }
+      return store_edge_capture(frame);
     }
   }
   for (int id = 0; id < edge_capture_count_; ++id) {
@@ -1313,6 +1320,13 @@ int Program::release_input(uint64_t owner, uint64_t source, double frame, double
   bpm_ = bpm; query_position_ = position(frame, bpm); query_frame_ = frame;
   const auto& pair = edge_capture_pairs_[edge_capture_.pair];
   if (!microphone || phase_ != PF_PLAYING || query_position_ >= edge_deadline(pair)) { cancel_edge_capture(); return PF_OK; }
+  if (edge_capture_.step == 0 && active_capture_.take == pair.takes[0]) {
+    const int pair_id = edge_capture_.pair;
+    const int stored = store_edge_capture(frame);
+    if (stored != PF_OK) return stored;
+    const int armed = arm_edge_capture(pair_id, 1, owner, source, microphone);
+    if (armed != PF_OK) return armed;
+  }
   const auto& cue = cues_[pair.arms[edge_capture_.step]];
   int bank = -1;
   const int ready = preflight_start(cue, nullptr, 0, bank);
@@ -2414,7 +2428,8 @@ VoiceInfo Program::channel_info(int button, double bpm) const noexcept {
   }
   info.status = info.looping ? PF_LOOPING : info.release_ms > 0 ? PF_STOPPING : info.ready ? PF_READY : PF_EMPTY;
   if (active_capture_.take >= 0 && takes_[active_capture_.take].voice == voice) info.status = PF_RECORDING;
-  if (edge_capture_.pair >= 0 && edge_capture_.hold && edge_capture_pairs_[edge_capture_.pair].button == button) {
+  if (info.status != PF_RECORDING && edge_capture_.pair >= 0 && edge_capture_.hold
+    && edge_capture_pairs_[edge_capture_.pair].button == button) {
     info.pending = PF_ARM; info.status = PF_ARMED;
   }
   for (int id = 0; id < cue_count_; ++id) if (cues_[id].button == button && pending_[id].cue >= 0) {
