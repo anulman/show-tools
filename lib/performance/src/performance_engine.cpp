@@ -882,7 +882,7 @@ static int release_gesture_preflight(pf_engine* engine) {
     --engine->preflight.stage;
     return -1;
   }
-  const int code = engine->compiled->begin_gesture_preflight(engine->processed);
+  const int code = engine->live_authorized ? engine->compiled->begin_gesture_preflight(engine->processed) : PF_CAPTURE_EFFECTS_UNAVAILABLE;
   if (code != PF_OK) {
     silence(engine, 3, true);
     --engine->preflight.stage;
@@ -1226,6 +1226,7 @@ int pf_input_attach(pf_engine* engine, uint32_t slot, double session, double gen
   if (code != PF_OK) return fail(engine, code);
   if (engine->compiled && previous_session) for (uint32_t input = 0; input < 8; ++input) {
     engine->compiled->cancel_input(input_source(slot, previous_session, input));
+    if (engine->preflight.held == previous[input]) engine->preflight.held = 0;
     engine->compiled->release_owner(previous[input]);
   }
   emit(engine, PF_STATE, engine->processed); return accepted(engine);
