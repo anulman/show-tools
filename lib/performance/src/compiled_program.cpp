@@ -120,7 +120,7 @@ struct Program::Cue {
   int button = 0, voice = 0, bar = 0, kind = PF_NONE, timing = 0, take = -1, commit = -1, selection = -1;
   double cue = -1, execute = 0, occurred_frame = std::numeric_limits<double>::quiet_NaN();
   int tempo_hint = 0, launch = PF_AUTOPLAY, mode = PF_LOOP_MODE, bar_offset = 0, group = -1;
-  bool used = false, replacement_capture = false, announced = false, edge_capture = false;
+  bool used = false, replacement_capture = false, announced = false, edge_capture = false, guaranteed_stop = false;
   double word_window = 0;
   bool playback_intent() const noexcept { return kind == PF_STOP || kind == PF_PLAY; }
   bool recoverable() const noexcept {
@@ -448,7 +448,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     const double* row = data + offset;
     if (!index(row[0], PF_CHANNELS) || !index(row[1], PF_CHANNELS) || !whole(row[2], program->bars_)
       || !(row[3] == -1 || point(row[3], program->beats_)) || !whole(row[4], PF_PLAY) || row[4] < PF_ARM
-      || !whole(row[5], 2) || !point(row[6], program->beats_) || !index(row[7], program->take_count_, true) || !index(row[8], program->take_count_, true)
+      || !whole(row[5], PF_COMPILED_GUARANTEED_STOP_TIMING) || !point(row[6], program->beats_) || !index(row[7], program->take_count_, true) || !index(row[8], program->take_count_, true)
       || !whole(row[9] + 1, PF_MAX_EVENTS) || !whole(row[10], 1)) return nullptr;
     Cue& cue = program->cues_[id]; cue.button = int(row[0]); cue.voice = int(row[1]); cue.bar = int(row[2]); cue.cue = row[3]; cue.kind = int(row[4]);
     cue.timing = int(row[5]); cue.execute = row[6]; cue.take = int(row[7]); cue.commit = int(row[8]); cue.selection = int(row[9]); cue.tempo_hint = int(row[10]);
@@ -456,6 +456,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       if (!whole(row[11], 1) || !whole(row[12], PF_QUANTIZED_ONESHOT_MODE) || !whole(row[13], 1) || !whole(row[14] + 1, PF_MAX_EVENTS) || !whole(row[15], 1)) return nullptr;
       cue.replacement_capture = row[15] == 1; cue.launch = int(row[11]); cue.mode = int(row[12]); cue.bar_offset = int(row[13]); cue.group = int(row[14]);
       if (cue.launch == PF_STORE_ONLY && cue.kind != PF_COMMIT && cue.kind != PF_COMMIT_ARM) return nullptr;
+    }
+    if (cue.timing == PF_COMPILED_GUARANTEED_STOP_TIMING) {
+      if (cue_fields == PF_COMPILED_LEGACY_CUE_FIELDS || cue.kind != PF_STOP || cue.bar < 1 || cue.cue < 0
+        || cue.execute != 0 || cue.bar_offset || cue.group >= 0) return nullptr;
+      cue.timing = 0;
+      cue.guaranteed_stop = true;
     }
     if (cue.mode == PF_QUANTIZED_ONESHOT_MODE
       && (cue.kind != PF_PLAY || cue.bar < 1 || cue.cue < 0 || cue.timing != 2 || cue.cue != cue.execute || cue.bar_offset)) return nullptr;
@@ -1578,7 +1584,7 @@ int Program::press_selected(int found, double frame, double bpm, bool microphone
   int button = cues_[found].button;
   double now = position(frame, bpm);
   Cue& cue = cues_[found];
-  if (cue.used || (pending_[found].cue == found && !pending_[found].automatic)) return PF_OK;
+  if (cue.guaranteed_stop || cue.used || (pending_[found].cue == found && !pending_[found].automatic)) return PF_OK;
   if (recovering && prior_capture_loop(cue)) {
     if (!select(cue.voice, cue.selection, false, PF_LOOP_MODE, true, false, true)) return PF_NO_SAMPLE;
     cue.used = true;
@@ -2144,6 +2150,10 @@ void Program::apply_pending(double frame, double bpm, bool live) noexcept {
         : arm.bar == 0 || frame >= boundary_frame(frame_at(admission));
       if (can_arm && takes_[arm.take].end <= run_end_ * beats_)
         pending_[button] = {button, arm.take, boundary, 0, true};
+    }
+    if (arm.guaranteed_stop && !arm.used && pending_[button].cue < 0 && phase_ == PF_PLAYING && cue_on_current_bar(arm)) {
+      const double boundary = playback_target(arm);
+      if (frame >= boundary_frame(frame_at(boundary))) pending_[button] = {button, -1, boundary, 0, true};
     }
     if (pending_[button].cue < 0 || frame < boundary_frame(frame_at(pending_[button].position))) continue;
     const Cue& pending_cue = cues_[pending_[button].cue];

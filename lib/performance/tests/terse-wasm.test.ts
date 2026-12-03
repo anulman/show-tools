@@ -618,7 +618,7 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
     const playback = () => backing.map(index => native.state().compiledTakes?.[index]?.playback);
     for (const bar of [12, 64]) {
       if (bar === 64) {
-        for (let block = 0; block < 10000 && native.state().bar < 63; block++) render(native, 128);
+        for (let block = 0; block < 10000 && (native.state().bar ?? 0) < 63; block++) render(native, 128);
       }
       until(native, bar);
       assert.deepEqual(playback(), ['playing', 'playing'], `both parts enter bar ${bar} playing`);

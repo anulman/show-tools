@@ -83,6 +83,7 @@ export const SongMappingSchema = Schema.Struct({
   startBar: Schema.Int, endBar: Schema.Int,
   inputBindings: Schema.optionalKey(InputBindingsSchema),
   terminalStops: Schema.optionalKey(list(Schema.String)),
+  guaranteedStops: Schema.optionalKey(list(Schema.NonEmptyString)),
   tail: Schema.optionalKey(Schema.Union([Schema.Struct({ stopAllCell: Schema.NonEmptyString }), Schema.Struct({ barCell: Schema.NonEmptyString })])),
   knobCues: Schema.optionalKey(list(Schema.Struct({ ...KnobActionFields, cell: Schema.String }))),
   prelude: Schema.optionalKey(list(Schema.Struct({ label: Schema.NonEmptyString, counts: Schema.Int }))),
@@ -120,6 +121,7 @@ export const LegacyCueSchema = Schema.Struct({
 });
 const CueSchema = Schema.Struct({ ...LegacyCueSchema.fields,
   captureReplacement: Schema.Boolean,
+  guaranteedStop: Schema.optionalKey(Schema.Literal(true)),
   launchPolicy: Schema.Literals(['autoplay', 'store']), playbackMode: Schema.Literals(['loop', 'one-shot', 'quantized-one-shot', 'held', 'gated']),
   sourceName: Schema.NullOr(Schema.String), groupId: Schema.NullOr(Schema.String),
 });
@@ -200,6 +202,9 @@ export type CompiledCue = typeof CueSchema.Type;
 export type CompiledTake = typeof TakeSchema.Type;
 export type SongDiagnostic = typeof DiagnosticSchema.Type;
 export type Execution = typeof ExecutionSchema.Type;
+function canGuaranteeStop(cue: CompiledCue): boolean {
+  return cue.kind === 'stop' && cue.bar > 0 && cue.cueBeat !== null && cue.execution.kind === 'now' && cue.groupId === null;
+}
 function isCountInPickup(cue: Pick<CompiledCue, 'bar' | 'kind' | 'cueBeat' | 'execution'>, beats: number): boolean {
   return cue.bar === 0 && cue.kind === 'arm' && cue.cueBeat === null
     && cue.execution.kind === 'beat' && !cue.execution.barOffset && cue.execution.beat >= beats - 1;
@@ -614,6 +619,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
   for (const cue of song.cues) {
     if (cue.bar < 0 || cue.bar > bars || cue.cueBeat !== null && !validBeat(cue.cueBeat)
       || cue.execution.kind === 'beat' && !validBeat(cue.execution.beat)) throw new Error('Invalid executable cue timing.');
+    if (cue.guaranteedStop && !canGuaranteeStop(cue)) throw new Error('A guaranteed stop needs a single stop with a written press beat.');
     if (cue.bar === 0 && (cue.kind === 'arm' || cue.kind === 'commit-arm') && cue.execution.kind !== 'next-bar' && !isCountInPickup(cue, beats)) throw new Error('Count-in capture must start on the final count or at the next bar.');
     if (cue.playbackMode === 'quantized-one-shot') {
       const selection = song.selections.find(candidate => candidate.id === cue.selectionId);
@@ -1241,6 +1247,17 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
       }
     }
   }
+  for (const cell of mapping.guaranteedStops ?? []) {
+    const { row, column } = coordinate(cell);
+    const location = ref(row, column);
+    const matches = cues.filter(cue => cue.source.a1 === location.a1);
+    const [cue] = matches;
+    if (matches.length !== 1 || cue.guaranteedStop || !canGuaranteeStop(cue)) {
+      issue('guaranteed-stop-binding', 'Bind each guaranteed stop to one cell with a written press beat such as 2x.', location);
+      continue;
+    }
+    cues[cues.indexOf(cue)] = { ...cue, guaranteedStop: true };
+  }
   const playableNoteBanks = noteBanks.filter(bank => bank.notes.length)
     .map((bank, index) => index === 0 && noteCapture ? { ...bank, capture: noteCapture } : bank);
   const pressRules = tunedNotes?.onPress ?? [];
@@ -1817,7 +1834,7 @@ export function inspectCompiledSong(input: unknown): string {
     if (bank.capture?.target) lines.push(`TUNING SCALE\tMIDI ${bank.capture.target.root} ${bank.capture.target.scale}\tslot order ${bank.capture.slots.join(', ')}`);
   }
   for (const cue of song.cues) {
-    const timing = cue.execution.kind === 'beat' ? `beat ${cue.execution.beat + 1}` : cue.execution.kind;
+    const timing = cue.guaranteedStop ? 'guaranteed at cue beat' : cue.execution.kind === 'beat' ? `beat ${cue.execution.beat + 1}` : cue.execution.kind;
     lines.push(`${cue.source.a1}\t${cue.source.text}\t${cue.buttonId} -> ${cue.voiceId}\tbar ${cue.bar} cue ${cue.cueBeat === null ? 'column' : cue.cueBeat + 1}\t${cue.kind} ${timing}\tnew ${cue.takeId ?? '-'} commit ${cue.commitTakeId ?? '-'} selection ${cue.selectionId ?? '-'}\t${cue.captureTail} tempo-hit ${cue.tempoBeatHint ? 'actual press / hint 1' : '-'}`);
   }
   if (song.cueWindow) lines.push(`WINDOW\t${song.cueWindow.earlyMs} ms early / ${song.cueWindow.lateMs} ms late\tties reject`);

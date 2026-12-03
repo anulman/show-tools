@@ -36,9 +36,10 @@
       { "buttonId": "R2", "slot": 4 }
     ]
   },
+  "guaranteedStops": ["P21", "P22", "BP21", "BP22"],
   "knobCues": [
     { "cell": "P19", "voiceIds": ["disco-beat", "tom-toms"], "action": "resume", "execution": "guaranteed-next-bar" },
-    { "cell": "BP19", "voiceIds": ["disco-beat", "tom-toms"], "action": "resume", "execution": "next-bar" },
+    { "cell": "BP19", "voiceIds": ["disco-beat", "tom-toms"], "action": "resume", "execution": "guaranteed-next-bar" },
     { "cell": "EI19", "voiceIds": ["tom-toms"], "action": "stop", "execution": "now" },
     { "cell": "EJ19", "voiceIds": ["tom-toms"], "action": "resume", "execution": "now" }
   ],
