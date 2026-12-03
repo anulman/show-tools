@@ -1,4 +1,5 @@
 #include "patch_engine.h"
+#include "drunk_girls_rock_guitar.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -275,11 +276,17 @@ bool ProcessedTake::commit(uint32_t period_frames) noexcept {
 size_t ProcessedTake::memory_bytes() const noexcept { return sizeof(*this) + size_t(capacity_) * (sizeof(Stereo) + source_channels_ * sizeof(float)) + initial_->memory_bytes() + end_->memory_bytes(); }
 Stereo ProcessedTake::sample(uint32_t frame) const noexcept { return frame < length_ ? printed_[frame] : Stereo{}; }
 Playback::Playback(const ProcessedTake& take, std::unique_ptr<Rack> shadow) noexcept: take_(take), shadow_(std::move(shadow)) {}
-std::unique_ptr<Playback> Playback::create(const ProcessedTake& take, PlaybackMode mode) noexcept {
+std::unique_ptr<Playback> Playback::create(const ProcessedTake& take, PlaybackMode mode, double rock_guitar_rate) noexcept {
   if (mode != PlaybackMode::evolving) return nullptr;
   auto shadow = take.initial_->snapshot();
   if (!shadow) return nullptr;
-  return std::unique_ptr<Playback>(new (std::nothrow) Playback(take, std::move(shadow)));
+  auto playback = std::unique_ptr<Playback>(new (std::nothrow) Playback(take, std::move(shadow)));
+  if (playback && rock_guitar_rate) {
+    playback->rock_phrase_ = make_drunk_girls_rock_guitar(rock_guitar_rate, RockGuitarArticulation::phrase);
+    playback->rock_hold_ = make_drunk_girls_rock_guitar(rock_guitar_rate, RockGuitarArticulation::held_note);
+    if (!playback->rock_phrase_ || !playback->rock_hold_) return nullptr;
+  }
+  return playback;
 }
 Playback::~Playback() { finish(); }
 namespace {
@@ -331,6 +338,7 @@ void Playback::finish() noexcept {
 bool Playback::start(bool loop, uint32_t start_frame) noexcept {
   if (start_frame >= take_.period_ || take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.initial_)) return false;
   clear_gate_expression();
+  reset_voice_output();
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
   sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   clear_source_end(); source_begin_ = 0; window_period_ = take_.period_; repeat_phase_ = 0; pickup_end_frame_ = 0; printed_history_valid_ = true; printed_once_ = false;
@@ -347,6 +355,7 @@ bool Playback::start_printed_once(uint32_t start_frame) noexcept {
 bool Playback::start_at_capture_end(bool loop) noexcept {
   if (take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.end_)) return false;
   clear_gate_expression();
+  reset_voice_output();
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
   sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   clear_source_end(); source_begin_ = 0; window_period_ = take_.period_; repeat_phase_ = 0; pickup_end_frame_ = 0; printed_history_valid_ = true; printed_once_ = false;
@@ -360,6 +369,7 @@ bool Playback::start_window(bool loop, uint32_t begin, uint32_t end, uint32_t pe
   if (take_.state_ != TakeState::committed || begin > end || end > take_.length_ || !period || period < end - begin
     || !shadow_->copy_state(initial)) return false;
   clear_gate_expression();
+  reset_voice_output();
   if (state_ == PlaybackState::idle) ++take_.active_playbacks_;
   sustain_overlap_ = sustain_attack_ = 0; sustain_cycle_ = 0;
   source_begin_ = begin; source_end_ = end; window_period_ = period; repeat_phase_ = 0; pickup_end_frame_ = 0;
@@ -629,5 +639,20 @@ bool Playback::render(float* left, float* right, uint32_t frames) noexcept {
   }
   return true;
 }
-size_t Playback::memory_bytes() const noexcept { return sizeof(*this) + shadow_->memory_bytes(); }
+Stereo Playback::voice_output(Stereo source) noexcept {
+  if (!rock_phrase_) return source;
+  const bool held = sustain_overlap_ != 0;
+  Stereo result = (held ? rock_hold_ : rock_phrase_)->process(source);
+  const float trim = held ? .045f : .0625f;
+  return {result.left * trim, result.right * trim};
+}
+void Playback::reset_voice_output() noexcept {
+  if (!rock_phrase_) return;
+  rock_phrase_->reset();
+  rock_hold_->reset();
+}
+size_t Playback::memory_bytes() const noexcept {
+  return sizeof(*this) + shadow_->memory_bytes()
+    + (rock_phrase_ ? rock_phrase_->memory_bytes() + rock_hold_->memory_bytes() : 0);
+}
 }

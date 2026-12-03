@@ -111,7 +111,7 @@ struct Program::Take {
   LoopClock clock[2];
   PlaybackLowPass filter[2];
   uint32_t capacity = 0;
-  bool edge_capture = false, preflight = false, ready_layers = false;
+  bool edge_capture = false, preflight = false, ready_layers = false, rock_guitar = false;
   double playback_gain[2]{1, 1};
   std::unique_ptr<patches::ProcessedTake> cache[2];
   std::unique_ptr<patches::Playback> playback[2];
@@ -150,8 +150,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   if (needed > fields) return nullptr;
   int rotation_count = 0, window_count = 0, external_count = 0, note_count = 0, profile_count = 0, sustain_count = 0, intro_count = 0, overlap_count = 0; double rotation_inactivity = .25;
   uint64_t rotation_offset = 0, window_offset = 0, external_offset = 0, note_offset = 0, profile_offset = 0, sustain_offset = 0, intro_offset = 0, overlap_offset = 0, cursor = needed;
-  uint64_t wah_bend_offset = 0;
-  int wah_bend_count = 0;
+  uint64_t wah_bend_offset = 0, rock_guitar_offset = 0;
+  int wah_bend_count = 0, rock_guitar_count = 0;
   uint64_t edge_offset = 0, knob_offset = 0, note_press_offset = 0;
   int note_press_count = 0;
   int knob_count = 0, tail_bar = 0, preflight_count = 0, preflight_midi = -1;
@@ -219,6 +219,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       wah_bend_offset = cursor;
       wah_bend_count = int(data[cursor + 1]);
       cursor += 2 + wah_bend_count;
+    } else if (data[cursor] == PF_COMPILED_ROCK_GUITAR_MAGIC) {
+      if (rock_guitar_offset || fields - cursor < 2 || !whole(data[cursor + 1], PF_COMPILED_MAX_TAKES)
+        || data[cursor + 1] < 1) return nullptr;
+      rock_guitar_offset = cursor;
+      rock_guitar_count = int(data[cursor + 1]);
+      cursor += 2 + rock_guitar_count;
     } else if (data[cursor] == PF_COMPILED_SUSTAIN_MAGIC) {
       if (sustain_offset || fields - cursor < 2 || !whole(data[cursor + 1], PF_COMPILED_MAX_TAKES)) return nullptr;
       sustain_offset = cursor; sustain_count = int(data[cursor + 1]); cursor += 2 + sustain_count;
@@ -636,6 +642,18 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (!gated) return nullptr;
     view->wah_bend = true;
   }
+  for (int id = 0; id < rock_guitar_count; ++id) {
+    const double selection = data[rock_guitar_offset + 2 + id];
+    if (!whole(selection, PF_MAX_EVENTS - 1)) return nullptr;
+    const auto* end = program->selection_windows_.get() + program->window_count_;
+    const auto* view = std::find_if(program->selection_windows_.get() + next_window,
+      program->selection_windows_.get() + program->window_count_,
+      [selection](const auto& window) { return window.selection == selection; });
+    if (view == end || !view->wah_bend) return nullptr;
+    auto& take = program->takes_[view->take];
+    if (take.rock_guitar || take.commit_cue < 0 || program->cues_[take.commit_cue].mode != PF_LOOP_MODE) return nullptr;
+    take.rock_guitar = true;
+  }
   for (int id = 0; id < program->playback_count_; ++id, offset += PF_COMPILED_PLAYBACK_FIELDS) {
     const double* row = data + offset;
     if (!whole(row[0], program->bars_) || row[0] < 1 || !index(row[1], PF_CHANNELS) || !whole(row[2], PF_MAX_EVENTS - 1)) return nullptr;
@@ -844,7 +862,8 @@ bool Program::prepare_effects(const patches::Rack* const* definitions, const uin
     if (takes_[id].latest == bank || (!changed_graph[takes_[id].profile] && takes_[id].cache[bank] && takes_[id].cache[bank]->revision() == revision)) continue;
     caches[id][bank] = patches::ProcessedTake::create(*definitions[takes_[id].profile], takes_[id].capacity, revision, 1);
     if (!caches[id][bank]) return false;
-    players[id][bank] = patches::Playback::create(*caches[id][bank], patches::PlaybackMode::evolving);
+    players[id][bank] = patches::Playback::create(*caches[id][bank], patches::PlaybackMode::evolving,
+      takes_[id].rock_guitar ? rate_ : 0);
     if (!players[id][bank]) return false;
     estimated += caches[id][bank]->memory_bytes() + players[id][bank]->memory_bytes();
     if (estimated > capture_preparation_budget) return false;
@@ -2404,7 +2423,7 @@ void Program::render(const float* input, float* left, float* right, float* live_
         clock.phase += bpm / (rate_ * 60);
         if (clock.phase + epsilon >= clock.counts) clock.phase = clock.wrap(clock.phase);
       } else value = player.next();
-      value = take.filter[bank].process(value, filter_coefficient_, filter_ramp_);
+      value = take.filter[bank].process(player.voice_output(value), filter_coefficient_, filter_ramp_);
       const int voice = take.voice;
       double gain = take.playback_gain[bank] * (muted_[voice] ? 0 : gain_[voice]);
       if (left) left[offset] += float(value.left * gain);

@@ -4,6 +4,12 @@ This standalone C++17 module renders ordered, full-output effects. Slapback and 
 
 The performance engine owns routing, effect activation, capture admission and recording boundaries. This module supplies prepared racks, capture storage and evolving playback; it does not select musical controls or schedule captures. The Performance Desk is the supported browser UI. Native/WASM fixtures do not establish physical device latency.
 
+The Drunk Girls guitar uses two rock voicings on playback. The score enables them with `rockGuitar: true` on its periodic guitar sustain. The playback amp receives recorded or smoothed audio after the pitch and wah controls. The microphone route and retained capture use the original source rack.
+
+The audition tool exposes both voicings. Use `drunk-girls-rock-phrase` for a complete take and `drunk-girls-rock-hold` for the smoothed note. Both use oversampled distortion and the same measured cabinet. The phrase version blends in more of the existing Legato fuzz string model. The hold version adds a short pick attack and a midrange boost. It uses less of the string model to keep the decay even.
+
+The cabinet response is the SM57 and Celestion Rockdriver Jr. Wumbo capture from [Jester Dyne’s Brutal IR Pack](https://www.jester-dyne-productions.com/brutal-ir-pack/). The pack handbook dedicates the response to the public domain under CC0. The original `11_Wumbo.wav` at 48 kHz has SHA-256 `a4cf39c9e7ab6d3ce10d01726419f7d410410970301034983a7c8cd0a2717860`. The 48 kHz response uses a 1,536-sample window from the first sample above 1.8% of the peak. The 64 samples at the end of the retained 448-tap response taper to zero. The full window sets the gain from the RMS magnitude between 380 and 2,580 Hz.
+
 ## Trigger shake instruments
 
 `ShakePercussion` is a C++ instrument source with original synthesized tambourine and sleigh bells hits. It prepares six variations per instrument. Short, bright collisions give the tambourine its rattle. The sleigh bells use staggered collisions and longer metallic resonances. The sounds require no audio assets or external libraries.

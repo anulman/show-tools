@@ -100,7 +100,7 @@ export const SongMappingSchema = Schema.Struct({
       Schema.Struct({ buttonId: ButtonSchema, patterns: list(Schema.Struct({ notation: Schema.NonEmptyString, slot: Schema.Int })) }),
     ])),
   })),
-  sourceBindings: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, sourceName: Schema.String, voiceId: Schema.optionalKey(Schema.String), profile: Schema.optionalKey(Schema.Int), sourceCell: Schema.optionalKey(Schema.String), captureReplacement: Schema.optionalKey(Schema.Boolean), loopCounts: Schema.optionalKey(Finite), playbackMode: Schema.Literals(['loop', 'one-shot']), default: Schema.optionalKey(Schema.Boolean), sustain: Schema.optionalKey(Schema.Union([Schema.Struct({ beginCount: Finite, endCount: Finite, loopCounts: Finite }), Schema.Struct({ kind: Schema.Literal('periodic'), knobExpression: Schema.optionalKey(Schema.Literal('wah-bend')) })])) }))),
+  sourceBindings: Schema.optionalKey(list(Schema.Struct({ buttonId: ButtonSchema, sourceName: Schema.String, voiceId: Schema.optionalKey(Schema.String), profile: Schema.optionalKey(Schema.Int), sourceCell: Schema.optionalKey(Schema.String), captureReplacement: Schema.optionalKey(Schema.Boolean), loopCounts: Schema.optionalKey(Finite), playbackMode: Schema.Literals(['loop', 'one-shot']), default: Schema.optionalKey(Schema.Boolean), sustain: Schema.optionalKey(Schema.Union([Schema.Struct({ beginCount: Finite, endCount: Finite, loopCounts: Finite }), Schema.Struct({ kind: Schema.Literal('periodic'), knobExpression: Schema.optionalKey(Schema.Literal('wah-bend')), rockGuitar: Schema.optionalKey(Schema.Literal(true)) })])) }))),
   liveParts: list(Schema.Struct({ id: Schema.String, labelCell: Schema.String, role: Schema.Literals(['default-live', 'rotation-live']) })),
   rotationRule: Schema.optionalKey(Schema.Struct({ row: Schema.Int, voiceId: Schema.String, inactivityBeats: Finite })),
   cueWindow: Schema.NullOr(CueWindowSchema),
@@ -145,7 +145,7 @@ export const ChartSchema = Schema.Struct({
 });
 const SelectionWindowSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('full') }),
-  Schema.Struct({ kind: Schema.Literal('sustain'), knobExpression: Schema.optionalKey(Schema.Literal('wah-bend')) }),
+  Schema.Struct({ kind: Schema.Literal('sustain'), knobExpression: Schema.optionalKey(Schema.Literal('wah-bend')), rockGuitar: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ kind: Schema.Literal('prefix'), endCount: Finite }),
   Schema.Struct({ kind: Schema.Literal('slice'), beginCount: Finite, endCount: Finite, loopCounts: Finite }),
   Schema.Struct({ kind: Schema.Literal('intro-loop'), repeatBeginCount: Finite, endCount: Finite, overlapFinalEighth: Schema.optionalKey(Schema.Literal(true)) }),
@@ -573,6 +573,11 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     if (selection.window.kind === 'sustain' && selection.window.knobExpression
       && !song.cues.some(cue => cue.selectionId === selection.id && cue.kind === 'play' && cue.playbackMode === 'gated')) {
       throw new Error('Knob expression requires a gated sustain cue.');
+    }
+    if (selection.window.kind === 'sustain' && selection.window.rockGuitar) {
+      const take = song.takes.find(take => take.id === selection.takeIds[0]);
+      if (!selection.window.knobExpression || !song.cues.some(cue => cue.id === take?.commitCueId && cue.playbackMode === 'loop'))
+        throw new Error('Rock guitar requires a loop source with an expressive gated sustain.');
     }
     if (selection.window.kind === 'prefix') {
       const take = song.takes.find(take => take.id === selection.takeIds[0]);
@@ -1597,7 +1602,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
           const knobExpression = 'kind' in sustain ? sustain.knobExpression : undefined;
           if (!selections.some(selection => selection.id === id)) {
             selections.push({ ...selection, id, window: 'kind' in sustain
-              ? { kind: 'sustain', ...(knobExpression ? { knobExpression } : {}) }
+              ? { kind: 'sustain', ...(knobExpression ? { knobExpression } : {}), ...(sustain.rockGuitar ? { rockGuitar: true } : {}) }
               : { kind: 'slice', ...sustain } });
           }
           selectionId = id;

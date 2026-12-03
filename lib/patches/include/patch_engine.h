@@ -102,7 +102,7 @@ enum class PlaybackState { idle, playing, releasing };
 enum class PlaybackMode { evolving };
 class Playback {
  public:
-  static std::unique_ptr<Playback> create(const ProcessedTake& take, PlaybackMode mode = PlaybackMode::evolving) noexcept;
+  static std::unique_ptr<Playback> create(const ProcessedTake& take, PlaybackMode mode = PlaybackMode::evolving, double rock_guitar_rate = 0) noexcept;
   ~Playback();
   Playback(const Playback&) = delete;
   Playback& operator=(const Playback&) = delete;
@@ -126,6 +126,7 @@ class Playback {
   void reset() noexcept;
   Stereo next() noexcept;
   Stereo next_warped(double source_phase, uint32_t grain_frames) noexcept;
+  Stereo voice_output(Stereo source) noexcept;
   bool render(float* left, float* right, uint32_t frames) noexcept;
   PlaybackState state() const noexcept { return state_; }
   uint32_t phase() const noexcept { return uint32_t(phase_); }
@@ -136,6 +137,8 @@ class Playback {
   Playback(const ProcessedTake& take, std::unique_ptr<Rack> shadow) noexcept;
   const ProcessedTake& take_;
   std::unique_ptr<Rack> shadow_;
+  std::unique_ptr<Effect> rock_phrase_, rock_hold_;
+  void reset_voice_output() noexcept;
   PlaybackState state_ = PlaybackState::idle;
   double phase_ = 0, rate_ = 1;
   uint32_t source_end_ = UINT32_MAX;
