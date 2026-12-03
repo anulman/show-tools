@@ -304,11 +304,11 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     const double* row = data + knob_offset + 2 + id * PF_COMPILED_KNOB_FIELDS;
     if (!whole(row[0], program->end_) || row[0] < 1 || !point(row[1], program->beats_)
       || (row[2] != 1 && row[2] != -1) || !whole(row[3], (1u << PF_CHANNELS) - 1) || row[3] < 1
-      || !whole(row[4], 1) || !whole(row[5], 1) || (row[5] && row[0] == program->end_)) return nullptr;
+      || !whole(row[4], 1) || !whole(row[5], 2) || (row[5] && row[0] == program->end_) || (row[5] == 2 && !row[4])) return nullptr;
     auto& cue = program->knob_cues_[id];
     cue.bar = int(row[0]); cue.at = (cue.bar - 1) * program->beats_ + row[1];
     cue.direction = int(row[2]); cue.voices = uint32_t(row[3]);
-    cue.resume = row[4] != 0; cue.next_bar = row[5] != 0;
+    cue.resume = row[4] != 0; cue.execution = static_cast<KnobCue::Execution>(int(row[5]));
     if (id && program->knob_cues_[id - 1].at >= cue.at) return nullptr;
   }
   program->rotation_count_ = rotation_count; program->rotation_inactivity_ = rotation_inactivity;
@@ -1180,7 +1180,7 @@ int Program::rotate(double value, double frame, double bpm) noexcept {
   int focused = -1;
   for (int id = 0; id < knob_count_; ++id) {
     const auto& cue = knob_cues_[id];
-    if (cue.state != KnobCue::State::waiting || cue.bar < start_ || cue.bar + cue.next_bar > run_end_) continue;
+    if (cue.state != KnobCue::State::waiting || cue.bar < start_ || cue.bar + (cue.execution != KnobCue::Execution::now) > run_end_) continue;
     const double distance = std::abs(frame - frame_at(cue.at));
     if (distance > tolerance + epsilon) continue;
     if (distance < nearest - epsilon) { focused = id; nearest = distance; }
@@ -1192,7 +1192,7 @@ int Program::rotate(double value, double frame, double bpm) noexcept {
     if (gesture_window_ != window) { clear_gesture(); gesture_window_ = window; }
     if ((value > 0 ? 1 : -1) != cue.direction) { clear_gesture(); return PF_OK; }
     if (meaningful_motion(value, frame)) {
-      if (cue.next_bar) cue.state = KnobCue::State::scheduled;
+      if (cue.execution != KnobCue::Execution::now) cue.state = KnobCue::State::scheduled;
       else apply_knob_cue(cue);
       clear_gesture();
     }
@@ -2333,8 +2333,11 @@ void Program::beat(int phase, int bar, int beat, int count_remaining, double fra
   apply_pending(boundary_frame(frame), bpm, live);
   if (active_preflight_take_ >= 0 || phase != PF_PLAYING || beat != 1) return;
   for (int id = 0; id < playback_count_; ++id) if (playback_[id].bar == bar) select(playback_[id].voice, playback_[id].selection, true);
-  for (int id = 0; id < knob_count_; ++id)
-    if (knob_cues_[id].state == KnobCue::State::scheduled && knob_cues_[id].bar + 1 == bar) apply_knob_cue(knob_cues_[id]);
+  for (int id = 0; id < knob_count_; ++id) {
+    auto& cue = knob_cues_[id];
+    if (cue.bar + 1 == bar && (cue.state == KnobCue::State::scheduled
+      || (cue.state == KnobCue::State::waiting && cue.execution == KnobCue::Execution::guaranteed_next_bar))) apply_knob_cue(cue);
+  }
   if (bar == tail_bar_) for (int voice = 0; voice < PF_CHANNELS; ++voice) stop_voice(voice, true);
 }
 void Program::render(const float* input, float* left, float* right, float* live_left, float* live_right,

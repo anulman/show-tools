@@ -36,6 +36,10 @@ On a mapped follow row, put `follow(4)` or `follow(3&)` in the lead-in and use t
 
 The legacy `dyc-v1` ingestion path explicitly migrates `clb`, `1p*`, and numeric capture cutoffs before the same parser. Cutoffs retain `silence-to-bar-end`; terse numeric suffixes preserve the full source through their actual endpoint. Existing canonical documents remain typed data and are never recompiled from archived JSON. The legacy version remains accepted for existing songs; this milestone does not rewrite their canonical files or the live chart.
 
+## Knob-controlled backing
+
+A knob action with `next-bar` execution requires a recognized turn and applies on the following downbeat. For an essential restart, set the mapping's resume action to `guaranteed-next-bar`. The same downbeat restores the backing if the gesture was missed. I Can Change uses this for Disco Beat and Tom Toms at bar 13.
+
 ## Counted pre-song vocal takes
 
 Write one `pre(name)4&~2b` cue in the Lead-in cell on each vocal button row. The pickup is counted from the final count-in beat. `~2b` stores the pickup plus two complete bars. An optional `ref(E4)` before the first `pre` plays one reference note. For example, write `ref(E4) pre(ahoh)4&~2b` on R1 and `pre(lala)4e~2b` on R2.
