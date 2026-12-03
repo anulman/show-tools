@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { terseCaptureFixture, terseCaptureInput } from './fixtures/terse-capture.js';
 import { prepareDeclaredExternalAssets } from '../external-assets.js';
 import { encodeCompiledProgram } from '../compiled-native.js';
-import { compileSheetsSong, decodeSongMapping } from '../compiled-song.js';
+import { compileSheetsSong } from '../compiled-song.js';
 import { importSheetMusicXml } from '../sheet-musicxml.js';
 import { readMusicXmlSong } from '../musicxml-song.js';
 import { NativePerformance } from '../wasm-performance.js';
@@ -597,16 +597,7 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
 });
 
 test('press-driven tuned pads sound off-grid and use only the preceding pad for the alternate', async () => {
-  const { source, mapping } = await readMusicXmlSong(await readFile(new URL('../../../songs/i-can-change.musicxml', import.meta.url), 'utf8'));
-  const decoded = decodeSongMapping(mapping);
-  assert(source && decoded.tunedNotes);
-  const { xml } = await importSheetMusicXml({ source, mapping: { ...decoded, tunedNotes: { ...decoded.tunedNotes,
-    onPress: [
-      { buttonId: 'L1', slot: 1 }, { buttonId: 'L2', slot: 0, after: { buttonId: 'L1', slot: 2 } },
-      { buttonId: 'R1', slot: 3 }, { buttonId: 'R2', slot: 4 },
-    ],
-  } } });
-  const { song } = await readMusicXmlSong(xml);
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/i-can-change.musicxml', import.meta.url), 'utf8'));
   const native = engine(Array.from(encodeCompiledProgram(song)));
   const request = { bpm: song.chart.bpm, countInBars: 0, startBar: 12, endBar: 16 };
   const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
