@@ -64,9 +64,12 @@ function runAudio(native: NativePerformance, rate: number) {
   const beatFrames = rate / 2;
   let frame = 0;
   const faults: string[] = [];
-  const render = (frames: number, input = 0) => {
+  const render = (frames: number, input: number | ((frame: number) => number) = 0) => {
     const output = [new Float32Array(frames), new Float32Array(frames)];
-    native.process(new Float32Array(frames).fill(input), output, frames);
+    const pcm = typeof input === 'number'
+      ? new Float32Array(frames).fill(input)
+      : Float32Array.from({ length: frames }, (_, offset) => input(frame + offset));
+    native.process(pcm, output, frames);
     frame += frames;
     for (const event of native.events()) if (event.type === 'fault') faults.push(event.error ?? 'Native audio fault');
     return output[0];
@@ -91,8 +94,8 @@ function physical(native: NativePerformance, session: number) {
   return { edge, revoke: () => native.inputRevoke({ producer: 0, session }) };
 }
 
-async function compiledFixture(cueSource = source) {
-  const { xml } = await importSheetMusicXml({ source: cueSource, mapping });
+async function compiledFixture(cueSource = source, cueMapping = mapping) {
+  const { xml } = await importSheetMusicXml({ source: cueSource, mapping: cueMapping });
   const { song } = await readMusicXmlSong(xml);
   assert.equal(song.executable, true, JSON.stringify(song.diagnostics));
   return song;
@@ -193,6 +196,41 @@ for (const lateHold of [false, true]) test(`a first release near the second guid
     edge(1); edge(0);
     assert(render(64).some(sample => Math.abs(sample - .27) < .001), 'a word plays at its individual cue even three tenths of a beat late');
     assert.deepEqual(faults, []);
+  } finally { native.dispose(); }
+});
+
+test('a held release-captured word accepts the paired tap window and ends on release', async () => {
+  const heldSource = structuredClone(source);
+  heldSource.values[5][7] = '3h(girls)';
+  const heldMapping: SongMapping = {
+    ...mapping,
+    sourceBindings: mapping.sourceBindings?.map(binding => binding.sourceName === 'girls'
+      ? { ...binding, sustain: { kind: 'periodic' } }
+      : binding),
+  };
+  const song = await compiledFixture(heldSource, heldMapping), native = engine(encodeCompiledProgram(song), 48000);
+  const { beatFrames, until, render } = runAudio(native, 48000);
+  const { edge } = physical(native, 1);
+  try {
+    native.setMicrophone(true);
+    native.start({ runId: 'hold-word', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    until(2, 4);
+    edge(1); edge(0);
+    until(3, 1, .15);
+    edge(1); edge(0);
+    render(beatFrames / 2, sample => .27 * Math.sin(2 * Math.PI * sample / 200));
+    edge(1); edge(0);
+
+    until(6, 2);
+    render(beatFrames * .68);
+    edge(1); edge(0);
+    assert.equal(native.state().compiledTakes?.[1].playback, 'idle', 'outside a quarter beat is too early');
+    render(beatFrames * .1);
+    edge(1);
+    assert.equal(native.state().compiledTakes?.[1].playback, 'playing', 'a press over 25 ms early starts the held word');
+    assert(render(beatFrames).some(sample => Math.abs(sample) > .1));
+    edge(0);
+    assert.equal(native.state().compiledTakes?.[1].playback, 'idle', 'release stops the held word');
   } finally { native.dispose(); }
 });
 

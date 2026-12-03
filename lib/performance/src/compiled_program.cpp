@@ -121,7 +121,8 @@ struct Program::Cue {
   int button = 0, voice = 0, bar = 0, kind = PF_NONE, timing = 0, take = -1, commit = -1, selection = -1;
   double cue = -1, execute = 0, occurred_frame = std::numeric_limits<double>::quiet_NaN();
   int tempo_hint = 0, launch = PF_AUTOPLAY, mode = PF_LOOP_MODE, bar_offset = 0, group = -1;
-  bool used = false, replacement_capture = false, announced = false, edge_capture = false, word_window = false;
+  bool used = false, replacement_capture = false, announced = false, edge_capture = false;
+  double word_window = 0;
   bool playback_intent() const noexcept { return kind == PF_STOP || kind == PF_PLAY; }
   bool recoverable() const noexcept { return kind == PF_STOP || (kind == PF_PLAY && mode == PF_LOOP_MODE); }
 };
@@ -661,9 +662,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       if (view.take != take_id || view.automatic || (view.repeat_begin >= 0) != loop) return nullptr;
     } else if (!loop) return nullptr;
   }
-  auto full_take = [&](int selection, int voice) {
-    for (int index = 0; index < program->window_count_; ++index)
-      if (program->selection_windows_[index].selection == selection) return -1;
+  auto single_take = [&](int selection, int voice) {
     int take = -1;
     for (int index = 0; index < program->member_count_; ++index) if (program->members_[index].selection == selection) {
       const auto& member = program->members_[index];
@@ -671,6 +670,11 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       take = member.take;
     }
     return take;
+  };
+  auto full_take = [&](int selection, int voice) {
+    for (int index = 0; index < program->window_count_; ++index)
+      if (program->selection_windows_[index].selection == selection) return -1;
+    return single_take(selection, voice);
   };
   for (int id = 0; id < program->cue_count_; ++id) {
     const Cue& cue = program->cues_[id];
@@ -726,9 +730,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   }
   if (edge_captures) for (int id = 0; id < program->cue_count_; ++id) {
     auto& cue = program->cues_[id];
-    if (cue.kind != PF_PLAY || cue.mode != PF_ONESHOT_MODE || cue.cue < 0) continue;
-    const int take = full_take(cue.selection, cue.voice);
-    cue.word_window = take >= 0 && program->takes_[take].edge_capture;
+    if (cue.kind != PF_PLAY || cue.cue < 0) continue;
+    const bool held = cue.mode == PF_HELD_MODE;
+    if (!held && cue.mode != PF_ONESHOT_MODE) continue;
+    const int take = held ? single_take(cue.selection, cue.voice) : full_take(cue.selection, cue.voice);
+    if (take >= 0 && program->takes_[take].edge_capture)
+      cue.word_window = held ? edge_playback_tolerance : individual_word_playback_tolerance;
   }
   if (!definitions || !revisions || !program->prepare_effects(definitions, revisions)) return nullptr;
   return program;
@@ -1189,7 +1196,7 @@ int Program::resolve(int button, double frame, double bpm) noexcept {
     const double word_offset = query_position_ - ((cue.bar - 1) * beats_ + cue.cue);
     bool applicable = cue.cue < 0 ? cue_on_current_bar(cue) : phase_ == PF_PLAYING && (cue.mode == PF_QUANTIZED_ONESHOT_MODE
       ? std::abs(word_offset) <= quantized_one_shot_tolerance + epsilon
-      : cue.word_window ? std::abs(word_offset) <= individual_word_playback_tolerance + epsilon
+      : cue.word_window ? std::abs(word_offset) <= cue.word_window + epsilon
       : delta >= -early_ * rate_ / 1000 - epsilon && delta <= late_ * rate_ / 1000 + epsilon);
     if (!applicable) continue;
     double distance = cue.cue < 0 ? 0 : std::abs(delta);
@@ -2476,7 +2483,7 @@ VoiceInfo Program::channel_info(int button, double bpm) const noexcept {
     const double word_offset = query_position_ - ((cue.bar - 1) * beats_ + cue.cue);
     const bool timed = cue.mode == PF_QUANTIZED_ONESHOT_MODE
       ? phase_ == PF_PLAYING && std::abs(word_offset) <= quantized_one_shot_tolerance + epsilon
-      : cue.word_window ? phase_ == PF_PLAYING && std::abs(word_offset) <= individual_word_playback_tolerance + epsilon
+      : cue.word_window ? phase_ == PF_PLAYING && std::abs(word_offset) <= cue.word_window + epsilon
       : delta >= -early_ * rate_ / 1000 && delta <= late_ * rate_ / 1000;
     if ((cue.cue < 0 && cue_on_current_bar(cue)) || (cue.cue >= 0 && timed)) { info.light = PF_CUE; break; }
   }
