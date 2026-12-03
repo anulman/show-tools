@@ -1,5 +1,5 @@
 import type { SongScript } from '../lib/performance/model.js';
-import { SET_SONGS, type RehearsalSong, type SetSong } from './routes.js';
+import { SET_SONGS, type SongId } from './routes.js';
 
 const loaders = {
   'dance-yrself-clean': () => import('./dance-yrself-clean.js'),
@@ -8,12 +8,14 @@ const loaders = {
   tribulations: () => import('./tribulations.js'),
   'daft-punk': () => import('./daft-punk.js'),
   'all-i-want': () => import('./all-i-want.js'),
+  'you-wanted-a-hit': () => import('./you-wanted-a-hit.js'),
+  'all-my-friends': () => import('./all-my-friends.js'),
   home: () => import('./home.js'),
   christmas: () => import('./christmas.js'),
   'new-york': () => import('./new-york.js'),
-} satisfies Record<Extract<SetSong, { rehearsal: false }>['id'], () => Promise<{ default: SongScript }>>;
+} satisfies Record<SongId, () => Promise<{ default: SongScript }>>;
 
-export async function loadSongPreview(id: RehearsalSong['id']) {
+export async function loadSongPreview(id: SongId) {
   const [{ readBundledMusicXml, musicXmlSongScript }, { readMusicXmlSong }] = await Promise.all([
     import('./load-musicxml.js'),
     import('../lib/performance/musicxml-song.js'),

@@ -9,12 +9,11 @@ test('numbered routes use the existing song registry and preserve absent slots',
   assert.equal(songRoute('i-can-change'), '03-i-can-change');
   assert.equal(songRoute('tribulations'), '04-tribulations');
   assert.equal(songRoute('all-i-want'), '06-all-i-want');
-  assert.deepEqual(SET_SONGS.filter(song => song.rehearsal).map(song => songRoute(song.id)), [
-    '07-you-wanted-a-hit',
-  ]);
-  assert.deepEqual(SET_SONGS.filter(song => !song.rehearsal).map(song => song.id), [
-    'dance-yrself-clean', 'drunk-girls', 'i-can-change', 'tribulations', 'daft-punk', 'all-i-want', 'home', 'christmas', 'new-york',
-  ]);
+  assert.equal(songRoute('you-wanted-a-hit'), '07-you-wanted-a-hit');
+  assert.equal(songRoute('all-my-friends'), '09-all-my-friends');
+  assert.equal(songForRoute('07-you-wanted-a-hit')?.rehearsal, false);
+  assert.equal(songForRoute('09-all-my-friends')?.rehearsal, false);
+  assert.equal(songForRoute('08-someone-great'), undefined);
   assert.equal(songForRoute('03-tribulations'), undefined);
   assert.equal(songForRoute('4-tribulations'), undefined);
   for (const song of SET_SONGS) {
