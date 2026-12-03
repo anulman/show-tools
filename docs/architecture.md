@@ -91,7 +91,7 @@ An operator can publish a complete MusicXML export for the selected song from De
 
 The numbered Desk routes use the same Song selector for performance and rehearsal. For unfinished songs the Desk shows the bundled arrangement and runs a separate cue-free program with the chart’s tempo, meter, and bar range. The generated Hardware catalog carries these validated empty programs beside the existing executable charts. Authored draft marks stay in the source MusicXML. A pad press is acknowledged by the engine and has no chart action until an executable chart is published.
 
-The hardware gateway publishes runtime song data to the browser and peripheral bridge. Canonical MusicXML and installed song packages retain typed authoring commands. Desk status, bootstrap, and event responses omit those commands so the resident peripheral bridge can consume runtime state across cue-language revisions.
+The hardware gateway includes runtime song data in Desk status, bootstrap, and event responses for the browser. Canonical MusicXML and installed song packages retain typed authoring commands. The peripheral bridge decodes only the gateway identity and audio state it needs to attach physical controls and relay engine lights. Chart cue changes therefore require no corresponding change to the peripheral decoder.
 
 The [bound Sheets exporter](implementation/sheets-musicxml.md) reads the configured chart through a thin Apps Script adapter and downloads the complete canonical song. Selected rows choose optional musician handouts rather than remove other semantic parts. The rebuilt installer still needs operator installation and Google authorization verification.
 

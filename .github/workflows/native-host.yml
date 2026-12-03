@@ -6,6 +6,7 @@ on:
       - 'lib/native-host/**'
       - 'lib/native-alsa/**'
       - 'lib/remote-performance/**'
+      - 'lib/peripherals/**'
       - 'lib/performance/**'
       - 'lib/sequencer/**'
       - 'lib/sampler/**'
@@ -107,3 +108,5 @@ jobs:
         run: python3 scripts/tests/stage-session-release.test.py
       - name: Test remote controls without hardware
         run: node --import tsx --test --test-concurrency=4 lib/remote-performance/tests/*.test.ts ui/practice/tests/remote-session.test.ts
+      - name: Test physical input attachment and reconnects
+        run: node --import tsx --test lib/peripherals/tests/bridge-integration.test.ts lib/peripherals/tests/managed-runtime.test.ts
