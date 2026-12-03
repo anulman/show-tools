@@ -260,7 +260,7 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
   const beats = song.meter.numerator;
   const armEarly = PF.COMPILED_EDGE_ARM_EARLY_TICKS / 960;
   const captureGrace = PF.COMPILED_EDGE_CAPTURE_GRACE_TICKS / 960;
-  const playbackTolerance = PF.COMPILED_EDGE_PLAYBACK_TOLERANCE_TICKS / 960;
+  const playbackGrace = 2 * PF.COMPILED_EDGE_PLAYBACK_TOLERANCE_TICKS / 960;
   const count = (point: typeof PointSchema.Type) => pointCount(point, beats);
   const groupId = (cell: typeof AuthoredCueSchema.Type, action: SheetCue) =>
     action.group === undefined ? null : `${cell.source.a1}/group-${action.group}`;
@@ -338,7 +338,7 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
     const findSelection = (name: string) => {
       for (const take of latestTakes) {
         if (take.voiceId !== cell.voiceId || take.sourceName !== name || !take.captureEnd
-          || count(take.captureEnd) > at - playbackTolerance || !take.commitCueId) continue;
+          || count(take.captureEnd) > at - playbackGrace || !take.commitCueId) continue;
         const commit = cues.get(take.commitCueId);
         if (commit?.buttonId !== cell.buttonId || commit.playbackMode !== 'one-shot' || commit.launchPolicy !== 'store') continue;
         const selection = fullSelection(commit, take);
@@ -352,13 +352,13 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
       issue('Paired playback needs two named, committed full one-shot clips in its own button row, and room for both counts in the chart.', cell.source);
       continue;
     }
-    const start = at - playbackTolerance, end = at + 1 + playbackTolerance;
+    const start = at - playbackGrace, end = at + 1 + playbackGrace;
     const conflicts = song.cues.some(cue => {
       if (cue.buttonId !== cell.buttonId || cue.bar < 1) return false;
       const barStart = count({ bar: cue.bar, beat: 0 });
-      if (cue.cueBeat === null) return barStart <= end && barStart + beats > start;
+      if (cue.cueBeat === null) return barStart < end && barStart + beats > start;
       const cueAt = barStart + cue.cueBeat;
-      return cueAt >= start && cueAt <= end;
+      return cueAt >= start && cueAt < end;
     });
     if (conflicts) {
       issue('An ordinary cue in the same button row must fall outside the paired playback press window.', cell.source);
@@ -369,7 +369,7 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
   placed.sort((a, b) => a.at - b.at || a.pair.buttonId.localeCompare(b.pair.buttonId));
   const endByButton = new Map<typeof ButtonSchema.Type, number>();
   for (const { pair, at, source } of placed) {
-    if (at <= (endByButton.get(pair.buttonId) ?? -1)) {
+    if (at < (endByButton.get(pair.buttonId) ?? -1)) {
       issue('Paired playback intervals cannot overlap in one button row.', source);
       continue;
     }
@@ -377,7 +377,7 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
       issue(`A song can contain at most ${PF.MAX_EVENTS} playback pairs.`, source);
       break;
     }
-    endByButton.set(pair.buttonId, at + 1 + 2 * playbackTolerance);
+    endByButton.set(pair.buttonId, at + 1 + 2 * playbackGrace);
     playbackPairs.push(pair);
   }
   return { releaseCapturePairs, playbackPairs };

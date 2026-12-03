@@ -101,7 +101,7 @@ async function compiledFixture(cueSource = source, cueMapping = mapping) {
   return song;
 }
 
-for (const rate of [44100, 48000]) test(`release captures actual word lengths and beat-specific taps overlap at ${rate} Hz`, async () => {
+for (const rate of [44100, 48000]) test(`release captures actual word lengths and ordered paired taps overlap at ${rate} Hz`, async () => {
   const song = await compiledFixture(), native = engine(encodeCompiledProgram(song), rate);
   const { beatFrames, faults, render, until, frame } = runAudio(native, rate);
   const { edge } = physical(native, 1);
@@ -144,57 +144,56 @@ for (const rate of [44100, 48000]) test(`release captures actual word lengths an
 
     const tap = () => { edge(1); edge(0); };
     const hears = (level: number) => render(64).some(sample => Math.abs(sample - level) < .001);
-    until(4, 3); advance(.70);
+    until(4, 3); advance(.45);
     tap();
-    assert(hears(0), 'a press earlier than a quarter beat cannot play the first word');
-    advance(.10);
+    assert(hears(0), 'a press before the pair window is ignored');
+    advance(.15);
     tap();
-    assert(hears(.15), 'a press inside the early window plays the first word');
+    assert(hears(.15), 'the first press plays the first word at 0.4 beat early');
+    until(4, 4); advance(.5);
     tap();
-    assert(hears(.15), 'another press in the first window plays neither word again');
-    until(4, 4); advance(.50);
+    assert(hears(.42), 'a second press between the guides plays the second word over the first');
     tap();
-    assert(hears(.15), 'a press between windows does not advance to the second word');
-    advance(.27);
+    assert(hears(.42), 'extra presses after both words have no effect');
+
+    until(5, 2); advance(.45);
     tap();
-    assert(hears(.42), 'the second word starts near its own beat while the first is sounding');
-    until(5, 2); advance(.30);
+    assert(hears(.15), 'the next pair starts with the first word even on a late first press');
+    until(5, 3); advance(.39);
     tap();
-    assert(hears(0), 'a press more than a quarter beat late misses the first word of 2/3');
-    until(5, 3); advance(.22);
+    assert(hears(.42), 'the second word can be triggered late too');
+    until(6, 2); advance(.66);
     tap();
-    assert(hears(.27), 'the second word stays on beat 3 even when beat 2 was missed');
-    until(6, 2); advance(.80);
-    tap();
-    assert(hears(.15), 'an unpaired word hit has the same quarter-beat tolerance');
+    assert(hears(.15), 'an unpaired word accepts its own wider window');
     assert.deepEqual(faults, []);
   } finally { native.dispose(); }
 });
 
-for (const lateHold of [false, true]) test(`a first release near the second guide records Girls in its own slot (late hold ${lateHold})`, async () => {
-  const individualSource = structuredClone(source);
-  individualSource.values[5][5] = '';
-  individualSource.values[5][6] = '1p(girls)';
-  const song = await compiledFixture(individualSource), native = engine(encodeCompiledProgram(song), 48000);
+test('a late first release always records the first word and both words play afterward', async () => {
+  const song = await compiledFixture(), native = engine(encodeCompiledProgram(song), 48000);
   const { beatFrames, until, render, faults } = runAudio(native, 48000);
   const { edge } = physical(native, 1);
   try {
     native.setMicrophone(true);
-    native.start({ runId: 'girls-only', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
-    until(2, 4);
-    if (!lateHold) edge(1);
-    render(beatFrames * .75);
-    if (lateHold) edge(1);
+    native.start({ runId: 'late-first-release', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    until(2, 1); edge(1);
+    until(2, 4); render(beatFrames * .75);
+    edge(0);
+    render(2400, .15);
+    edge(1);
+    render(2400, .15);
     edge(0);
     render(2400, .27);
     edge(1); edge(0);
-    assert.equal(native.compiledTake(0).ready, false);
+    assert.equal(native.compiledTake(0).frames, 4800);
     assert.equal(native.compiledTake(1).frames, 2400);
     until(4, 4);
-    until(5, 1);
-    render(beatFrames * .28);
+    render(beatFrames * .4);
     edge(1); edge(0);
-    assert(render(64).some(sample => Math.abs(sample - .27) < .001), 'a word plays at its individual cue even three tenths of a beat late');
+    assert(render(64).some(sample => Math.abs(sample - .15) < .001));
+    render(beatFrames * .5);
+    edge(1); edge(0);
+    assert(render(64).some(sample => Math.abs(sample - .27) < .001));
     assert.deepEqual(faults, []);
   } finally { native.dispose(); }
 });
