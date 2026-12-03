@@ -1284,7 +1284,7 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
     const auto& pair = edge_capture_pairs_[edge_capture_.pair];
     if (pair.button == button) {
       if (source != edge_capture_.source || edge_capture_.hold) return PF_OK;
-      if (query_position_ >= edge_deadline(pair)) { cancel_edge_capture(); return PF_OK; }
+      if (edge_capture_.step == 0 && query_position_ >= edge_deadline(pair)) { cancel_edge_capture(); return PF_OK; }
       if (active_capture_.take != pair.takes[edge_capture_.step]) return PF_NO_RECORDING;
       if (edge_capture_.step == 0) {
         edge_capture_.hold = owner;
@@ -1952,8 +1952,16 @@ void Program::apply_pending(double frame, double bpm, bool live) noexcept {
   if (edge_capture_.pair >= 0) {
     const auto& pair = edge_capture_pairs_[edge_capture_.pair];
     const int take = pair.takes[edge_capture_.step];
-    if (!live || now >= edge_deadline(pair) || (active_capture_.take == take
-      && takes_[take].cache[active_capture_.bank]->length() >= takes_[take].capacity)) cancel_edge_capture();
+    if (!live && phase_ != PF_ENDED) cancel_edge_capture();
+    else if (frame >= boundary_frame(frame_at(edge_deadline(pair)))) {
+      if (edge_capture_.step == 1 && active_capture_.take == take) {
+        const int cue = takes_[take].commit_cue;
+        const int result = store_edge_capture(frame);
+        if (result != PF_OK && outcome_) outcome_(outcome_context_, frame, pair.button, cue, result);
+        else if (result == PF_OK && observer_) observer_(observer_context_, frame);
+      } else cancel_edge_capture();
+    } else if (active_capture_.take == take && takes_[take].cache[active_capture_.bank]->length() >= takes_[take].capacity)
+      cancel_edge_capture();
   }
   Due* due = due_.get();
   for (int id = 0; id < cue_count_; ++id) due[id] = {};
@@ -2153,12 +2161,12 @@ void Program::beat(int phase, int bar, int beat, int count_remaining, double fra
   double next_position = (bar - 1) * beats_ + beat - 1;
   bool wrap = phase == PF_PLAYING && phase_ == PF_PLAYING && next_position + epsilon < anchor_position_;
   if (wrap) {
-    cancel_edge_capture(); reset_edge_pairs();
     for (int id = 0; id < note_count_; ++id) notes_[id].played = false;
     for (int id = 0; id < knob_count_; ++id) knob_cues_[id].state = KnobCue::State::waiting;
     clear_gesture();
     rotation_deadline_frame_ = -1;
     apply_pending(boundary_frame(frame), bpm, live);
+    cancel_edge_capture(); reset_edge_pairs();
     reset_follow();
     captures_cancelled_ = false;
     if (active_capture_.take >= 0) {

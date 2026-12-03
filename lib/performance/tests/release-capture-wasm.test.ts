@@ -91,8 +91,8 @@ function physical(native: NativePerformance, session: number) {
   return { edge, revoke: () => native.inputRevoke({ producer: 0, session }) };
 }
 
-async function compiledFixture() {
-  const { xml } = await importSheetMusicXml({ source, mapping });
+async function compiledFixture(cueSource = source) {
+  const { xml } = await importSheetMusicXml({ source: cueSource, mapping });
   const { song } = await readMusicXmlSong(xml);
   assert.equal(song.executable, true, JSON.stringify(song.diagnostics));
   return song;
@@ -190,7 +190,7 @@ test('retiring the input cancels an armed or in-flight word without publishing i
   } finally { native.dispose(); }
 });
 
-for (const cancellation of ['stop', 'microphone loss', 'mushroom', 'deadline'] as const) {
+for (const cancellation of ['stop', 'microphone loss', 'mushroom'] as const) {
   test(`a ${cancellation} cancels the unfinished second word and retains the first`, async () => {
     const song = await compiledFixture(), native = engine(encodeCompiledProgram(song), 48000);
     const { until, render } = runAudio(native, 48000);
@@ -206,14 +206,41 @@ for (const cancellation of ['stop', 'microphone loss', 'mushroom', 'deadline'] a
       assert.equal(native.compiledTake(0).ready, true);
       if (cancellation === 'stop') native.stop();
       else if (cancellation === 'microphone loss') native.setMicrophone(false);
-      else if (cancellation === 'mushroom') edge(1, 5);
-      else until(4, 1, .4);
+      else edge(1, 5);
       assert.equal(native.state().recording, null);
       assert.equal(native.compiledTake(0).frames, 1200);
       assert.equal(native.compiledTake(1).ready, false);
     } finally { native.dispose(); }
   });
 }
+
+for (const { endBar, loop } of [{ endBar: 3, loop: false }, { endBar: 3, loop: true }, { endBar: 6, loop: false }]) test(`a missed final press stores the second word at the deadline (end bar ${endBar}, loop ${loop})`, async () => {
+  const extendedSource = structuredClone(source);
+  extendedSource.values[5][4] = '1cx(drunk)+1ru(girls) 3cx(girls)';
+  const song = await compiledFixture(extendedSource), native = engine(encodeCompiledProgram(song), 48000);
+  const { beatFrames, until, render, frame, faults } = runAudio(native, 48000);
+  const { edge } = physical(native, 1);
+  try {
+    native.setMicrophone(true);
+    native.start({ runId: 'words', bpm: 120, countInBars: 0, startBar: 1, endBar, loop });
+    until(2, 4);
+    edge(1); edge(0);
+    until(3, 1, .15);
+    edge(1); edge(0);
+    const secondStart = frame();
+    until(3, 4, .27);
+    const deadline = frame() + beatFrames;
+    render(beatFrames / 2, .27);
+    assert.equal(native.compiledTake(1).ready, false);
+    render(beatFrames, .27);
+    assert.equal(native.state().recording, null);
+    assert.equal(native.compiledTake(1).ready, true);
+    const cut = native.compiledTake(1).frames + secondStart;
+    assert(cut >= deadline - 64 && cut <= deadline, 'the take ends on the next bar line');
+    assert(render(64).every(sample => sample === 0), 'the automatic save stays silent');
+    assert.deepEqual(faults, []);
+  } finally { native.dispose(); }
+});
 
 test('a release arm with a missing second store cannot compile into a runnable chart', async () => {
   const invalidSource = structuredClone(source);
