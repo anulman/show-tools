@@ -38,6 +38,9 @@ class Program {
   int preflight_reference_midi() const noexcept { return preflight_reference_midi_; }
   int preflight_bars(int step) const noexcept;
   bool preflight_ready(int step) const noexcept;
+  int gesture_preflight_button(int step) const noexcept;
+  int begin_gesture_preflight(double frame) noexcept;
+  int commit_gesture_preflight(double frame) noexcept;
   const TuningSetup& tuning_setup() const noexcept { return tuning_setup_; }
   void stop(bool finish_printed = false) noexcept;
   uint64_t printed_tail_frames() const noexcept;
@@ -106,6 +109,7 @@ class Program {
   int preflight_takes_[PF_COMPILED_MAX_TAKES]{}, preflight_count_ = 0;
   int immediate_preflight_play_[PF_CHANNELS]{-1, -1, -1, -1};
   int preflight_reference_midi_ = -1, active_preflight_take_ = -1;
+  double gesture_preflight_deadline_ = 0;
   TuningSetup tuning_setup_;
   InstrumentNote* due_note(int button) noexcept;
   int launch_external(uint32_t slot, bool audition = false) noexcept;

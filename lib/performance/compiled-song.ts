@@ -511,7 +511,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
         || entry.source.text.trim() !== song.chart.leadInCues[entry.buttonId]
         || !take || take.sourceName !== parsed.sourceName || take.retention !== 'variant' || take.phraseAnchorTakeId !== take.id
         || !samePoint(take.begin, { bar: parsed.beat === 0 ? 1 : 0, beat: parsed.beat }) || !take.captureEnd || !samePoint(take.captureEnd, { bar: parsed.bars + 1, beat: 0 })
-        || !arm || arm.kind !== 'arm' || arm.buttonId !== entry.buttonId || arm.cueBeat !== null || arm.playbackMode !== 'one-shot'
+        || !arm || arm.kind !== 'arm' || (arm.execution.kind === 'now') !== parsed.gesture || arm.buttonId !== entry.buttonId || arm.cueBeat !== null || arm.playbackMode !== 'one-shot'
         || !commit || commit.kind !== 'commit' || commit.buttonId !== entry.buttonId || commit.cueBeat !== null || commit.launchPolicy !== 'store' || commit.playbackMode !== 'one-shot'
         || canonicalSongJson(arm.source) !== canonicalSongJson(entry.source) || canonicalSongJson(commit.source) !== canonicalSongJson(entry.source))
         throw new Error('Pre-song capture disagrees with its authored lead-in.');
@@ -625,7 +625,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     if (cue.bar < 0 || cue.bar > bars || cue.cueBeat !== null && !validBeat(cue.cueBeat)
       || cue.execution.kind === 'beat' && !validBeat(cue.execution.beat)) throw new Error('Invalid executable cue timing.');
     if (cue.guaranteedStop && !canGuaranteeStop(cue)) throw new Error('A guaranteed stop needs a single stop with a written press beat.');
-    if (cue.bar === 0 && (cue.kind === 'arm' || cue.kind === 'commit-arm') && cue.execution.kind !== 'next-bar' && !isCountInPickup(cue, beats)) throw new Error('Count-in capture must start on the final count or at the next bar.');
+    if (!isPreparationCue(cue) && cue.bar === 0 && (cue.kind === 'arm' || cue.kind === 'commit-arm') && cue.execution.kind !== 'next-bar' && !isCountInPickup(cue, beats)) throw new Error('Count-in capture must start on the final count or at the next bar.');
     if (cue.playbackMode === 'quantized-one-shot') {
       const selection = song.selections.find(candidate => candidate.id === cue.selectionId);
       if (cue.kind !== 'play' || cue.bar === 0 || cue.groupId !== null || cue.execution.kind !== 'beat' || cue.execution.barOffset
@@ -1399,7 +1399,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const cueFields = { buttonId, voiceId, sourceName, cueBeat: null, captureTail: 'none', tempoBeatHint: 0, playbackMode: 'one-shot',
       captureReplacement: false, groupId: null, selectionId: null, takeId: null, commitTakeId: null } satisfies Partial<CompiledCue>;
     const arm: CompiledCue = { ...cueFields, source, id: `${takeId}/arm`, kind: 'arm', bar: 0,
-      execution: spec.beat === 0 ? { kind: 'next-bar' } : { kind: 'beat', beat: spec.beat }, takeId, launchPolicy: 'autoplay' };
+      execution: spec.gesture ? { kind: 'now' } : spec.beat === 0 ? { kind: 'next-bar' } : { kind: 'beat', beat: spec.beat }, takeId, launchPolicy: 'autoplay' };
     const commit: CompiledCue = { ...cueFields, source, id: `${takeId}/commit`, kind: 'commit', bar: captureEnd.bar,
       execution: { kind: 'beat', beat: captureEnd.beat }, commitTakeId: takeId, launchPolicy: 'store' };
     const binding = mapping.sourceBindings?.find(binding => binding.buttonId === buttonId && binding.sourceName === sourceName);

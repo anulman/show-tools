@@ -46,7 +46,7 @@ struct Pending { bool present = false; Cue cue; double target = 0; };
 struct Dedup { bool present = false; uint16_t id[200]{}; uint32_t length = 0; int control = 0; double value = 0; };
 struct ClockCommand { bool present = false; double client = 0, epoch = 0, native = 0; };
 struct RunRequest { double bpm; int count, start, end, loop, automatic; };
-struct VocalPreflight { RunRequest run{}; int stage = 0; };
+struct VocalPreflight { RunRequest run{}; int stage = 0; uint64_t held = 0; };
 constexpr int waiting_reference = 1, playing_reference = 2, waiting_first_take = 3;
 
 bool integer(double value) { return std::isfinite(value) && std::floor(value) == value && std::abs(value) <= safe_frame; }
@@ -133,8 +133,12 @@ bool running(const pf_engine* engine) {
 bool tuner_waits_for_mushroom(const pf_engine* engine) {
   return engine->tuning_run.has_value() && engine->tuning_complete;
 }
+int gesture_preflight_button(const pf_engine* engine) {
+  return engine->compiled && engine->preflight.stage >= waiting_first_take
+    ? engine->compiled->gesture_preflight_button((engine->preflight.stage - waiting_first_take) / 2) : -1;
+}
 bool preflight_waits_for_mushroom(const pf_engine* engine) {
-  return engine->preflight.stage > 0 && engine->preflight.stage % 2 == 1;
+  return engine->preflight.stage > 0 && engine->preflight.stage % 2 == 1 && gesture_preflight_button(engine) < 0;
 }
 int active_preflight_step(const pf_engine* engine) {
   const int stage = engine->preflight.stage;
@@ -198,6 +202,7 @@ bool disjoint_audio(const float* const* spans, unsigned count, uint32_t frames) 
   return true;
 }
 bool click_enabled(const pf_engine* engine) {
+  if (gesture_preflight_button(engine) >= 0) return false;
   return engine->mode == PF_PRACTICE ? engine->phase == PF_COUNT_IN || (engine->phase == PF_PLAYING && engine->song_click) : engine->generic_click;
 }
 const Cue& current_cue(const pf_engine* engine, int id) {
@@ -446,11 +451,21 @@ void render_voice(pf_engine* engine, uint32_t profile, const float* input, float
     if (right) right[index] += output.right;
   }
 }
+void advance_vocal_preflight(pf_engine* engine, double frame) {
+  const int next_step = engine->compiled->first_missing_preflight_step();
+  silence(engine, 3, true);
+  engine->preflight.stage = next_step < 0 ? PF_PREFLIGHT_AWAITING_START : waiting_first_take + 2 * next_step;
+  engine->preflight.held = 0;
+  engine->phase = PF_IDLE;
+  emit(engine, PF_STATE, frame);
+}
 void render_segment(pf_engine* engine, const float* input, float* left, float* right, float* live_left, float* live_right, unsigned count, double start) {
   if (!count) return;
   if (engine->compiled && engine->profiles[PF_DEFAULT_PROFILE].rack) {
     engine->compiled->render(input, left, right, live_left, live_right, count, start, engine->bpm, live_active(engine), *engine->profiles[PF_DEFAULT_PROFILE].rack, *engine->profiles[PF_BACKUP_PROFILE].rack);
     engine->compiled->publish_cue_entries(engine->end);
+    if (gesture_preflight_button(engine) >= 0 && engine->preflight.stage % 2 == 0
+      && engine->compiled->preflight_ready(active_preflight_step(engine))) advance_vocal_preflight(engine, start + count);
     if (engine->compiled->error() != PF_OK) {
       int error = engine->compiled->error(); engine->compiled->clear_error();
       if (error != PF_LOOP_MISMATCH) {
@@ -857,6 +872,25 @@ static int start_preflight_step(pf_engine* engine) {
   }
   return PF_OK;
 }
+static int release_gesture_preflight(pf_engine* engine) {
+  engine->preflight.held = 0;
+  if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
+  const int step = (engine->preflight.stage - waiting_first_take) / 2;
+  const int bars = engine->compiled->preflight_bars(step);
+  ++engine->preflight.stage;
+  if (start_run(engine, {engine->preflight.run.bpm, 0, 1, bars, 0, 0}, step, false) < 0) {
+    --engine->preflight.stage;
+    return -1;
+  }
+  const int code = engine->live_authorized ? engine->compiled->begin_gesture_preflight(engine->processed) : PF_CAPTURE_EFFECTS_UNAVAILABLE;
+  if (code != PF_OK) {
+    silence(engine, 3, true);
+    --engine->preflight.stage;
+    engine->phase = PF_IDLE;
+    return fail(engine, code);
+  }
+  return accepted(engine);
+}
 int pf_start(pf_engine* engine, double bpm, int count, int start, int end, int loop, int automatic) {
   if (!engine) return -1;
   if (engine->preflight.stage == PF_PREFLIGHT_AWAITING_START) return fail(engine, PF_INVALID_START, "Press Mushroom to start the count-in");
@@ -1192,6 +1226,7 @@ int pf_input_attach(pf_engine* engine, uint32_t slot, double session, double gen
   if (code != PF_OK) return fail(engine, code);
   if (engine->compiled && previous_session) for (uint32_t input = 0; input < 8; ++input) {
     engine->compiled->cancel_input(input_source(slot, previous_session, input));
+    if (engine->preflight.held == previous[input]) engine->preflight.held = 0;
     engine->compiled->release_owner(previous[input]);
   }
   emit(engine, PF_STATE, engine->processed); return accepted(engine);
@@ -1228,6 +1263,11 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
   if (edge == PP_RELEASE) {
     const uint64_t owner = producer->ownership[input];
     producer->ownership[input] = 0;
+    if (owner && owner == engine->preflight.held && gesture_preflight_button(engine) >= 0) {
+      const int result = release_gesture_preflight(engine);
+      emit(engine, PF_STATE, engine->processed);
+      return result;
+    }
     if (engine->compiled) {
       const int code = engine->compiled->release_input(owner, input_source(slot, session, input), engine->processed, engine->bpm, live_active(engine));
       if (code != PF_OK) return fail(engine, code);
@@ -1241,6 +1281,19 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
       : performance_input::Binding{input < 4 || input == 7 ? PF_INPUT_CUES : input == 4 ? PF_INPUT_PANIC : PF_INPUT_TEMPO,
         input < 4 ? 1u << input : input == 7 ? 15u : 0u};
     producer->ownership[input] = engine->inputs.ownership();
+    const int gesture_button = gesture_preflight_button(engine);
+    if (gesture_button >= 0 && target.kind == PF_INPUT_CUES) {
+      if (target.rows == (1u << gesture_button)) {
+        if (engine->preflight.stage % 2) {
+          if (!engine->preflight.held) engine->preflight.held = producer->ownership[input];
+        } else {
+          const int code = engine->compiled->commit_gesture_preflight(engine->processed);
+          if (code != PF_OK) return fail(engine, code);
+          advance_vocal_preflight(engine, engine->processed);
+        }
+      }
+      return accepted(engine);
+    }
     const bool mushroom = input == (producer->kind == PF_INPUT_PHYSICAL ? performance_input::mushroom : 4u);
     if (mushroom && tuner_waits_for_mushroom(engine)) {
       const RunRequest run = *engine->tuning_run;
@@ -1291,6 +1344,7 @@ int pf_input_revoke(pf_engine* engine, uint32_t slot, double session) {
   if (producer->session != session) return fail(engine, PF_STALE_INPUT);
   if (producer->active && engine->compiled) for (uint32_t input = 0; input < 8; ++input) {
     engine->compiled->cancel_input(input_source(slot, session, input));
+    if (engine->preflight.held == producer->ownership[input]) engine->preflight.held = 0;
     engine->compiled->release_owner(producer->ownership[input]);
   }
   producer->active = false; std::fill(std::begin(producer->ownership), std::end(producer->ownership), 0);
@@ -1385,11 +1439,7 @@ int pf_on_beat(pf_engine* engine, double id, double when, double epoch) {
   const int preflight_step = active_preflight_step(engine);
   if (stopped && preflight_step >= 0 && engine->phase == PF_ENDED && !engine->error_code
     && engine->compiled->preflight_ready(preflight_step)) {
-    const int next_step = engine->compiled->first_missing_preflight_step();
-    silence(engine, 3, true);
-    engine->preflight.stage = next_step < 0 ? PF_PREFLIGHT_AWAITING_START : waiting_first_take + 2 * next_step;
-    engine->phase = PF_IDLE;
-    emit(engine, PF_STATE, when);
+    advance_vocal_preflight(engine, when);
     return 1;
   }
   if (stopped) {

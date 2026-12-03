@@ -1,3 +1,4 @@
+import { parsePreflightCue } from '../../lib/performance/sheet-cues.js';
 import { PF } from '../../lib/performance/wasm-abi.js';
 import { mountInputLevel } from './input-level.js';
 import { backupVocalProfiles, initialVoiceEffects } from '../../lib/performance/vocal-effects.js';
@@ -1004,8 +1005,12 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     if (stage === 1) return 'PRESS MUSHROOM TO HEAR REFERENCE';
     if (stage === 2) return 'PLAYING REFERENCE';
     const index = Math.floor((stage - 3) / 2);
-    const cue = song?.compiled?.preflight?.cues[index];
+    const compiled = song?.compiled;
+    const cue = compiled?.preflight?.cues[index];
     const label = cue ? controlName(cue.buttonId).toUpperCase() : `TAKE ${index + 1}`;
+    if (cue && compiled && parsePreflightCue(cue.source.text, compiled.meter.numerator)?.gesture) {
+      return stage % 2 ? `HOLD AND RELEASE ${label} TO RECORD` : `RECORDING ${label} · PRESS TO SAVE`;
+    }
     if (stage % 2) return `PRESS MUSHROOM TO COUNT IN ${label}`;
     return state.phase === 'count-in'
       ? `${label} · COUNT-IN · ${state.countInRemaining ?? '…'} TO GO`

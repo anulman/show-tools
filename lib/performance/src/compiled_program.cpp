@@ -111,7 +111,7 @@ struct Program::Take {
   LoopClock clock[2];
   PlaybackLowPass filter[2];
   uint32_t capacity = 0, immediate_onset[2]{};
-  bool edge_capture = false, preflight = false, ready_layers = false, rock_guitar = false;
+  bool edge_capture = false, preflight = false, gesture_preflight = false, ready_layers = false, rock_guitar = false;
   double playback_gain[2]{1, 1};
   std::unique_ptr<patches::ProcessedTake> cache[2];
   std::unique_ptr<patches::Playback> playback[2];
@@ -468,6 +468,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (cue.tempo_hint && (cue.kind != PF_PLAY || cue.timing != 0)) return nullptr;
     if (cue.kind != PF_PLAY && cue.kind != PF_STOP && cue.voice != program->binding_[cue.button]) return nullptr;
     if ((cue.kind == PF_ARM || cue.kind == PF_COMMIT_ARM) && cue.bar == 0 && cue.timing != 1
+      && !(cue.kind == PF_ARM && cue.timing == 0 && cue.cue < 0 && cue.take >= 0 && program->takes_[cue.take].preflight)
       && !count_in_pickup(cue.bar, cue.kind, cue.cue, cue.timing, cue.execute, cue.bar_offset, program->beats_)) return nullptr;
     if ((cue.kind == PF_ARM || cue.kind == PF_COMMIT_ARM) && (cue.take < 0 || program->takes_[cue.take].voice != cue.voice)) return nullptr;
     if ((cue.kind == PF_COMMIT || cue.kind == PF_COMMIT_ARM) && (cue.commit < 0 || program->takes_[cue.commit].voice != cue.voice)) return nullptr;
@@ -507,11 +508,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   }
   for (int id = 0; id < program->take_count_; ++id) if (arms[id] != 1 || commits[id] != 1) return nullptr;
   for (int step = 0; step < preflight_count; ++step) {
-    const auto& take = program->takes_[program->preflight_takes_[step]];
+    auto& take = program->takes_[program->preflight_takes_[step]];
     const auto& arm = program->cues_[arm_cues[program->preflight_takes_[step]]];
     const auto& commit = program->cues_[take.commit_cue];
     if (arm.kind != PF_ARM || arm.mode != PF_ONESHOT_MODE || arm.bar != 0 || arm.cue >= 0 || arm.group >= 0
       || commit.kind != PF_COMMIT || commit.mode != PF_ONESHOT_MODE || commit.launch != PF_STORE_ONLY || commit.cue >= 0 || commit.group >= 0) return nullptr;
+    take.gesture_preflight = arm.timing == 0;
   }
   auto has_guide = [&](const Cue& cue, double position) {
     return cue.bar > 0 && cue.cue >= 0 && (cue.bar - 1) * program->beats_ + cue.cue == position;
@@ -919,6 +921,28 @@ int Program::preflight_bars(int step) const noexcept {
 }
 bool Program::preflight_ready(int step) const noexcept {
   return step >= 0 && step < preflight_count_ && takes_[preflight_takes_[step]].latest >= 0;
+}
+int Program::gesture_preflight_button(int step) const noexcept {
+  if (step < 0 || step >= preflight_count_) return -1;
+  const auto& take = takes_[preflight_takes_[step]];
+  return take.gesture_preflight ? cues_[take.commit_cue].button : -1;
+}
+int Program::begin_gesture_preflight(double frame) noexcept {
+  const int take_id = active_preflight_take_;
+  if (take_id < 0 || !takes_[take_id].gesture_preflight) return PF_ACTION_FAILED;
+  const int bank = available_bank(take_id);
+  if (bank < 0) return PF_TAKE_UNAVAILABLE;
+  for (int id = 0; id < cue_count_; ++id) if (cues_[id].take == take_id) {
+    cues_[id].used = true;
+    gesture_preflight_deadline_ = frame + std::ceil(takes_[take_id].end * rate_ * 60 / bpm_);
+    return begin_capture(cues_[id], bank, frame);
+  }
+  return PF_ACTION_FAILED;
+}
+int Program::commit_gesture_preflight(double frame) noexcept {
+  if (active_preflight_take_ < 0 || active_capture_.take != active_preflight_take_
+    || !takes_[active_preflight_take_].gesture_preflight) return PF_NO_RECORDING;
+  return execute(takes_[active_preflight_take_].commit_cue, frame);
 }
 void Program::start(int start_bar, int count_in_beats, double frame, double bpm, int end_bar, int preflight_step) noexcept {
   stop();
@@ -1827,7 +1851,7 @@ int Program::preflight_commit(const Cue& cue, CommitPlan& plan) const noexcept {
   if (active_capture_.take != cue.commit) return PF_NO_RECORDING;
   const Take& draft = takes_[cue.commit];
   if (draft.cache[active_capture_.bank]->state() != patches::TakeState::capturing) return PF_ACTION_FAILED;
-  if (draft.edge_capture) {
+  if (draft.edge_capture || draft.gesture_preflight) {
     plan.period = draft.cache[active_capture_.bank]->length();
     plan.invalid_draft = !plan.period;
     return plan.invalid_draft ? PF_LOOP_MISMATCH : PF_OK;
@@ -2147,6 +2171,11 @@ void Program::observe_windows(double frame) noexcept {
   }
 }
 void Program::apply_pending(double frame, double bpm, bool live) noexcept {
+  if (active_preflight_take_ >= 0 && takes_[active_preflight_take_].gesture_preflight) {
+    if (active_capture_.take >= 0 && frame >= gesture_preflight_deadline_)
+      error_ = commit_gesture_preflight(frame);
+    return;
+  }
   observe_windows(frame);
   remember_cues(frame, bpm);
   double now = position(frame, bpm);
