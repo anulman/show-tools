@@ -834,6 +834,10 @@ void pf_compiled_take_info(const pf_engine* engine, uint32_t take, double* out) 
   else { std::fill(out, out + PF_TAKE_FIELDS, 0); out[PF_TAKE_SOURCE_END] = out[PF_TAKE_SELECTION] = -1; }
 }
 static int start_preflight_step(pf_engine* engine) {
+  if (engine->preflight.stage == PF_PREFLIGHT_AWAITING_START) {
+    const RunRequest run = engine->preflight.run;
+    return start_run(engine, run, -1, false);
+  }
   if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
   if (engine->preflight.stage == waiting_reference) {
     engine->tuning->close();
@@ -855,6 +859,7 @@ static int start_preflight_step(pf_engine* engine) {
 }
 int pf_start(pf_engine* engine, double bpm, int count, int start, int end, int loop, int automatic) {
   if (!engine) return -1;
+  if (engine->preflight.stage == PF_PREFLIGHT_AWAITING_START) return fail(engine, PF_INVALID_START, "Press Mushroom to start the count-in");
   if (running(engine) || engine->preflight.stage) return fail(engine, PF_INVALID_START, "Stop before starting another run");
   if (engine->required_tuning) return fail(engine, PF_INVALID_START, "Lock every note before starting");
   if (tuner_waits_for_mushroom(engine)) return fail(engine, PF_INVALID_START, "Press Mushroom to start the count-in");
@@ -1380,15 +1385,9 @@ int pf_on_beat(pf_engine* engine, double id, double when, double epoch) {
   const int preflight_step = active_preflight_step(engine);
   if (stopped && preflight_step >= 0 && engine->phase == PF_ENDED && !engine->error_code
     && engine->compiled->preflight_ready(preflight_step)) {
-    const RunRequest run = engine->preflight.run;
     const int next_step = engine->compiled->first_missing_preflight_step();
-    if (next_step < 0) {
-      engine->preflight = {};
-      if (start_run(engine, run, -1, false) == PF_OK) return 1;
-      engine->phase = PF_IDLE; silence(engine); emit(engine, PF_FAULT, when); return -1;
-    }
     silence(engine, 3, true);
-    engine->preflight.stage = waiting_first_take + 2 * next_step;
+    engine->preflight.stage = next_step < 0 ? PF_PREFLIGHT_AWAITING_START : waiting_first_take + 2 * next_step;
     engine->phase = PF_IDLE;
     emit(engine, PF_STATE, when);
     return 1;

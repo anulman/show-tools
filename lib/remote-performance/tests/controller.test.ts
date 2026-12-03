@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { compiledCaptureFixture } from '../../performance/tests/fixtures/compiled-capture.js';
 import { terseCaptureInput } from '../../performance/tests/fixtures/terse-capture.js';
 import { compileSheetsSong } from '../../performance/compiled-song.js';
+import { PF } from '../../performance/wasm-abi.js';
 import { PersistentDesk } from '../controller.js';
 import { prepareHost } from '../prepare.js';
 import { HostConnection } from '../host-connection.js';
@@ -120,6 +121,9 @@ test('physical mushroom advances counted vocal setup without retiring native har
     await advance(3);
     const first = await advance(5);
     assert.equal(first.compiledTakes?.filter(take => take.ready).length, 1);
+    const waiting = await advance(PF.PREFLIGHT_AWAITING_START);
+    assert.equal(waiting.phase, 'idle');
+    assert.equal(waiting.compiledTakes?.filter(take => take.ready).length, 2);
     const playing = await advance(0);
     assert.equal(playing.compiledTakes?.filter(take => take.ready).length, 2);
     await mushroom(1);

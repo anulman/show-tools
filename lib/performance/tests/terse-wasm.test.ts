@@ -841,7 +841,19 @@ test('canonical All I Want records both backing sources and follows the written 
     advance(state => state.preflightStage === 3);
     mushroom();
     advance(state => state.preflightStage === 5);
+    native.inputEvent({ ...input, input: 4, value: 1, sequence: ++sequence });
+    advance(state => state.preflightStage !== 6);
+    assert.equal(native.state().phase, 'idle', 'saving the last vocal take must not start the song');
+    assert(native.compiledTake(takeIndex('backup-vox-2')).ready, 'the second vocal take is saved before dismissal');
+    assert.throws(() => start('0.1'), /[Mm]ushroom/);
+    for (let block = 0; block < 40; block++) render(native, 1024, 0);
+    assert.equal(native.state().phase, 'idle', 'waiting longer than a count-in cannot start the song');
+    native.inputEvent({ ...input, input: 4, value: 1, sequence: ++sequence });
+    assert.equal(native.state().phase, 'idle', 'a still-held mushroom cannot start the song');
+    native.inputEvent({ ...input, input: 4, value: 0, sequence: ++sequence });
     mushroom();
+    assert.equal(native.state().phase, 'count-in');
+    assert.equal(native.state().startBar, bar('0.1'));
     at('5', 1);
     for (const voice of ['backup-vox-1', 'backup-vox-2', 'piano'])
       assert(native.compiledTake(takeIndex(voice)).ready, voice);

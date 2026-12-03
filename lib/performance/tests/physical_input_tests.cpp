@@ -704,9 +704,19 @@ void vocal_preflight_checks() {
   advance_preflight_to(engine, 5);
   event(engine, 1, 18, 4, 4, 0);
   event(engine, 1, 18, 5, 4, 1);
-  advance_preflight_to(engine, 0);
+  advance_preflight_to(engine, PF_PREFLIGHT_AWAITING_START);
   pf_compiled_take_info(engine, 1, take);
   require(take[PF_TAKE_READY] == 1 && take[PF_TAKE_LENGTH] == 35000, "4e pickup and two full bars are captured");
+  for (int block = 0; block < 160; ++block)
+    require(!render_preflight(engine), "completed setup waits silently beyond the count-in");
+  event(engine, 1, 18, 6, 4, 1);
+  require(pf_preflight_stage(engine) == PF_PREFLIGHT_AWAITING_START, "the held mushroom cannot launch after recording");
+  event(engine, 0, 17, 7, 5, 0);
+  require(pf_input_is_panic(engine, 0, 17, generation(engine), 8, 5, 1) == 0, "final mushroom press advances setup");
+  event(engine, 0, 17, 8, 5, 1);
+  double started[PF_FIELDS]; pf_snapshot(engine, started);
+  require(!pf_preflight_stage(engine) && started[PF_PHASE] == PF_COUNT_IN && started[PF_START_BAR] == 4,
+    "fresh physical mushroom press starts the requested song count-in");
   until(engine, 4);
   pf_stop(engine);
   ok(engine, pf_start(engine, 120, 1, 1, 6, 0, 0));
