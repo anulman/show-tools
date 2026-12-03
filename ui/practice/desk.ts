@@ -209,6 +209,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   let preparing: Promise<PerformanceSession> | null = null;
   let preparationAbort: AbortController | undefined;
   let phoneMotionAbort: AbortController | undefined;
+  let phoneMotionStartAbort: AbortController | undefined;
+  let armPhoneMotionOnStart: (() => Promise<boolean>) | undefined;
   let phoneAuditionTransition = Promise.resolve();
   let starting = false;
   let offlineUpdate: { kind: 'current' } | { kind: 'waiting'; worker: ServiceWorker } | { kind: 'pending' } | { kind: 'reloading' } = { kind: 'current' };
@@ -574,26 +576,27 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) throw new Error('Choose a tempo between 40 and 240 BPM.');
     if (!Number.isInteger(endBar) || endBar < startBar || endBar > playableBars(chart)) throw new Error(`Choose an end bar from ${startBar} to ${playableBars(chart)}. Partial bars are not sequenced yet.`);
     phoneMotionAbort?.abort();
-    if (remote) {
-      const instance = remoteDesk?.performance();
-      if (!instance) throw new Error('Enable hardware audio first.');
-      const generation = ++transportGeneration;
-      starting = true;
-      render(state);
-      try {
-        if (generation !== transportGeneration || !acceptsRouteInput()) return;
-        await instance.start({ bpm, countInBars: Number(elements['count-in'].value), startBar, endBar, loop: elements.loop.checked, automatic: false });
-      } finally { starting = false; render(state); }
-      return;
-    }
-    const effects = song?.compiled ? voiceEffects.configurations() : initialVoiceEffects();
+    const hardware = remote ? remoteDesk?.performance() : undefined;
+    if (remote && !hardware) throw new Error('Enable hardware audio first.');
     const generation = ++transportGeneration;
+    const motion = window.matchMedia('(any-pointer: coarse)').matches ? armPhoneMotionOnStart : undefined;
     starting = true;
+    // Invoke permission before the first await so Safari sees the Start gesture.
+    const motionReady = motion?.();
     render(state);
     let instance: PerformanceSession | undefined;
+    let startedRun = false;
     let startedRecording = false;
     let microphoneGeneration: number | undefined;
     try {
+      if (motionReady && !await motionReady) return;
+      if (generation !== transportGeneration || !acceptsRouteInput()) return;
+      if (hardware) {
+        await hardware.start({ bpm, countInBars: Number(elements['count-in'].value), startBar, endBar, loop: elements.loop.checked, automatic: false });
+        startedRun = true;
+        return;
+      }
+      const effects = song?.compiled ? voiceEffects.configurations() : initialVoiceEffects();
       await voiceCatalog.saveDrafts();
       if (generation !== transportGeneration) return;
       instance = await ensureAudio(effects);
@@ -612,11 +615,16 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       if (generation !== transportGeneration) return;
       await instance.start({ bpm, countInBars: Number(elements['count-in'].value), startBar, endBar,
         loop: elements.loop.checked, automatic: false });
+      startedRun = true;
     } catch (error) {
       if (startedRecording) finishOutputRecording();
       if (instance && microphoneGeneration !== undefined) await instance.disableMicrophone(microphoneGeneration).catch(() => {});
       throw error;
-    } finally { starting = false; render(state); }
+    } finally {
+      if (!startedRun && generation === transportGeneration) phoneMotionStartAbort?.abort();
+      starting = false;
+      render(state);
+    }
   }
 
   async function stopPerformance(command: 'stop' | 'panic', commandId?: string) {
@@ -797,6 +805,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
 
   function mountPhoneMotion() {
     phoneMotionAbort?.abort();
+    armPhoneMotionOnStart = undefined;
     document.getElementById('phone-motion-controls')?.remove();
     const currentChart = song?.chart;
     const sources = song?.compiled?.externalSamples?.filter(sample => sample.asset) ?? [];
@@ -826,19 +835,22 @@ export async function mountDesk(options: DeskMountOptions = {}) {
         button.textContent = inactiveLabel;
         button.setAttribute('aria-pressed', 'false');
         let control: AbortController | undefined;
-        button.addEventListener('click', () => { void act(async () => {
-          if (control) { control.abort(); return; }
+        async function enable(fromStart: boolean): Promise<boolean> {
+          if (control) { control.abort(); return false; }
           const running = isRunning();
-          if (starting || switching || (!running && !auditioning)) return;
+          if (switching || !fromStart && (starting || !running && !auditioning)) return false;
           if (auditioning && remote && !audio) throw new Error('Switch hardware audio to Live to audition Tambourine.');
           phoneMotionAbort?.abort();
           const diagnostics = auditioning ? trace : undefined;
           if (tuning) diagnostics?.start(tuning.read, remote ? 'Hardware' : 'Browser', tuning.direction);
           const cancel = new AbortController();
           phoneMotionAbort = control = cancel;
+          if (fromStart) phoneMotionStartAbort = cancel;
           const generation = songGeneration;
+          const runGeneration = fromStart ? transportGeneration : undefined;
           const session = crypto.randomUUID();
-          const current = () => !cancel.signal.aborted && generation === songGeneration && !switching && !starting && isRunning() === running;
+          const current = () => !cancel.signal.aborted && generation === songGeneration && !switching
+            && (runGeneration === undefined ? !starting && isRunning() === running : runGeneration === transportGeneration);
           let sequence = 0;
           let audition: PerformanceSession | undefined;
           let pendingHits = Promise.resolve();
@@ -849,6 +861,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           cancel.signal.addEventListener('abort', () => {
             control = undefined;
             if (phoneMotionAbort === cancel) phoneMotionAbort = undefined;
+            if (fromStart && phoneMotionStartAbort === cancel) phoneMotionStartAbort = undefined;
             delete button.dataset.motion;
             button.textContent = inactiveLabel;
             button.setAttribute('aria-pressed', 'false');
@@ -872,7 +885,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
               signal: cancel.signal,
               current,
               hit: stroke => {
-                if (!ready || !current()) return;
+                if (!ready || !current() || (!auditioning && !isRunning())) return;
                 const instance = auditioning ? audition : audio;
                 if (!instance || instance !== audio) return;
                 const slot = instrument ? instrument.slots[stroke] : recorded ? stroke : source.slot;
@@ -915,7 +928,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
                 await audition.auditionTambourine(0);
               });
             }
-            if (!current()) { cancel.abort(); return; }
+            if (!current()) { cancel.abort(); return false; }
             ready = true;
             if (auditioning) tuning?.setAuditionActive(true);
             diagnostics?.note('Audition ready');
@@ -923,13 +936,16 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             button.textContent = auditioning ? 'End Tambourine audition' : `Disable shake · ${name}`;
             button.setAttribute('aria-pressed', 'true');
             button.disabled = false;
+            return true;
           } catch (error) {
-            if (cancel.signal.aborted && error instanceof DOMException && error.name === 'AbortError') return;
+            if (cancel.signal.aborted && error instanceof DOMException && error.name === 'AbortError') return false;
             diagnostics?.note(`Audition failed: ${error instanceof Error ? error.message : String(error)}`);
             cancel.abort();
             throw error;
           }
-        }); });
+        }
+        if (!auditioning && (tambourine || instrument)) armPhoneMotionOnStart ??= () => enable(true);
+        button.addEventListener('click', () => { void act(() => enable(false)); });
         group.append(button);
       };
       addMotionButton(false);
@@ -1023,7 +1039,9 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     syncTunerSession();
     const ended = !next.preflightStage && next.phase === 'ended' && state.phase !== 'ended';
     const newPhase = next.phase ?? state.phase;
-    if ((newPhase === 'playing' || newPhase === 'count-in') !== (state.phase === 'playing' || state.phase === 'count-in')) phoneMotionAbort?.abort();
+    const wasRunning = state.phase === 'playing' || state.phase === 'count-in';
+    const willRun = newPhase === 'playing' || newPhase === 'count-in';
+    if (willRun !== wasRunning && (!willRun || phoneMotionAbort !== phoneMotionStartAbort)) phoneMotionAbort?.abort();
     state = { ...state, ...next };
     syncReferenceSession();
     syncRequiredTuner();
