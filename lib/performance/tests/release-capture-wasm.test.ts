@@ -110,12 +110,12 @@ for (const rate of [44100, 48000]) test(`release captures actual word lengths an
   try {
     native.setMicrophone(true);
     native.start({ runId: 'words', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
-    until(2, 3);
-    advance(.72);
+    until(2, 1);
     edge(1);
     assert.deepEqual(native.state().recording, { id: 'R2', status: 'armed' });
-    advance(.42);
-    assert.equal(native.compiledTake(0).frames, 0, 'holding through the guide leaves capture armed');
+    until(2, 4);
+    advance(.14);
+    assert.equal(native.compiledTake(0).frames, 0, 'holding from the start of the bar through the guide leaves capture armed');
     const firstStart = frame();
     edge(0);
     assert.deepEqual(native.state().recording, { id: 'R2', status: 'recording' });
@@ -168,7 +168,7 @@ for (const rate of [44100, 48000]) test(`release captures actual word lengths an
   } finally { native.dispose(); }
 });
 
-test('a first release near the second guide records Girls in its own slot', async () => {
+for (const lateHold of [false, true]) test(`a first release near the second guide records Girls in its own slot (late hold ${lateHold})`, async () => {
   const individualSource = structuredClone(source);
   individualSource.values[5][5] = '';
   individualSource.values[5][6] = '1p(girls)';
@@ -179,8 +179,9 @@ test('a first release near the second guide records Girls in its own slot', asyn
     native.setMicrophone(true);
     native.start({ runId: 'girls-only', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
     until(2, 4);
-    edge(1);
+    if (!lateHold) edge(1);
     render(beatFrames * .75);
+    if (lateHold) edge(1);
     edge(0);
     render(2400, .27);
     edge(1); edge(0);

@@ -316,7 +316,10 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
         issue('Pair two named one-shot release captures in the same source profile. Group the first timed store with the second release arm, and end with a timed store.', first.cell.source);
         continue;
       }
-      const window = { start: count(firstTake.begin) - armEarly, end: count(secondTake.captureEnd) + captureGrace };
+      const window = {
+        start: Math.min((firstTake.begin.bar - 1) * beats, count(firstTake.begin) - armEarly),
+        end: count(secondTake.captureEnd) + captureGrace,
+      };
       if (captureWindows.some(other => window.start < other.end && other.start < window.end)) {
         issue('Release capture sequences cannot share time, including the hold and final-cut windows.', first.cell.source);
         continue;

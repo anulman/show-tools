@@ -18,6 +18,9 @@ constexpr double edge_capture_grace = PF_COMPILED_EDGE_CAPTURE_GRACE_TICKS / 960
 constexpr double edge_playback_tolerance = PF_COMPILED_EDGE_PLAYBACK_TOLERANCE_TICKS / 960.;
 constexpr double individual_word_playback_tolerance = .375;
 constexpr double quantized_one_shot_tolerance = .25;
+double edge_arm_start(double guide, int beats) noexcept {
+  return std::min(std::floor(guide / beats) * beats, guide - edge_arm_early);
+}
 int word_playback_slot(double offset) noexcept {
   if (std::abs(offset) <= edge_playback_tolerance + epsilon) return 0;
   if (std::abs(offset - 1) <= edge_playback_tolerance + epsilon) return 1;
@@ -480,15 +483,15 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (grouped_cues != 2) return nullptr;
     for (int previous = 0; previous < id; ++previous) {
       const auto& pair = program->edge_capture_pairs_[previous];
-      if (a.begin - edge_arm_early < program->takes_[pair.takes[1]].end + edge_capture_grace
-        && program->takes_[pair.takes[0]].begin - edge_arm_early < b.end + edge_capture_grace) return nullptr;
+      if (edge_arm_start(a.begin, program->beats_) < program->takes_[pair.takes[1]].end + edge_capture_grace
+        && edge_arm_start(program->takes_[pair.takes[0]].begin, program->beats_) < b.end + edge_capture_grace) return nullptr;
     }
     auto& capture = program->edge_capture_pairs_[id];
     capture.button = arm_a.button;
     capture.takes[0] = first; capture.takes[1] = second;
     capture.arms[0] = arm_cues[first]; capture.arms[1] = arm_cues[second];
     for (Take* take : {&a, &b}) {
-      const double capacity = std::ceil((b.end + edge_capture_grace - (a.begin - edge_arm_early)) * rate * 60 / minimum_bpm);
+      const double capacity = std::ceil((b.end + edge_capture_grace - edge_arm_start(a.begin, program->beats_)) * rate * 60 / minimum_bpm);
       if (capacity > std::numeric_limits<uint32_t>::max()) return nullptr;
       const uint32_t resized = std::max(take->capacity, uint32_t(capacity));
       pcm_bytes += uint64_t(resized - take->capacity) * (sizeof(patches::Stereo) + sizeof(float)) * 2;
@@ -1294,15 +1297,6 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
       return store_edge_capture(frame);
     }
   }
-  for (int id = 0; id < edge_capture_count_; ++id) {
-    const auto& pair = edge_capture_pairs_[id];
-    const double guide = takes_[pair.takes[0]].begin;
-    if (pair.button != button || guide < (start_ - 1) * beats_ || takes_[pair.takes[1]].end > run_end_ * beats_
-      || query_position_ < guide - edge_arm_early || query_position_ > guide + edge_arm_late) continue;
-    if (pair.used || captures_cancelled_) return PF_OK;
-    if (edge_capture_.pair >= 0) return PF_CAPTURE_BUSY;
-    return arm_edge_capture(id, 0, owner, source, microphone);
-  }
   for (int id = 0; id < edge_playback_count_; ++id) {
     auto& pair = edge_playback_pairs_[id];
     if (pair.button != button || pair.at < (start_ - 1) * beats_ || pair.at + 1 >= run_end_ * beats_) continue;
@@ -1312,6 +1306,18 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
     if (!select(binding_[button], pair.selections[slot], false, PF_ONESHOT_MODE, true, true)) return PF_NO_SAMPLE;
     pair.fired[slot] = true;
     return PF_OK;
+  }
+  for (int id = 0; id < edge_capture_count_; ++id) {
+    const auto& pair = edge_capture_pairs_[id];
+    const double guide = takes_[pair.takes[0]].begin;
+    const auto& second = takes_[pair.takes[1]];
+    if (pair.button != button || guide < (start_ - 1) * beats_ || second.end > run_end_ * beats_
+      || query_position_ < edge_arm_start(guide, beats_) || query_position_ > second.begin + edge_arm_late) continue;
+    if ((query_position_ < guide - edge_arm_early || query_position_ > guide + edge_arm_late)
+      && resolve(button, frame, bpm_) != -PF_CUE_LATE) continue;
+    if (pair.used || captures_cancelled_) return PF_OK;
+    if (edge_capture_.pair >= 0) return PF_CAPTURE_BUSY;
+    return arm_edge_capture(id, 0, owner, source, microphone);
   }
   return -1;
 }
