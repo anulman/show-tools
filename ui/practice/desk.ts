@@ -1777,11 +1777,12 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     const displayBar = Number(elements['start-section'].value) || 1;
     if (chart) elements['range-label'].textContent = `BARS ${chartBarLabel(chart, displayBar)}–${elements['end-bar'].value}`;
     for (const control of [elements.start, elements.stop, elements.bpm, elements['count-in'], elements['start-section'], elements['end-bar'], elements.loop, elements.click, elements.mushroom, elements['record-demo'], elements['song-select'], elements['monitor-relationship']]) control.disabled = true;
-    const canEnable = remoteDesk?.connection.kind === 'connected' && remoteDesk.snapshot().audio.kind === 'off';
+    const hardwareAudio = remoteDesk?.connection.kind === 'connected' ? remoteDesk.snapshot().audio.kind : undefined;
+    const canEnable = hardwareAudio === 'off';
     if (canEnable && !songChanging()) elements.start.disabled = false;
     startLabel.textContent = canEnable ? 'Enable audio' : 'Start';
-    elements['song-select'].disabled = !canEnable || songChanging();
-    elements['phase-label'].textContent = remoteDesk?.connection.kind === 'connected' && remoteDesk.snapshot().audio.kind === 'off' ? 'AUDIO OFF' : 'AUDIO UNAVAILABLE';
+    elements['song-select'].disabled = !(canEnable || hardwareAudio === 'fault') || songChanging();
+    elements['phase-label'].textContent = canEnable ? 'AUDIO OFF' : 'AUDIO UNAVAILABLE';
     elements['bar-number'].textContent = '··';
     elements['beat-number'].textContent = '·';
     elements['beat-dots'].querySelectorAll('i').forEach(dot => dot.classList.remove('active'));
