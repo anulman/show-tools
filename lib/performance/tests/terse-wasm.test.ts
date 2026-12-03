@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { terseCaptureFixture, terseCaptureInput } from './fixtures/terse-capture.js';
 import { prepareDeclaredExternalAssets } from '../external-assets.js';
 import { encodeCompiledProgram } from '../compiled-native.js';
-import { compileSheetsSong } from '../compiled-song.js';
+import { compileSheetsSong, type CompiledSong } from '../compiled-song.js';
 import { importSheetMusicXml } from '../sheet-musicxml.js';
 import { readMusicXmlSong } from '../musicxml-song.js';
 import { NativePerformance } from '../wasm-performance.js';
@@ -21,6 +21,12 @@ function engine(program: readonly number[], profiles?: Parameters<NativePerforma
   assert(instance.exports.memory instanceof WebAssembly.Memory); memory = instance.exports.memory;
   if (typeof instance.exports._initialize === 'function') instance.exports._initialize();
   return new NativePerformance({ api: instance.exports, sampleRate, mode: PF.PRACTICE, compiledProgram: program, clickGain: 0, initialVoiceEffects: profiles });
+}
+function dryGuitarProgram(song: CompiledSong) {
+  return Array.from(encodeCompiledProgram({
+    ...song,
+    voices: song.voices.map(voice => voice.id === 'guitar' ? { ...voice, guitarEffect: 'off' } : voice),
+  }));
 }
 function render(native: NativePerformance, frames: number, input = .25) {
   const out = [new Float32Array(frames), new Float32Array(frames)];
@@ -342,7 +348,7 @@ test('an opted-in layer stack records later passes and switches every available 
     layerGroups: [{ id: 'organ', voiceId: 'guitar', armCells: ['C20', 'G20', 'K20', 'N20'], availability: 'ready' }],
   });
   assert(chart.executable, JSON.stringify(chart.diagnostics));
-  const native = engine(Array.from(encodeCompiledProgram(chart)));
+  const native = engine(dryGuitarProgram(chart));
   try {
     native.prepareLiveEffects([]);
     native.setMicrophone(true);
@@ -408,7 +414,7 @@ test('bare follow switches retained loops at the downbeat and recovers the writt
     capturePolicies: [{ voiceId: 'guitar', retention: 'variant', gain: 1 }],
   });
   assert(chart.executable, JSON.stringify(chart.diagnostics));
-  const native = engine(Array.from(encodeCompiledProgram(chart)));
+  const native = engine(dryGuitarProgram(chart));
   try {
     native.prepareLiveEffects([]);
     native.setMicrophone(true);
@@ -783,7 +789,7 @@ test('canonical Drunk Girls pickup loop restarts in 0.8 and crosses numbered one
   assert.equal(hold?.sourceName, 'b');
   assert.equal(selection?.window.kind, 'sustain');
   assert.equal(song.takes.find(take => take.id === selection?.takeIds[0])?.sourceName, 'b');
-  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const native = engine(dryGuitarProgram(song));
   try {
     native.prepareLiveEffects([]); native.setMicrophone(true);
     native.start({ runId: 'dg-pickup', bpm: 144, countInBars: 1, startBar: 1, endBar: 10 });
@@ -1073,7 +1079,7 @@ test('phrase play switches between the second phrase and the full capture', asyn
   values[11].splice(2, 4, '/1/-', '/1/-', '/2/-', '/2/-');
   const song = await compileSheetsSong({ ...source, values }, mapping);
   assert(song.executable, JSON.stringify(song.diagnostics));
-  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const native = engine(dryGuitarProgram(song));
   try {
     native.prepareLiveEffects([]);
     native.setMicrophone(true);
@@ -1116,7 +1122,7 @@ test('a written bar-end tail repeats eight bars with a silent final beat', async
     begin: { bar: 1, beat: 0 }, captureEnd: { bar: 8, beat: 3 }, loopEnd: { bar: 9, beat: 0 },
   }]);
 
-  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const native = engine(dryGuitarProgram(song));
   try {
     native.prepareLiveEffects([]);
     native.setMicrophone(true);
@@ -1198,7 +1204,7 @@ test('Drunk Girls layers the recorded final eighth only at four-bar repeat seams
   assert(rejected.diagnostics.some(issue => issue.code === 'repeat-range' && issue.source.a1 === 'H21'));
 
   const sampleRate = 14400;
-  const native = engine(Array.from(encodeCompiledProgram(song)), undefined, sampleRate);
+  const native = engine(dryGuitarProgram(song), undefined, sampleRate);
   let frame = 0, framesPerCount = 0;
   function renderUntil(count: number, input: (elapsedCounts: number) => number = () => 0) {
     const end = Math.ceil(count * framesPerCount);

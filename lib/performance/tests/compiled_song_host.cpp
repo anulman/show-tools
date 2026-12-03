@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
     else if (field(bytes, cursor) == PF_COMPILED_INTRO_LOOP_MAGIC || field(bytes, cursor) == PF_COMPILED_OVERLAP_LOOP_MAGIC) cursor += 2 + size_t(field(bytes, cursor + 1)) * PF_COMPILED_INTRO_LOOP_FIELDS;
     else if (field(bytes, cursor) == PF_COMPILED_PROFILES_MAGIC) cursor += 2 + size_t(field(bytes, cursor + 1)) * PF_COMPILED_PROFILES_FIELDS;
     else if (field(bytes, cursor) == PF_COMPILED_SUSTAIN_MAGIC || field(bytes, cursor) == PF_COMPILED_WAH_BEND_MAGIC
-      || field(bytes, cursor) == PF_COMPILED_ROCK_GUITAR_MAGIC)
+      || field(bytes, cursor) == PF_COMPILED_ROCK_GUITAR_MAGIC || field(bytes, cursor) == PF_COMPILED_GUITAR_TAKES_MAGIC)
       cursor += 2 + size_t(field(bytes, cursor + 1));
     else if (field(bytes, cursor) == PF_COMPILED_EDGE_MAGIC)
       cursor += 3 + size_t(field(bytes, cursor + 1)) * PF_COMPILED_EDGE_CAPTURE_FIELDS

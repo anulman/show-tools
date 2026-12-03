@@ -651,7 +651,7 @@ Stereo Playback::voice_output(Stereo source) noexcept {
   if (!rock_phrase_) return source;
   const bool held = sustain_overlap_ != 0;
   Stereo result = (held ? rock_hold_ : rock_phrase_)->process(source);
-  const float trim = held ? .045f : .0625f;
+  const float trim = held ? .045f : rock_guitar_phrase_gain;
   return {result.left * trim, result.right * trim};
 }
 void Playback::reset_voice_output() noexcept {

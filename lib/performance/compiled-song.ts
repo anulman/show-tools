@@ -75,6 +75,8 @@ const NotePressSchema = Schema.Struct({
   after: Schema.optionalKey(Schema.Struct({ buttonId: ButtonSchema, slot: Schema.Int })),
 });
 
+const GuitarEffectSchema = Schema.Literals(['rock', 'off']);
+
 export const SongMappingSchema = Schema.Struct({
   mappingVersion: Schema.Literal(6), notationVersion: Schema.Literals(['dyc-v1', 'terse-v2']), songId: Schema.String,
   spreadsheetId: Schema.String, sheetId: Schema.Int, sheetName: Schema.String,
@@ -89,6 +91,7 @@ export const SongMappingSchema = Schema.Struct({
   prelude: Schema.optionalKey(list(Schema.Struct({ label: Schema.NonEmptyString, counts: Schema.Int }))),
   meter: Schema.Struct({ numerator: Schema.Int, denominator: Schema.Int }),
   controls: list(Schema.Struct({ buttonId: ButtonSchema, voiceId: Schema.String, cueRow: Schema.Int, arrangementRow: Schema.Int, nameNoteCell: Schema.String, follow: Schema.optionalKey(Schema.Literals(['piano', 'guitar'])),
+    guitarEffect: Schema.optionalKey(GuitarEffectSchema),
     rhythmFollow: Schema.optionalKey(Schema.Literal(true)),
     filteredMarks: Schema.optionalKey(list(Schema.Struct({ mark: Schema.NonEmptyString, sourceMark: Schema.NonEmptyString }))),
     playbackMode: Schema.optionalKey(Schema.Literals(['loop', 'one-shot'])) })),
@@ -166,7 +169,7 @@ export const CompiledSongSchema = Schema.Struct({
   source: Schema.Struct({ spreadsheetId: Schema.String, sheetId: Schema.Int, sheetName: Schema.String, range: Schema.String, digest: Schema.String }),
   mappingDigest: Schema.String, chart: ChartSchema,
   inputBindings: Schema.optionalKey(InputBindingsSchema),
-  voices: list(Schema.Struct({ id: Schema.String, buttonId: ButtonSchema, arrangementRow: Schema.Int })),
+  voices: list(Schema.Struct({ id: Schema.String, buttonId: ButtonSchema, arrangementRow: Schema.Int, guitarEffect: Schema.optionalKey(GuitarEffectSchema) })),
   sourceProfiles: Schema.optionalKey(list(Schema.Struct({ id: Schema.String, profile: Schema.Int, source: SourceRefSchema, name: Schema.String }))),
   parts: list(PartSchema), rotation: Schema.NullOr(RotationSchema),
   cueWindow: Schema.NullOr(CueWindowSchema),
@@ -1815,7 +1818,10 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   }
   if ([...followTracks, ...loopFollowTracks, ...rhythmFollowTracks].reduce((total, track) => total + track.events.length, 0) > PF.MAX_EVENTS)
     issue('follow-limit', `This song exceeds the native limit of ${PF.MAX_EVENTS} follow events.`, ref(1, 1));
-  const voices = mapping.controls.map(control => ({ id: control.voiceId, buttonId: control.buttonId, arrangementRow: control.arrangementRow }));
+  const voices = mapping.controls.map(control => ({
+    id: control.voiceId, buttonId: control.buttonId, arrangementRow: control.arrangementRow,
+    ...(control.guitarEffect ? { guitarEffect: control.guitarEffect } : {}),
+  }));
   const { releaseCapturePairs, playbackPairs } = resolveEdgeCues({ authoredCues, cues, takes, selections, chart, voices, meter: mapping.meter },
     (message, source) => issue('edge-cue', message, source));
   const artifact: CompiledSong = {

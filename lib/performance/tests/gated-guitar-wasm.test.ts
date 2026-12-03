@@ -4,6 +4,7 @@ import test from 'node:test';
 import song from '../../../songs/drunk-girls.js';
 import { encodeCompiledProgram } from '../compiled-native.js';
 import { PF } from '../wasm-abi.js';
+import { readMusicXmlSong, writeMusicXmlSong } from '../musicxml-song.js';
 import { NativePerformance } from '../wasm-performance.js';
 
 const wasm = await WebAssembly.compile(await readFile(new URL('../../../ui/practice/wasm/manual-clock.wasm', import.meta.url)));
@@ -37,8 +38,9 @@ function guitarEngine(expression: boolean, rock: boolean) {
   const program = encodeCompiledProgram({
     ...compiled,
     inputBindings: [{ controlId: 'blue', target: { kind: 'cue-rows', rows: [gate.buttonId] } }],
+    voices: compiled.voices.map(voice => !rock && voice.id === 'guitar' ? { ...voice, guitarEffect: 'off' } : voice),
     selections: compiled.selections.map(selection => {
-      if (selection.id !== gate.selectionId || rock) return selection;
+      if (selection.id !== gate.selectionId) return selection;
       return { ...selection, window: expression ? { kind: 'sustain', knobExpression: 'wah-bend' } : { kind: 'sustain' } };
     }),
   });
@@ -74,7 +76,7 @@ function expectPitch(pcm: Float32Array, semitones: number, label: string, minimu
   assert(Math.abs(actual - expected) < 1.1, `${label}: expected ${expected.toFixed(1)} Hz, heard ${actual} Hz`);
 }
 
-function playGuitar(expression: boolean, check: (render: (frames: number) => Float32Array, edge: (value: 0 | 1) => void, rotate: (delta: number) => void, phrase: Float32Array) => void, rock = false, amplitudeScale = 1) {
+function playGuitar(expression: boolean, check: (render: (frames: number) => Float32Array, edge: (value: 0 | 1) => void, rotate: (delta: number) => void, phrase: Float32Array, monitor: Float32Array, cacheAudio: () => Uint8Array) => void, rock = false, amplitudeScale = 1) {
   const native = guitarEngine(expression, rock);
   const { bpm } = song.chart;
   const framesPerBeat = rate * 60 / bpm;
@@ -86,6 +88,7 @@ function playGuitar(expression: boolean, check: (render: (frames: number) => Flo
   const edge = (value: 0 | 1) => input(0, value);
   const rotate = (delta: number) => input(6, delta);
   let frame = 0;
+  let monitor = new Float32Array();
   const render = (frames: number, capture = false) => {
     const left = new Float32Array(frames);
     const pcm = Float32Array.from({ length: frames }, (_, offset) => {
@@ -93,7 +96,9 @@ function playGuitar(expression: boolean, check: (render: (frames: number) => Flo
       const phase = 2 * Math.PI * fundamental * (frame + offset) / rate;
       return amplitudeScale * (.24 * Math.sin(phase) + lowerHarmonic * Math.sin(4 * phase) + upperHarmonic * Math.sin(7 * phase));
     });
-    native.process(pcm, [left, new Float32Array(frames)], frames);
+    const live = new Float32Array(frames);
+    native.process(pcm, [left, new Float32Array(frames)], frames, [live, new Float32Array(frames)]);
+    if (capture && frames === 2048 && !native.compiledTake(guitarTake).ready) monitor = live;
     frame += frames;
     for (const event of native.events()) assert.notEqual(event.type, 'fault', event.error ?? 'native playback fault');
     return left;
@@ -112,7 +117,10 @@ function playGuitar(expression: boolean, check: (render: (frames: number) => Flo
     while (frame < gateFrame) render(Math.min(2048, gateFrame - frame));
     rotate(-24); render(6000);
     edge(1); render(12000);
-    check(render, edge, rotate, phrase);
+    check(render, edge, rotate, phrase, monitor, () => {
+      native.stop();
+      return native.takeAudio({ take: guitarTake, offset: 64000, frames: 2048, token: native.takeAudioToken() });
+    });
   } finally {
     native.dispose();
   }
@@ -173,14 +181,20 @@ test('a guitar gate without the opt-in keeps its existing velocity bend', () => 
 test('Drunk Girls applies different rock voicings to loop playback and the held note', () => {
   let dryPhrase = new Float32Array();
   let dryHold = new Float32Array();
-  playGuitar(true, (render, edge, _, phrase) => {
-    dryPhrase = new Float32Array(phrase); dryHold = new Float32Array(render(12000)); edge(0);
+  let dryMonitor = new Float32Array();
+  let captured = new Uint8Array();
+  playGuitar(true, (render, edge, _, phrase, monitor, cacheAudio) => {
+    dryPhrase = new Float32Array(phrase); dryHold = new Float32Array(render(12000)); dryMonitor = new Float32Array(monitor);
+    edge(0);
+    captured = new Uint8Array(cacheAudio());
   }, false, .1);
-  playGuitar(true, (render, edge, rotate, phrase) => {
+  playGuitar(true, (render, edge, rotate, phrase, monitor, cacheAudio) => {
     const root = render(12000);
     // The input has no second harmonic. Both playback paths add amp harmonics.
     assert(amplitude(phrase, 2 * fundamental) > .0002 + amplitude(dryPhrase, 2 * fundamental));
     assert(amplitude(root, 2 * fundamental) > .0002 + amplitude(dryHold, 2 * fundamental));
+    assert(monitor.length > 0 && monitor.length === dryMonitor.length);
+    assert(amplitude(monitor, 2 * fundamental) > .0002 + amplitude(dryMonitor, 2 * fundamental));
     const upperRatio = (pcm: Float32Array) => amplitude(pcm, 4 * fundamental) / amplitude(pcm, fundamental);
     assert(Math.abs(upperRatio(phrase) - upperRatio(root)) > .01, 'the held note has its own amp voicing');
     expectPitch(root, 0, 'rock guitar gate opens at root', .001);
@@ -188,5 +202,33 @@ test('Drunk Girls applies different rock voicings to loop playback and the held 
     edge(0); assert(render(12000).every(sample => sample === 0));
     edge(1); render(12000); expectPitch(render(12000), 0, 'rock guitar re-hit resets to root', .001);
     edge(0);
+    assert.deepEqual(cacheAudio(), captured, 'the monitor effect is applied after capture');
   }, true, .1);
+});
+
+test('canonical Guitar voices use the rock amp across songs and a score can opt out', async () => {
+  const guitars = {
+    'drunk-girls': ['guitar'],
+    'all-i-want': [null],
+    'tribulations': ['strum', 'pick', 'loud'],
+    'daft-punk': ['muted', 'strong'],
+  };
+  for (const [id, names] of Object.entries(guitars)) {
+    const xml = await readFile(new URL(`../../../songs/${id}.musicxml`, import.meta.url), 'utf8');
+    const chart = await readMusicXmlSong(xml);
+    const packet = encodeCompiledProgram(chart.song);
+    const start = packet.indexOf(PF.COMPILED_GUITAR_TAKES_MAGIC);
+    assert(start >= 0, id);
+    const ids = Array.from(packet.slice(start + 2, start + 2 + packet[start + 1]));
+    assert.deepEqual(ids.map(index => chart.song.takes[index]?.sourceName), names, id);
+    assert(ids.every(index => chart.song.takes[index]?.voiceId === 'guitar'));
+    const bypass = await writeMusicXmlSong({
+      song: { ...chart.song, voices: chart.song.voices.map(voice => voice.id === 'guitar'
+        ? { ...voice, guitarEffect: 'off' } : voice) },
+      report: chart.report,
+    });
+    const restored = await readMusicXmlSong(bypass);
+    assert.equal(restored.song.voices.find(voice => voice.id === 'guitar')?.guitarEffect, 'off');
+    assert.equal(encodeCompiledProgram(restored.song).indexOf(PF.COMPILED_GUITAR_TAKES_MAGIC), -1, id);
+  }
 });

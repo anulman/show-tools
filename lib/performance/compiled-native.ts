@@ -84,9 +84,14 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const expressed = song.selections.flatMap((selection, index) =>
     selection.window.kind === 'sustain' && selection.window.knobExpression === 'wah-bend' ? [index] : []);
   const knobExpression = expressed.length ? [PF.COMPILED_WAH_BEND_MAGIC, expressed.length, ...expressed] : [];
-  const rockSelections = song.selections.flatMap((selection, index) =>
-    selection.window.kind === 'sustain' && selection.window.rockGuitar ? [index] : []);
-  const rockGuitar = rockSelections.length ? [PF.COMPILED_ROCK_GUITAR_MAGIC, rockSelections.length, ...rockSelections] : [];
+  const optInTakes = new Set(song.selections.flatMap(selection =>
+    selection.window.kind === 'sustain' && selection.window.rockGuitar ? selection.takeIds : []));
+  const rockTakes = song.takes.flatMap((take, index) => {
+    const sourceVoice = take.sourceVoiceId ?? take.voiceId;
+    const effect = song.voices.find(voice => voice.id === sourceVoice)?.guitarEffect;
+    return effect === 'rock' || (effect !== 'off' && (sourceVoice === 'guitar' || optInTakes.has(take.id))) ? [index] : [];
+  });
+  const rockGuitar = rockTakes.length ? [PF.COMPILED_GUITAR_TAKES_MAGIC, rockTakes.length, ...rockTakes] : [];
   const inputRows = inputBindingRows(song.inputBindings ?? []);
   const inputs = song.inputBindings === undefined ? [] : [INPUT_PACKET_MAGIC, inputRows.length, ...inputRows.flat()];
   const edges = song.releaseCapturePairs?.length || song.playbackPairs?.length ? [PF.COMPILED_EDGE_MAGIC,

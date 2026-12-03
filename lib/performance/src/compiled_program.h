@@ -77,6 +77,7 @@ class Program {
   int audition_external(uint32_t slot) noexcept;
   void end_external_audition() noexcept;
   bool external_audition_active() const noexcept;
+  patches::Stereo voice_monitor(int profile, patches::Stereo input) noexcept;
   bool has_external_samples() const noexcept { return external_count_ != 0; }
   int copy_take_audio(uint32_t take, uint32_t offset, uint32_t frames, float* stereo) const noexcept;
   void take_info(uint32_t take, double* out) const noexcept;
@@ -229,6 +230,7 @@ class Program {
   std::unique_ptr<Pending[]> pending_;
   std::unique_ptr<Due[]> due_;
   std::unique_ptr<patches::Rack> voices_[PF_VOICE_PROFILES], tails_[PF_VOICE_PROFILES];
+  std::unique_ptr<patches::Effect> guitar_monitor_[PF_VOICE_PROFILES];
   bool detached_tail_[PF_VOICE_PROFILES]{};
   uint64_t tail_generation_[PF_VOICE_PROFILES]{}, capture_generation_ = 0;
   int take_count_ = 0, cue_count_ = 0, member_count_ = 0, playback_count_ = 0;
