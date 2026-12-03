@@ -131,6 +131,63 @@ test('physical mushroom advances counted vocal setup without retiring native har
   } finally { await controller.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test('physical mushroom cannot panic during All I Want gesture capture', async () => {
+  const [{ loadSong }, { DEFAULT_BUTTON_BINDINGS }] = await Promise.all([
+    import('../../../songs/index.js'), import('../../performance/input-bindings.js'),
+  ]);
+  const song = await loadSong('all-i-want');
+  assert(song.compiled);
+  const directory = await mkdtemp(join(tmpdir(), 'desk-'));
+  const controller = new PersistentDesk(sessionProfile(directory), installedPackage({ ...song.compiled, inputBindings: DEFAULT_BUTTON_BINDINGS }).installed);
+  try {
+    controller.setAudio('on');
+    const audio = await until(() => {
+      const current = controller.snapshot().audio;
+      if (current.kind === 'fault') throw new Error(current.error);
+      return current.kind === 'ready' ? current : undefined;
+    });
+    const target = { attempt: audio.attempt, hostEpoch: audio.performance.hostEpoch };
+    const routing = audio.performance.state.inputRouting;
+    assert(routing);
+    const identity = { producer: 0, session: routing.sessionHighWatermark + 1, bindingGeneration: routing.bindingGeneration };
+    let sequence = 0;
+    const command = (command: string, args: object) => controller.command(target, { command, args });
+    const edge = async (input: number, value: 0 | 1) =>
+      assert.equal((await command('inputEvent', { ...identity, input, sequence: ++sequence, value })).outcome, 'applied');
+    const tap = async (input: number) => { await edge(input, 1); await edge(input, 0); };
+    const stage = (expected: number) => until(() => {
+      const current = controller.snapshot().audio;
+      assert.equal(current.kind, 'ready');
+      return current.performance.state.preflightStage === expected ? current.performance.state : undefined;
+    });
+    assert.equal((await command('inputAttach', { ...identity, kind: 'physical', releasedMask: 63, heldMask: 0 })).outcome, 'applied');
+    assert.equal((await command('start', { bpm: 240, startBar: 1, endBar: 10, countInBars: 1 })).outcome, 'applied');
+    await stage(1);
+    await tap(5);
+    await stage(3);
+    await tap(5);
+    await stage(3);
+    await tap(3);
+    await stage(4);
+    await tap(5);
+    await stage(4);
+    await edge(3, 1);
+    await stage(5);
+    await edge(3, 0);
+    await tap(2);
+    await stage(6);
+    await tap(5);
+    await stage(6);
+    await edge(2, 1);
+    const waiting = await stage(PF.PREFLIGHT_AWAITING_START);
+    assert.equal(waiting.phase, 'idle');
+    assert.equal(waiting.compiledTakes?.filter(take => take.ready).length, 2);
+    await edge(2, 0);
+    await tap(5);
+    await stage(0);
+  } finally { await controller.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test('unfinished songs run rehearsal transport and acknowledge physical pads without executing draft cues', async () => {
   const [{ loadSong }, { rehearsalProgram }, { DEFAULT_BUTTON_BINDINGS }] = await Promise.all([
     import('../../../songs/index.js'), import('../../../songs/rehearsal.js'), import('../../performance/input-bindings.js'),

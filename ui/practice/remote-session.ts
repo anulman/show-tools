@@ -143,6 +143,28 @@ export class RemoteDesk {
     if (snapshot.kind !== 'ready' || snapshot.selectedId !== cameraId) throw new Error('CRT camera cut unconfirmed.');
     return snapshot;
   }
+  async waitForStandby(signal: AbortSignal) {
+    if (this.latest.audio.kind !== 'stopping') return;
+    const wait = AbortSignal.any([signal, this.abort.signal, AbortSignal.timeout(8000)]);
+    wait.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      function cleanUp() {
+        unsubscribe();
+        wait.removeEventListener('abort', onAbort);
+      }
+      function onAbort() {
+        cleanUp();
+        reject(signal.aborted ? signal.reason : new Error('Check that the hardware Desk is connected and has reached Standby.'));
+      }
+      const unsubscribe = this.subscribe(({ audio }) => {
+        if (audio.kind === 'stopping') return;
+        cleanUp();
+        if (audio.kind === 'off') resolve();
+        else reject(new Error('The hardware Desk did not reach Standby.'));
+      });
+      wait.addEventListener('abort', onAbort, { once: true });
+    });
+  }
   async selectSong(songId: string) {
     const decision = decodeAudioDecision(await this.post('/api/song', { songId, expectedRevision: this.latest.revision }));
     this.observe(decision.view);
