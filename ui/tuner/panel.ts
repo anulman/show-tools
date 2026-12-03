@@ -139,7 +139,7 @@ export function mountTuner(root: HTMLElement, options: TunerPanelOptions): Tuner
     const { rotate } = options.required;
     for (const control of [fields, audition, actions, bankCard, listen, connection]) control.remove();
     const gesture = element('div', 'tuner-actions');
-    gesture.append(element('p', 'tuner-muted', 'Listen to each reference, then sing it steadily. Turn the knob clockwise and back to lock the note.'));
+    gesture.append(element('p', 'tuner-muted', 'Sing along with each reference. Turn the knob clockwise and back when your note is steady.'));
     gesture.append(button('Turn clockwise', () => rotate(1)), button('Turn counterclockwise', () => rotate(-1)));
     scaleCard.append(gesture);
   }

@@ -743,7 +743,7 @@ int pf_begin_tuning_bank(pf_engine* engine, uint32_t profile, const double* slot
   if (!engine->compiled->prepare_tuning_bank(profile, slots, count, clip_frames, stable_frames, .9, 35))
     return fail(engine, PF_INVALID_PROGRAM, "Invalid tuning bank preparation");
   engine->tuning->configure(root, target_scale);
-  engine->tuning->setListening(true);
+  engine->tuning->setListening(true, engine->tuning_run.has_value());
   engine->tuning->cue();
   engine->required_tuning = true;
   engine->tuning_complete = false;

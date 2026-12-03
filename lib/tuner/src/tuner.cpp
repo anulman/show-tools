@@ -78,8 +78,9 @@ bool Engine::confirm(uint32_t expectedRevision) {
   } else { ++state_.step; }
   if (state_.commandRevision != std::numeric_limits<uint32_t>::max()) ++state_.commandRevision; return true;
 }
-bool Engine::setListening(bool listening) {
+bool Engine::setListening(bool listening, bool throughNote) {
   if (listening && state_.commandRevision == std::numeric_limits<uint32_t>::max()) return false;
+  listenThroughNote_ = listening && throughNote;
   state_.listening = listening; clearDetector(idleStatus()); if (state_.commandRevision != std::numeric_limits<uint32_t>::max()) ++state_.commandRevision; return true;
 }
 bool Engine::silence() {
@@ -90,14 +91,18 @@ bool Engine::microphoneLost() {
   clearDetector(idleStatus()); if (state_.commandRevision != std::numeric_limits<uint32_t>::max()) ++state_.commandRevision; return true;
 }
 bool Engine::close() {
-  state_.listening = false; stopPreview();
+  state_.listening = false; listenThroughNote_ = false; stopPreview();
   clearDetector(PitchStatus::Off); if (state_.commandRevision != std::numeric_limits<uint32_t>::max()) ++state_.commandRevision; return true;
 }
 Snapshot Engine::snapshot() const { return state_; }
+bool Engine::referenceBlocksPitch() const {
+  return state_.previewKind == PreviewKind::Scale
+    || (!listenThroughNote_ && (state_.previewKind == PreviewKind::Note || gateFrames_));
+}
 PitchStatus Engine::idleStatus() const {
   if (!state_.listening) return PitchStatus::Off;
   if (!microphoneReady_) return PitchStatus::Microphone;
-  if (state_.previewKind != PreviewKind::Silent || gateFrames_) return PitchStatus::Reference;
+  if (referenceBlocksPitch()) return PitchStatus::Reference;
   return PitchStatus::Warming;
 }
 void Engine::clearDetector(PitchStatus status) {
@@ -156,6 +161,31 @@ void Engine::analyze() {
   const double estimateHz = detectorRate_ / ((low + high) / 2);
   if (estimateHz < 49.99 || estimateHz > 1500.3 || !std::isfinite(estimateHz)) return;
   const double hz = std::clamp(estimateHz, 50.0, 1500.0);
+  if (listenThroughNote_ && (state_.previewKind == PreviewKind::Note || gateFrames_)) {
+    // A singer has energy in the overtones of the detected pitch. The reference is a sine.
+    const double minimumRms = std::max(.004, result.rms * .06);
+    bool voiced = false;
+    for (int harmonic : {2, 3}) {
+      if (harmonic * hz >= detectorRate_ / 2) break;
+      const double angle = 2 * pi * harmonic * hz / detectorRate_;
+      const double stepReal = std::cos(angle), stepImaginary = std::sin(angle);
+      double real = 1, imaginary = 0, sumReal = 0, sumImaginary = 0;
+      for (uint32_t i = 0; i < window; ++i) {
+        const double sample = (at(i) - sum / window) * (.5 - .5 * std::cos(2 * pi * i / (window - 1)));
+        sumReal += sample * real;
+        sumImaginary += sample * imaginary;
+        const double nextReal = real * stepReal - imaginary * stepImaginary;
+        imaginary = real * stepImaginary + imaginary * stepReal;
+        real = nextReal;
+      }
+      const double weights = (window - 1) * .5;
+      if (2 * (sumReal * sumReal + sumImaginary * sumImaginary) >= minimumRms * minimumRms * weights * weights) {
+        voiced = true;
+        break;
+      }
+    }
+    if (!voiced) return;
+  }
   result.status = PitchStatus::Pitched; result.frequency = hz;
   result.midi = 69 + 12 * std::log2(hz / 440);
   result.roundedMidi = static_cast<int>(std::lround(result.midi));
@@ -169,7 +199,7 @@ void Engine::process(const float* raw, float* left, float* right, uint32_t frame
   } else if (!microphoneReady_) { microphoneReady_ = true; clearDetector(idleStatus()); }
   const uint32_t required = 1024 + static_cast<uint32_t>(std::floor(detectorRate_ / 50));
   for (uint32_t i = 0; i < frames; ++i) {
-    const bool gated = state_.previewKind != PreviewKind::Silent || gateFrames_ > 0;
+    const bool gated = referenceBlocksPitch();
     if (state_.previewKind != PreviewKind::Silent && cueFrame_ < cueLength_) {
       const double attack = std::min(1.0, static_cast<double>(cueFrame_) / (sampleRate_ * 0.01));
       const double release = std::min(1.0, static_cast<double>(cueLength_ - 1 - cueFrame_) / (sampleRate_ * 0.03));

@@ -514,15 +514,18 @@ test('stopped Tuning records the selected scale into note slots, locks on meanin
   } finally { native.dispose(); }
 });
 
-test('I Can Change queues its requested run until the native tuning preflight finishes', async () => {
+test('I Can Change locks sung notes during each reference and keeps the reference out of venue PCM', async () => {
   const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/i-can-change.musicxml', import.meta.url), 'utf8'));
   const native = engine(Array.from(encodeCompiledProgram(song)));
   const request = { runId: 'i-can-change', bpm: song.chart.bpm, countInBars: 1, startBar: 4, endBar: 8 };
-  const sing = (midi: number) => {
+  const feedPitch = (midi: number, blocks: number, sung: boolean) => {
     const frequency = 440 * 2 ** ((midi - 69) / 12);
-    for (let block = 0; block < 100; block++) {
+    for (let block = 0; block < blocks; block++) {
       const start = native.processedFrames;
-      const input = Float32Array.from({ length: 256 }, (_, index) => .2 * Math.sin(2 * Math.PI * frequency * (start + index) / 8000));
+      const input = Float32Array.from({ length: 256 }, (_, index) => {
+        const phase = 2 * Math.PI * frequency * (start + index) / 8000;
+        return .2 * Math.sin(phase) + (sung ? .07 * Math.sin(2 * phase) + .04 * Math.sin(3 * phase) : 0);
+      });
       const output = [new Float32Array(256), new Float32Array(256)];
       native.process(input, output, 256);
       assert(output.every(channel => channel.every(value => value === 0)), 'muted reference and capture produce no venue PCM');
@@ -545,8 +548,13 @@ test('I Can Change queues its requested run until the native tuning preflight fi
     const targetNotes = native.tunerState().targets.map(note => note.midi);
     assert.deepEqual(targetNotes, [52, 54, 56, 57, 59, 61, 63, 64]);
 
-    sing(targetNotes[0]);
-    assert(native.tuningBankState().ready);
+    feedPitch(targetNotes[0], 15, false);
+    lock();
+    assert.equal(native.tuningBankState().step, 0, 'a captured reference tone cannot fill a voice slot');
+    assert.equal(native.tuningBankState().ready, false);
+    feedPitch(targetNotes[0], 18, true);
+    assert.equal(native.tunerState().preview.kind, 'note', 'the first reference is still sounding');
+    assert(native.tuningBankState().ready, 'the singing is already ready to lock');
     lock();
     assert.equal(native.tuningBankState().step, 1);
     native.stop();
@@ -556,8 +564,9 @@ test('I Can Change queues its requested run until the native tuning preflight fi
     native.start(request);
     for (const [index, midi] of targetNotes.entries()) {
       assert.deepEqual(native.tunerState().preview, { kind: 'note', step: index });
-      sing(midi);
+      feedPitch(midi, 18, true);
       assert(native.tuningBankState().ready, `pitch ${midi} is stable`);
+      assert.deepEqual(native.tunerState().preview, { kind: 'note', step: index });
       lock();
     }
     assert.equal(native.state().phase, 'count-in');
