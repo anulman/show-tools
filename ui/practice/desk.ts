@@ -581,6 +581,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     phoneMotionAbort?.abort();
     const hardware = remote ? remoteDesk?.performance() : undefined;
     if (remote && !hardware) throw new Error('Enable hardware audio first.');
+    const expectedRunId = hardware?.snapshot().runId;
     const generation = ++transportGeneration;
     const motion = armPhoneMotionOnStart && window.matchMedia('(any-pointer: coarse)').matches ? armPhoneMotionOnStart : undefined;
     starting = true;
@@ -595,7 +596,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       if (motionReady && !await motionReady) return;
       if (generation !== transportGeneration || !acceptsRouteInput()) return;
       if (hardware) {
-        await hardware.start({ bpm, countInBars: Number(elements['count-in'].value), startBar, endBar, loop: elements.loop.checked, automatic: false });
+        await hardware.start({ bpm, countInBars: Number(elements['count-in'].value), startBar, endBar, loop: elements.loop.checked, automatic: false }, expectedRunId);
         startedRun = true;
         return;
       }

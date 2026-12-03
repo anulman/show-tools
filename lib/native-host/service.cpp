@@ -60,7 +60,7 @@ struct Observation {
   std::array<double,PF_INPUT_INFO_FIELDS> inputs{};
 };
 struct Request { uint64_t connection=0, order=0; uint32_t sequence=0; uint16_t op=0; std::array<double,6> args{}; Bytes manifest,packet; std::array<uint8_t,32> digest{}; std::array<uint32_t,6> counts{},revisions{}; std::vector<pf_effect_definition> effects;
-std::vector<ExternalWave> waves; std::array<double,13> tuning_slots{}; size_t wire_bytes=0; int status=1,code=0; Observation observation; };
+std::optional<uint64_t> expected_run; std::vector<ExternalWave> waves; std::array<double,13> tuning_slots{}; size_t wire_bytes=0; int status=1,code=0; Observation observation; };
 void observe(Instrument& instrument,Observation& out,uint64_t revision) {
   out={}; out.revision=revision; auto* e=instrument.engine(); if(!e)return;
   pf_snapshot(e,out.state.data());
@@ -113,7 +113,13 @@ bool parse(Request& request,const Bytes& data) {
   if(request.op<=8 || request.op==21) {
     const auto operation = request.op==21 ? 1 : request.op;
     const size_t counts[]={0,6,0,2,1,3,1,1,1};
-    if(!operation || left!=counts[operation]*8)return false;
+    const auto argument_bytes=counts[operation]*8;
+    if((operation==1 || operation==2) && left==argument_bytes+8) {
+      const auto* suffix=p+argument_bytes;
+      request.expected_run=uint64_t(u32(suffix)) | (uint64_t(u32(suffix+4))<<32);
+      left-=8;
+    }
+    if(!operation || left!=argument_bytes)return false;
     for(size_t i=0;i<counts[operation];++i) { request.args[i]=f64(p+i*8); if(!std::isfinite(request.args[i]) || std::abs(request.args[i])>1000000) return false; }
     auto integer=[](double value) { return std::floor(value)==value; };
     if(operation==1 && (!integer(request.args[1]) || !integer(request.args[2]) || !integer(request.args[3]) || !integer(request.args[4]) || !integer(request.args[5]))) return false;
@@ -286,6 +292,7 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
   auto process=[&](Request* r,bool canceled) {
     int rc=-1;
     if(canceled || shared.device_failed.load()) { r->status=2; }
+    else if(r->expected_run && *r->expected_run!=run) { r->status=4; }
     else {
       auto& a=r->args;
       switch(r->op) {
@@ -444,10 +451,13 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
   while(!shared.done.load(std::memory_order_relaxed)) {
     Request* stop=nullptr;
     if(shared.stops.pop(stop)) {
+      const auto stop_order=stop->order;
       const bool cancel_older=stop->op==2 || (stop->op==3 && stop->args[0]==4) || identified_panic(stop);
-      process(stop,false); shared.stop_results.push(stop);
+      process(stop,false);
+      const bool cancel_pending=cancel_older && stop->status!=4;
+      shared.stop_results.push(stop);
       Request* pending=nullptr;
-      while(shared.commands.pop(pending)) { process(pending,cancel_older && pending->order<stop->order); shared.results.push(pending); }
+      while(shared.commands.pop(pending)) { process(pending,cancel_pending && pending->order<stop_order); shared.results.push(pending); }
     }
     Request* request=nullptr;
     for(unsigned i=0;i<16 && shared.commands.pop(request);++i) { process(request,false); shared.results.push(request); }

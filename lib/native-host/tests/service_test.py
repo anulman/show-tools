@@ -143,12 +143,13 @@ def fragmented_input_priority(invalidation, panic, saturated=False):
    count=256 if saturated else 17
    packets=[]
    if invalidation=='revoke': packets.append(command(first,17,[3,5000000]))
-   elif invalidation=='prepare': packets.append(command(first,9,raw=changed))
+   elif invalidation in ('prepare','stale-stop'): packets.append(command(first,9,raw=changed))
    for sequence in range(first+len(packets),first+count-1): packets.append(command(sequence,7,[0]))
    start=first+count-1
    packets.append(command(start,1,[120,1,1,4,0,0]))
    observation=start+1
    candidate=command(observation,16,[3,5000000,generation,2 if invalidation=='held' else 1,1 if panic else 0,1])
+   if invalidation=='stale-stop': candidate=command(observation,2,raw=struct.pack('<Q',0))
    # Keep the IO copy at the admitted lease while the owner consumes revocation/preparation.
    client.sendall(b''.join(packets)+candidate[:-1]); time.sleep(.65); client.sendall(candidate[-1:])
    outcomes={}
@@ -160,7 +161,16 @@ def fragmented_input_priority(invalidation, panic, saturated=False):
    run=struct.unpack_from('<Q',latest,8)[0]
    canceled=sum(value==2 for value in outcomes.values())
    evidence=(invalidation,panic,saturated,outcomes[start],outcomes[observation],run,canceled)
-   if invalidation in ('revoke','prepare'):
+   if invalidation=='stale-stop':
+    assert outcomes[first]==0 and outcomes[observation]==4 and outcomes[start]==0 and run==2 and canceled==0, evidence
+    seq=observation+2
+    client.sendall(command(seq,2,raw=struct.pack('<Q',run))); assert result(seq)==0
+    for opcode in (1,21):
+     seq+=1
+     client.sendall(command(seq,opcode,raw=struct.pack('<6dQ',120,0,1,4,0,0,run-1))); assert result(seq)==4
+    client.sendall(command(seq+1,1,raw=struct.pack('<6dQ',120,0,1,4,0,0,run))); assert result(seq+1)==0
+    assert struct.unpack_from('<Q',state(),8)[0]==run+1
+   elif invalidation in ('revoke','prepare'):
     assert outcomes[first]==0, evidence
     assert outcomes[start]==0 and run==1+(invalidation=='prepare') and canceled==0, evidence
     assert outcomes[observation]==(3 if saturated and not panic else 1), evidence
@@ -173,6 +183,7 @@ def fragmented_input_priority(invalidation, panic, saturated=False):
   finally:
    client.close(); process.terminate(); process.wait(timeout=15)
 
+fragmented_input_priority('stale-stop',False)
 for invalidation in ('revoke','prepare'):
  for panic in (False,True): fragmented_input_priority(invalidation,panic)
 for panic in (False,True): fragmented_input_priority('revoke',panic,True)
