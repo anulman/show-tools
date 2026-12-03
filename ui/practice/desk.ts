@@ -7,7 +7,7 @@ import { chartBarLabel, chartBarOrdinal } from '../../lib/performance/chart-posi
 import { enablePhoneMotion, TAMBOURINE_DEFAULTS } from './phone-motion.js';
 import { calibratePhoneShake } from './phone-calibration.js';
 import { chartMotionInstrument } from './chart-motion-instrument.js';
-import { createTambourineTuning, readTambourineSettings } from './tambourine-tuning.js';
+import { readTambourineSettings } from './tambourine-tuning.js';
 import type { TambourineDirection } from './tambourine-direction.js';
 import { createWristAccent } from './wrist-accent.js';
 import { createTambourineTrace } from './tambourine-trace.js';
@@ -832,11 +832,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       if (seen.has(motionSource)) continue;
       seen.add(motionSource);
       const recorded = tambourine && recordedTambourine;
-      const tuning = recorded ? createTambourineTuning() : undefined;
-      const saved = instrument && !tuning ? readTambourineSettings() : undefined;
-      const readTuning = tuning?.read ?? (() => saved?.tuning ?? TAMBOURINE_DEFAULTS);
-      const readDirection = tuning?.direction ?? ((): TambourineDirection | undefined =>
-        saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined);
+      const saved = recorded || instrument ? readTambourineSettings() : undefined;
+      const readTuning = () => saved?.tuning ?? TAMBOURINE_DEFAULTS;
+      const readDirection = (): TambourineDirection | undefined =>
+        saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined;
       const trace = recorded ? createTambourineTrace() : undefined;
       const accent = recorded || instrument ? createWristAccent() : undefined;
       const name = instrument?.name ?? (tambourine ? 'Tambourine' : source.voiceId);
@@ -859,7 +858,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           if (auditioning && remote && !audio) throw new Error('Switch hardware audio to Live to audition Tambourine.');
           phoneMotionAbort?.abort();
           const diagnostics = auditioning ? trace : undefined;
-          if (tuning) diagnostics?.start(tuning.read, remote ? 'Hardware' : 'Browser', tuning.direction, accent?.accentThreshold);
+          diagnostics?.start(readTuning, remote ? 'Hardware' : 'Browser', readDirection, accent?.accentThreshold);
           const cancel = new AbortController();
           phoneMotionAbort = control = cancel;
           if (fromStart) phoneMotionStartAbort = cancel;
@@ -873,7 +872,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             transport.before(status);
           }
           const calibration = status && calibratePhoneShake(readTuning(), readDirection(), cancel.signal,
-            prompt => { status.textContent = prompt; }, tuning?.hasSavedTuning() ?? saved?.savedTuning);
+            prompt => { status.textContent = prompt; }, saved?.savedTuning);
           let calibrated: Awaited<ReturnType<NonNullable<typeof calibration>['wait']>>;
           const session = crypto.randomUUID();
           const current = () => !cancel.signal.aborted && generation === songGeneration && !switching
@@ -895,7 +894,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             button.textContent = inactiveLabel();
             button.setAttribute('aria-pressed', 'false');
             button.disabled = false;
-            if (auditioning) { tuning?.setAuditionActive(false); accent?.setAuditionActive(false); }
+            if (auditioning) accent?.setAuditionActive(false);
             diagnostics?.note('Audition stopped');
             if (auditioning) queuePhoneAudition(async () => {
               await pendingHits;
@@ -909,7 +908,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
               sensor: recorded || instrument ? 'tambourine' : auditioning ? 'gyroscope' : 'shake',
               tambourineTuning: () => calibrated?.tuning ?? readTuning(),
               tambourineDirection: () => calibrated ? calibrated.direction : readDirection(),
-              tambourineCalibration: auditioning ? tuning?.capture : calibration?.read,
+              tambourineCalibration: calibration?.read,
               wristAccentThreshold: accent?.accentThreshold,
               tambourineTrace: diagnostics ? entry => { diagnostics.record(entry); accent?.observeAccent(entry); } : undefined,
               signal: cancel.signal,
@@ -929,7 +928,11 @@ export async function mountDesk(options: DeskMountOptions = {}) {
                 } else {
                   const revision = auditionRevision;
                   if (stroke < 2) downRevision = revision;
-                  if (stroke === 2 && downRevision !== undefined && downRevision !== revision) return;
+                  else {
+                    const down = downRevision;
+                    downRevision = undefined;
+                    if (down !== undefined && down !== revision) return;
+                  }
                   pendingHits = pendingHits.then(async () => {
                     if (!current() || instance !== audio || revision !== auditionRevision) return;
                     diagnostics?.note(`Sending sample slot ${slot}`);
@@ -969,7 +972,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             }
             if (!current()) { cancel.abort(); return false; }
             ready = true;
-            if (auditioning) { tuning?.setAuditionActive(true); accent?.setAuditionActive(true); }
+            if (auditioning) accent?.setAuditionActive(true);
             diagnostics?.note('Audition ready');
             button.dataset.motion = 'active';
             button.textContent = auditioning ? `End ${auditionLabel()} audition` : `Disable shake · ${name}`;

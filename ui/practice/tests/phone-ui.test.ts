@@ -15,7 +15,7 @@ import christmas from '../../../songs/christmas.js';
 const createTambourineTrace = () => ({ root: new Node(), start() {}, note() {}, record() {} });
 
 class Node {
-  children: Node[] = []; textContent = ''; disabled = false; type = ''; className = ''; id = ''; title = ''; hidden = false;
+  children: Node[] = []; textContent = ''; value = ''; disabled = false; type = ''; className = ''; id = ''; title = ''; hidden = false;
   dataset: Record<string, string> = {}; events = new Map<string, () => void>();
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
   attributes = new Map<string, string>();
@@ -47,7 +47,7 @@ test('actual shake UI enables input without audio startup and sends scoped typed
   const surface: MotionSurface = { secure: true, available: true, async permission() { return 'granted'; },
     listen(receive) { listener = receive; return () => { removed++; listener = undefined; }; }, hide() { return () => {}; } };
   const commands: unknown[] = [], errors: unknown[] = [];
-  const context = { chartMotionInstrument, createWristAccent, TAMBOURINE_DEFAULTS, createTambourineTrace, createTambourineTuning: () => ({ root: new Node(), read: () => undefined, direction: () => undefined, setAuditionActive() {} }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
+  const context = { chartMotionInstrument, createWristAccent, TAMBOURINE_DEFAULTS, createTambourineTrace, readTambourineSettings: () => ({ tuning: TAMBOURINE_DEFAULTS, savedTuning: false, mode: 'all' }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
     phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
     document: { getElementById: () => null, createElement: () => new Node() },
     elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
@@ -103,8 +103,6 @@ for (const song of [christmas, tribulations]) {
       phoneMotionAbort: undefined, phoneMotionStartAbort: undefined, armPhoneMotionOnStart: undefined,
       chartMotionInstrument, chartBarLabel, createWristAccent, createTambourineTrace, calibratePhoneShake, TAMBOURINE_DEFAULTS,
       readTambourineSettings: () => ({ tuning: savedTuning, savedTuning: true, mode: 'all' }),
-      createTambourineTuning: () => ({ root: new Node(), read: () => savedTuning,
-        hasSavedTuning: () => true, direction: () => undefined }),
       transport: { before() {} },
       window: { matchMedia: () => ({ matches: true }) },
       document: { getElementById: () => null, createElement: () => new Node() },
@@ -179,7 +177,7 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
       chartMotionInstrument, createWristAccent, TAMBOURINE_DEFAULTS,
       createTambourineTrace: () => ({ ...createTambourineTrace(),
         recordClick(event: PracticeEvent, outputTime?: number) { clicks.push({ event, outputTime }); } }),
-      createTambourineTuning: () => ({ root: new Node(), read: () => undefined, direction: () => undefined, setAuditionActive() {} }),
+      readTambourineSettings: () => ({ tuning: TAMBOURINE_DEFAULTS, savedTuning: false, mode: 'all' }),
       song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote, audio: remote || running ? audio : undefined,
       phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
       document: { getElementById: () => null, createElement: () => new Node() },
@@ -251,6 +249,29 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
     await context.phoneAuditionTransition;
     assert.deepEqual(commands, [0, [127, 1], [127, 2], [127, 0], -1, 0, -1, 0, -1]);
     assert.deepEqual(errors, []);
+
+    if (remote) {
+      const picker = group.children.find(child => child.textContent === 'Audition sound')?.children[0];
+      assert(picker);
+      const select = (id: string) => { picker.value = id; picker.events.get('change')?.(); };
+      select('glockenspiel');
+      assert.equal(button.textContent, 'Audition Glockenspiel');
+      button.events.get('click')?.();
+      grant('granted');
+      await pending;
+      assert(listener);
+      let time = sendWrist(listener, 1000, [...still, ...accent, ...lift]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(commands.slice(-2), [0, [127, 32]], 'Glockenspiel plays the hit and leaves the lift silent');
+      select('sleigh-bells');
+      assert.equal(button.textContent, 'End Sleigh bells audition');
+      time = sendWrist(listener, time, [...light, ...lift]);
+      sendWrist(listener, time, [...accent, ...lift]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(commands.slice(-4), [[127, 33], [127, 35], [127, 34], [127, 35]]);
+      hide?.();
+      await context.phoneAuditionTransition;
+    }
   });
 }
 
@@ -283,4 +304,23 @@ test('saved tambourine settings recover from damaged data and keep the shake lay
   const optedIn = normalizeTambourineTuning({ hitsEnabled: true, minimumIntervalMs: 85 });
   assert.equal(optedIn.minimumIntervalMs, 85);
   assert.equal(optedIn.hitsEnabled, true);
+});
+
+test('the approved wrist accent is restored on a fresh mount', async () => {
+  const source = await sourceForVM(new URL('../wrist-accent.ts', import.meta.url));
+  const stored = new Map<string, string>();
+  const context = vm.createContext({
+    document: { createElement: () => new Node() },
+    localStorage: { getItem: (key: string) => stored.get(key), setItem: (key: string, value: string) => stored.set(key, value) },
+    setTimeout, clearTimeout,
+  });
+  vm.runInContext(source.replace('export function createWristAccent', 'function createWristAccent'), context);
+  const calibration = vm.runInContext('createWristAccent()', context);
+  assert.equal(calibration.accentThreshold(), .8);
+  calibration.setAuditionActive(true);
+  calibration.root.children[0].events.get('click')();
+  calibration.observeAccent({ decision: 'hit', downstrokeStrength: 1.25 });
+  const remounted = vm.runInContext('createWristAccent()', context);
+  assert(Math.abs(calibration.accentThreshold() - .9) < 1e-9);
+  assert.equal(remounted.accentThreshold(), calibration.accentThreshold());
 });
