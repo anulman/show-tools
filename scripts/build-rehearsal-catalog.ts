@@ -18,7 +18,7 @@ try {
   const songs = await Promise.all(SET_SONGS.map(async entry => {
     const existing = installed.get(entry.id);
     const promoted = entry.id === 'all-i-want' || entry.id === 'daft-punk';
-    const bundledChart = entry.id === 'home' || entry.id === 'christmas' || entry.id === 'new-york';
+    const bundledChart = entry.id === 'all-my-friends' || entry.id === 'home' || entry.id === 'christmas' || entry.id === 'new-york';
     if (existing) {
       const path = join(base, existing.path);
       const source = files.get(`${existing.path}/source.musicxml`);

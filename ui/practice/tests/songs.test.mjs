@@ -5,12 +5,12 @@ import { playableBars } from '../../../lib/performance/chart.ts';
 
 test('loadable scripts keep song tempo, sheet columns, and trigger patterns separate', async () => {
   const loaded = await Promise.all(SONGS.map(entry => loadSong(entry.id)));
-  assert.deepEqual(loaded.map(song => song.id), ['dance-yrself-clean', 'drunk-girls', 'i-can-change', 'tribulations', 'daft-punk', 'all-i-want', 'you-wanted-a-hit', 'home', 'christmas', 'new-york']);
-  assert.deepEqual(loaded.map(song => song.chart.bpm), [98, 144, 117.1, 132, 154, 137, 127, 124, 139.6, 142.6]);
-  assert.deepEqual(loaded.map(song => song.chart.bars[0].column), [3, 4, 5, 3, 4, 3, 2, 3, 3, 3]);
+  assert.deepEqual(loaded.map(song => song.id), ['dance-yrself-clean', 'drunk-girls', 'i-can-change', 'tribulations', 'daft-punk', 'all-i-want', 'you-wanted-a-hit', 'all-my-friends', 'home', 'christmas', 'new-york']);
+  assert.deepEqual(loaded.map(song => song.chart.bpm), [98, 144, 117.1, 132, 154, 137, 127, 142.5, 124, 139.6, 142.6]);
+  assert.deepEqual(loaded.map(song => song.chart.bars[0].column), [3, 4, 5, 3, 4, 3, 3, 4, 3, 3, 3]);
   const otherSongs = loaded.filter(song => song.id !== 'all-i-want');
-  assert.deepEqual(otherSongs.map(song => song.practice.endBar), [218, 137, 169, 160, 192, 244, 240, 109, 156]);
-  assert.deepEqual(otherSongs.map(song => playableBars(song.chart)), [218, 137, 169, 160, 192, 244, 240, 109, 156]);
+  assert.deepEqual(otherSongs.map(song => song.practice.endBar), [218, 137, 169, 160, 192, 244, 264, 240, 109, 156]);
+  assert.deepEqual(otherSongs.map(song => playableBars(song.chart)), [218, 137, 169, 160, 192, 244, 264, 240, 109, 156]);
   const allIWant = loaded[5];
   assert.equal(allIWant.practice.endBar, playableBars(allIWant.chart));
   assert.equal(allIWant.chart.bars[6].label, '1', 'numbered bar 1 follows six full pickup measures');
@@ -38,12 +38,14 @@ test('loadable scripts keep song tempo, sheet columns, and trigger patterns sepa
   assert.deepEqual(strong.loopEnd, { bar: 25, beat: 0 });
   assert.ok(daftPunk.cues.some(cue => cue.source.a1 === 'BH19' && cue.selectionId.endsWith('/phrases-2-2')));
   assert.ok(daftPunk.cues.some(cue => cue.source.a1 === 'BP19' && cue.selectionId.endsWith('/phrases-1-2')));
-  for (const index of [6]) {
-    assert.equal(loaded[index].compiled?.executable, true);
-    assert.deepEqual(loaded[index].compiled.cues, []);
-    assert.deepEqual(loaded[index].compiled.takes, []);
-    assert.ok(loaded[index].source?.values.some(row => row[0] === 'AF - Vocals' && row.slice(1).some(Boolean)));
-  }
+  const hit = loaded[6].compiled;
+  assert.equal(hit.executable, true);
+  assert.deepEqual(hit.takes.filter(take => take.voiceId === 'guitar').map(take => take.sourceName), ['g-main', 'g-bright']);
+  assert.equal(hit.takes.filter(take => take.voiceId === 'organ-melody').length, 4);
+  const friends = loaded[7].compiled;
+  assert.equal(friends.executable, true);
+  assert.deepEqual(friends.takes.map(take => take.sourceName), ['trip', 'quad', 'roll', 'straight']);
+  assert.equal(friends.loopFollowTracks.find(track => track.voiceId === 'piano-1')?.events.length, 14);
   assert.equal(loaded[3].compiled.executable, true);
   assert.equal(loaded[0].compiled.chart, loaded[0].chart, 'DYC exposes the compiled source chart');
   assert(loaded[0].compiled.cues.length > 0, 'DYC provides compiled chart instructions');

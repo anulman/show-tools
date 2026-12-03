@@ -123,7 +123,7 @@ test('displayed commands cannot silently enter the timing-only practice path', a
   const { rehearsalProgram } = await import('../../../songs/rehearsal.js');
   const xml = await readFile(new URL('../../../songs/you-wanted-a-hit.musicxml', import.meta.url), 'utf8');
   const document = await readMusicXmlSong(xml);
-  const blank = { ...document, song: { ...rehearsalProgram(document.song), executable: false, cueWindow: null, parts: [] } };
+  const blank = { ...document, song: { ...rehearsalProgram({ ...document.song, executable: false }), executable: false, cueWindow: null, parts: [] } };
   assert.equal(musicXmlSongScript(blank).compiled, undefined);
   const [first, ...rest] = blank.song.chart.bars;
   const edited = { ...blank, song: { ...blank.song, chart: { ...blank.song.chart,
