@@ -35,7 +35,10 @@ class BarJumpGesture {
     return true;
   }
 
-  std::optional<int> preview_target() const { return target_bar_; }
+  std::optional<int> preview_target() const {
+    if (!owner_) return std::nullopt;
+    return target_bar_.value_or(starting_bar_);
+  }
 
   std::optional<BarJumpRelease> release(uint64_t owner) {
     if (!owns(owner)) return std::nullopt;
