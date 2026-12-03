@@ -1,3 +1,4 @@
+import { Schema } from 'effect';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -9,6 +10,7 @@ import { importSheetMusicXml } from '../sheet-musicxml.js';
 import { readMusicXmlSong } from '../musicxml-song.js';
 import { NativePerformance } from '../wasm-performance.js';
 import { PF } from '../wasm-abi.js';
+import { TunerStateSchema } from '../../tuner/schema.js';
 import tribulations from '../../../songs/tribulations.js';
 
 const module = await WebAssembly.compile(await readFile(new URL('../../../ui/practice/wasm/manual-clock.wasm', import.meta.url)));
@@ -566,7 +568,9 @@ test('I Can Change locks sung notes during each reference and keeps the referenc
       assert.deepEqual(native.tunerState().preview, { kind: 'note', step: index });
       feedPitch(midi, 18, true);
       assert(native.tuningBankState().ready, `pitch ${midi} is stable`);
-      assert.deepEqual(native.tunerState().preview, { kind: 'note', step: index });
+      const observation = Schema.decodeUnknownSync(TunerStateSchema)(native.tunerState());
+      assert.deepEqual(observation.preview, { kind: 'note', step: index });
+      assert.equal(observation.pitch.kind, 'pitched');
       lock();
     }
     assert.equal(native.state().phase, 'count-in');

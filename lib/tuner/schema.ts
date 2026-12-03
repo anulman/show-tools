@@ -21,7 +21,7 @@ export const TunerStateSchema = Schema.Struct({
   ]),
 }).check(Schema.makeFilter(state => state.step >= 0 && state.step < state.targets.length
   && (state.preview.kind === 'silent' || (state.preview.step >= 0 && state.preview.step < state.targets.length))
-  && (state.pitch.kind !== 'pitched' || (state.listening && state.preview.kind === 'silent'))
+  && (state.pitch.kind !== 'pitched' || (state.listening && state.preview.kind !== 'scale'))
   || 'Inconsistent tuner observation'));
 export const TunerCommandSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('configure'), expectedRevision: uint32, root, scale }),
