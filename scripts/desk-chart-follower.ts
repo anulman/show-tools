@@ -210,7 +210,7 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
             if (!message.startsWith('data: ')) continue;
             let publication: typeof FollowerPublication.Type;
             try { publication = decodeFollowerPublication(JSON.parse(message.slice(6))); }
-            catch { throw new DeskProtocolError('The EliteDesk sent an invalid event.'); }
+            catch { throw new Error('The EliteDesk sent an invalid event.'); }
             if (publication.type === 'gap') throw new Error('The EliteDesk reported dropped events.');
             if (publication.type === 'desk') {
               if (publication.view.serverEpoch !== view.serverEpoch) throw new Error('The EliteDesk server restarted.');
