@@ -6,8 +6,8 @@ export const CAMERA_SDP_TYPE = 'application/sdp';
 export const MAX_CAMERA_SDP_BYTES = 64 * 1024;
 export const CAMERA_SDP_TIMEOUT_MS = 5000;
 const MAX_PREVIEW_SESSIONS = 64;
+const CAMERA_WHEP_OFFER_TIMEOUT_MS = 8000;
 const MAX_PENDING_OFFERS = 8;
-const PREVIEW_SESSION_RETENTION_MS = 8 * 60 * 60 * 1000;
 const sessionIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const sessionId = new RegExp(`^${sessionIdPattern}$`, 'i');
 export const cameraPreviewRoute = new RegExp(`^${CAMERA_PREVIEW_PATH}([a-z0-9][a-z0-9-]{0,47})(?:/(${sessionIdPattern}))?$`);
@@ -19,8 +19,6 @@ type PreviewReply =
 type PreviewSession = {
   cameraId: string;
   upstream: URL;
-  expiresAt: number;
-  deleting?: Promise<boolean>;
 };
 
 export function isCameraSdpType(header: string | null | undefined) {
@@ -79,16 +77,14 @@ export class CrtCameraPreviews {
   async offer(cameraId: string, sdp: string): Promise<PreviewReply> {
     const endpoint = this.endpoints.get(cameraId);
     if (!endpoint || this.closed) return { status: 404, error: 'Camera preview is disabled' };
-    const now = Date.now();
-    for (const [id, session] of this.sessions) if (session.expiresAt <= now) this.sessions.delete(id);
-    if (this.pending >= MAX_PENDING_OFFERS || this.sessions.size + this.pending >= MAX_PREVIEW_SESSIONS)
+    if (this.pending >= MAX_PENDING_OFFERS)
       return { status: 503, error: 'Camera preview capacity reached' };
     this.pending++;
     let response: Response | undefined;
     let resource: URL | undefined;
     try {
       response = await fetch(endpoint, {
-        method: 'POST', body: sdp, redirect: 'error', signal: AbortSignal.timeout(CAMERA_SDP_TIMEOUT_MS),
+        method: 'POST', body: sdp, redirect: 'error', signal: AbortSignal.timeout(CAMERA_WHEP_OFFER_TIMEOUT_MS),
         headers: { authorization: this.authorization, 'content-type': CAMERA_SDP_TYPE },
       });
       if (response.status !== 201) return { status: 503, error: 'Camera feed is unavailable' };
@@ -96,7 +92,11 @@ export class CrtCameraPreviews {
       const answer = await readAnswer(response);
       if (this.closed) throw new Error('Camera previews closed');
       const id = randomUUID();
-      this.sessions.set(id, { cameraId, upstream: resource, expiresAt: Date.now() + PREVIEW_SESSION_RETENTION_MS });
+      if (this.sessions.size >= MAX_PREVIEW_SESSIONS) {
+        const oldest = this.sessions.keys().next();
+        if (!oldest.done) this.sessions.delete(oldest.value);
+      }
+      this.sessions.set(id, { cameraId, upstream: resource });
       return { status: 201, answer, id };
     } catch {
       if (resource) void this.deleteUpstream(resource);
@@ -110,10 +110,8 @@ export class CrtCameraPreviews {
   async release(cameraId: string, id: string) {
     const session = this.sessions.get(id);
     if (!session || session.cameraId !== cameraId) return true;
-    const removed = await (session.deleting ??= this.deleteUpstream(session.upstream));
-    if (removed) this.sessions.delete(id);
-    else session.deleting = undefined;
-    return removed;
+    this.sessions.delete(id);
+    return this.deleteUpstream(session.upstream);
   }
 
   close() {

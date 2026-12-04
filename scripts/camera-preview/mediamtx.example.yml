@@ -26,6 +26,7 @@ authInternalUsers:
         path: "~^(phone|facecam)$"
 
 pathDefaults:
+  maxReaders: 12
   runOnDemandStartTimeout: 6s
   runOnDemandCloseAfter: 2s
 

@@ -272,6 +272,24 @@ test('opens and retires only the allowlisted camera WHEP session, even while OBS
   ]);
 });
 
+test('waits for a cold camera within the publisher startup window', async t => {
+  const { offer } = await fakeWhep(t, response => {
+    setTimeout(() => response.writeHead(201, {
+      'content-type': 'application/sdp', location: '/phone/whep/' + upstreamId,
+    }).end(answerSdp), 5500);
+  });
+  assert.equal((await offer()).status, 201);
+});
+
+test('camera preview recovers after browsers drop their session handles', async t => {
+  const { offer } = await fakeWhep(t, response => {
+    response.writeHead(201, {
+      'content-type': 'application/sdp', location: '/phone/whep/' + upstreamId,
+    }).end(answerSdp);
+  });
+  for (let i = 0; i < 66; ++i) assert.equal((await offer()).status, 201);
+});
+
 test('rejects out-of-scope WHEP locations, redirects and oversized answers', async t => {
   let inspect: (response: ServerResponse) => void = () => {};
   const { offer, requests } = await fakeWhep(t, response => inspect(response));
