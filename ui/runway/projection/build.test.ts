@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { columnName } from '../../../lib/performance/columns.js';
 import { SET_SONGS } from '../../../songs/routes.js';
 import { buildRunwayScore } from './build.js';
 
 test('hosted score preserves the browsing set and maps all registered Desk charts', async () => {
-  const score = await buildRunwayScore();
+  const alteredId = 'drunk-girls';
+  const altered = await readFile(new URL(`../../../songs/${alteredId}.musicxml`, import.meta.url), 'utf8') + '\n';
+  const score = await buildRunwayScore(id => id === alteredId ? Promise.resolve(altered)
+    : readFile(new URL(`../../../songs/${id}.musicxml`, import.meta.url), 'utf8'));
+  assert.equal(score.songs.find(song => song.live?.songId === alteredId)?.live?.chartVersion,
+    createHash('sha256').update(altered).digest('hex'));
   assert.deepEqual(score.songs.map(song => song.id), [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112]);
   const live = score.songs.flatMap(song => song.live ? [song.live.songId] : []);
   assert.deepEqual(live, SET_SONGS.map(song => song.id));

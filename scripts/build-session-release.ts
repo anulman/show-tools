@@ -10,6 +10,7 @@ import { parseArgs } from 'node:util';
 import { readSongCatalog } from './build-song-catalog.js';
 import { requireReleaseMain } from './require-release-main.js';
 import { SET_SONGS } from '../songs/routes.js';
+import { buildRunwayScore } from '../ui/runway/projection/build.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const required = Schema.NonEmptyString;
@@ -56,13 +57,13 @@ if (nativeBytes.length < 20 || nativeBytes.readUInt32BE(0) !== 0x7f454c46 || nat
 const nodeBytes = await readFile(join(runtime, 'bin/node'));
 if (sha256(nodeBytes) !== '94efd062ed066c1a0b332e18249859c905e920eeada5df55d24c99b919629a90') throw new Error('Expected the reviewed official Node22.23.4 Linux x64 executable');
 if (catalog.catalog.entries.map(entry => entry.id).sort().join(',') !== SET_SONGS.map(entry => entry.id).sort().join(',')) throw new Error('Release catalog must match the registered set songs');
-for (const entry of catalog.catalog.entries) {
-  if (sha256(await readFile(join(root, 'songs', entry.id + '.musicxml'))) !== entry.files['source.musicxml'])
-    throw new Error('Runway source differs from the installed song catalog for ' + entry.id);
-}
+const runway = await buildRunwayScore(async id => {
+  const bytes = catalog.files.get(`songs/${id}/source.musicxml`);
+  if (!bytes) throw new Error('Runway release catalog has no chart for ' + id);
+  return bytes.toString('utf8');
+});
 await mkdir(output);
-execFileSync(process.execPath, ['--import', 'tsx', 'ui/runway/projection/build.ts', runwayScore],
-  { cwd: root, stdio: 'inherit' });
+await writeFile(runwayScore, JSON.stringify(runway) + '\n');
 
 execFileSync('bash', ['lib/beat-tracker/scripts/build-manual-wasm.sh'], { cwd: root, stdio: 'inherit' });
 execFileSync(process.execPath, ['--import', 'tsx', 'scripts/build-ui.ts'], { cwd: root, stdio: 'inherit' });

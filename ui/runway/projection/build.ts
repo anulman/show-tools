@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -85,8 +84,7 @@ function bindingsFor(source: SongSource, mapping: ReturnType<typeof decodeSongMa
   return { rows, defaults, named, tuned, rotationCells, sections: {} };
 }
 
-async function canonicalChart(id: string) {
-  const xml = await readFile(new URL(`../../../songs/${id}.musicxml`, import.meta.url), 'utf8');
+async function canonicalChart(id: string, xml: string) {
   const { source, song, mapping: inputMapping } = await readMusicXmlSong(xml);
   const mapping = decodeSongMapping(inputMapping);
   if (!source || !source.range.startsWith('A1:') || song.id !== id || mapping.songId !== id
@@ -126,8 +124,12 @@ async function browseOnlyChart() {
   return { id: tab.id, title: tab.title, rows: tab.rows };
 }
 
-export async function buildRunwayScore() {
-  const canonical = await Promise.all(SET_SONGS.map(entry => canonicalChart(entry.id)));
+function repositorySong(id: string) {
+  return readFile(new URL(`../../../songs/${id}.musicxml`, import.meta.url), 'utf8');
+}
+
+export async function buildRunwayScore(readSong: (id: string) => Promise<string> = repositorySong) {
+  const canonical = await Promise.all(SET_SONGS.map(async entry => canonicalChart(entry.id, await readSong(entry.id))));
   const browse = await browseOnlyChart();
   const tabs = [...canonical.map(entry => entry.tab), browse];
   if (new Set(tabs.map(tab => tab.id)).size !== tabs.length) throw new Error('Duplicate Runway chart worksheet ID');
@@ -139,7 +141,7 @@ export async function buildRunwayScore() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [output, extra] = process.argv.slice(2);
-  if (!output || extra) throw new Error('Usage: node --import tsx ui/runway-study/projection/build.ts OUTPUT.json');
+  if (!output || extra) throw new Error('Usage: node --import tsx ui/runway/projection/build.ts OUTPUT.json');
   const contents = JSON.stringify(await buildRunwayScore()) + '\n';
   const temporary = `${output}.${randomUUID()}.tmp`;
   try {
