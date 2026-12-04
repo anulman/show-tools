@@ -5,7 +5,7 @@ import { backupVocalProfiles, initialVoiceEffects } from '../../lib/performance/
 import { dismissOnBackdrop } from './dialog.js';
 import { chartBarLabel, chartBarOrdinal } from '../../lib/performance/chart-position.js';
 import { enablePhoneMotion, TAMBOURINE_DEFAULTS } from './phone-motion.js';
-import { calibratePhoneShake } from './phone-calibration.js';
+import { calibratePhoneShake, readPhoneShakeCalibration, savePhoneShakeCalibration, type PhoneShakeCalibration } from './phone-calibration.js';
 import { chartMotionInstrument } from './chart-motion-instrument.js';
 import { readTambourineSettings } from './tambourine-tuning.js';
 import type { TambourineDirection } from './tambourine-direction.js';
@@ -812,6 +812,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     phoneMotionAbort?.abort();
     armPhoneMotionOnStart = undefined;
     document.getElementById('phone-motion-controls')?.remove();
+    const recovery = document.getElementById('phone-motion-recovery');
+    recovery?.replaceChildren();
     const currentChart = song?.chart;
     const sources = song?.compiled?.externalSamples?.filter(sample => sample.asset) ?? [];
     if (!sources.length) return;
@@ -857,10 +859,15 @@ export async function mountDesk(options: DeskMountOptions = {}) {
         button.textContent = inactiveLabel();
         button.setAttribute('aria-pressed', 'false');
         let control: AbortController | undefined;
-        async function enable(fromStart: boolean): Promise<boolean> {
-          if (control) { control.abort(); return false; }
+        let chartCalibration: PhoneShakeCalibration | undefined;
+        const resumeButton = !auditioning && recovery ? document.createElement('button') : undefined;
+        async function enable(fromStart: boolean, reconnect = false): Promise<boolean> {
           const running = isRunning();
           if (switching || !fromStart && (starting || !running && !auditioning)) return false;
+          if (control) {
+            control.abort();
+            if (!reconnect) return false;
+          }
           if (auditioning && remote && !audio) throw new Error('Switch hardware audio to Live to audition Tambourine.');
           phoneMotionAbort?.abort();
           const diagnostics = auditioning ? trace : undefined;
@@ -879,7 +886,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           }
           const calibration = status && calibratePhoneShake(readTuning(), readDirection(), cancel.signal,
             prompt => { status.textContent = prompt; }, saved?.savedTuning);
-          let calibrated: Awaited<ReturnType<NonNullable<typeof calibration>['wait']>>;
+          let calibrated = fromStart || auditioning ? undefined
+            : chartCalibration ?? readPhoneShakeCalibration(motionSource, readTuning());
           const session = crypto.randomUUID();
           const current = () => !cancel.signal.aborted && generation === songGeneration && !switching
             && (runGeneration === undefined ? !starting && isRunning() === running : runGeneration === transportGeneration);
@@ -892,6 +900,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           button.disabled = true;
           button.dataset.motion = 'pending';
           button.textContent = auditioning ? `Opening ${auditionLabel()} audition…` : 'Enabling shake…';
+          if (resumeButton) resumeButton.disabled = true;
           cancel.signal.addEventListener('abort', () => {
             control = undefined;
             if (phoneMotionAbort === cancel) phoneMotionAbort = undefined;
@@ -901,6 +910,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             button.textContent = inactiveLabel();
             button.setAttribute('aria-pressed', 'false');
             button.disabled = false;
+            if (resumeButton) resumeButton.disabled = false;
             if (auditioning) accent?.setAuditionActive(false);
             diagnostics?.note('Audition stopped');
             if (auditioning) queuePhoneAudition(async () => {
@@ -986,6 +996,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
               });
             }
             if (!current()) { cancel.abort(); return false; }
+            if (fromStart && calibrated) {
+              chartCalibration = calibrated;
+              savePhoneShakeCalibration(motionSource, calibrated);
+            }
             ready = true;
             if (auditioning) accent?.setAuditionActive(true);
             diagnostics?.note('Audition ready');
@@ -993,6 +1007,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             button.textContent = auditioning ? `End ${auditionLabel()} audition` : `Disable shake · ${name}`;
             button.setAttribute('aria-pressed', 'true');
             button.disabled = false;
+            if (resumeButton) resumeButton.disabled = false;
             return true;
           } catch (error) {
             if (cancel.signal.aborted && error instanceof DOMException && error.name === 'AbortError') return false;
@@ -1004,6 +1019,14 @@ export async function mountDesk(options: DeskMountOptions = {}) {
         if (!auditioning && (tambourine || instrument)) armPhoneMotionOnStart ??= () => enable(true);
         if (auditioning) openAudition = () => enable(false);
         button.addEventListener('click', () => { void act(() => enable(false)); });
+        if (resumeButton) {
+          resumeButton.type = 'button';
+          resumeButton.className = 'primary';
+          resumeButton.textContent = 'Resume shake';
+          resumeButton.setAttribute('aria-label', `Resume shake · ${name}`);
+          resumeButton.addEventListener('click', () => { void act(() => enable(false, true)); });
+          recovery?.append(resumeButton);
+        }
         group.append(button);
         return button;
       };
@@ -1193,9 +1216,12 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   function renderSongVoices(observed: DisplayState | undefined, effectsLocked: boolean) {
     const preview = observed ? remoteDesk?.auditionProfile() : undefined;
     const motionControls = document.getElementById('phone-motion-controls');
+    const recovery = document.getElementById('phone-motion-recovery');
+    const canShake = Boolean(observed) && isRunning();
+    recovery?.toggleAttribute('hidden', !canShake || !recovery.childElementCount);
     motionControls?.toggleAttribute('hidden', !observed);
     motionControls?.querySelectorAll<HTMLButtonElement>('[data-motion-mode="chart"]').forEach(button => {
-      button.hidden = !isRunning();
+      button.hidden = !canShake;
     });
     for (const { button, profile } of auditionButtons) {
       button.hidden = preview === undefined;

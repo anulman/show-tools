@@ -1,10 +1,45 @@
 import type { MotionReading, TambourineTrace, TambourineTuning } from './phone-motion.js';
-import { captureDownstrokeAxis, type TambourineDirection } from './tambourine-direction.js';
+import { captureDownstrokeAxis, normalizeDownstrokeAxis, type TambourineDirection } from './tambourine-direction.js';
 import { fitWristAccent } from './wrist-accent.js';
 
 const stillMs = 120;
 const freshReadingMs = 120;
 const timeoutMs = 10000;
+
+export interface PhoneShakeCalibration {
+  readonly tuning: TambourineTuning;
+  readonly direction: TambourineDirection | undefined;
+  readonly wristAccent?: number;
+}
+
+const calibrationKey = (instrument: string) => `show-tools.phone-shake-calibration.v1/${instrument}`;
+
+export function readPhoneShakeCalibration(
+  instrument: string, tuning: TambourineTuning, storage?: Pick<Storage, 'getItem'>,
+): PhoneShakeCalibration | undefined {
+  try {
+    const saved: unknown = JSON.parse((storage ?? localStorage).getItem(calibrationKey(instrument)) ?? 'null');
+    if (typeof saved !== 'object' || saved === null || !('shake' in saved) || !('hardShake' in saved)) return;
+    const { shake, hardShake } = saved;
+    if (typeof shake !== 'number' || !Number.isFinite(shake) || shake < 4 || shake > 20
+      || typeof hardShake !== 'number' || !Number.isFinite(hardShake) || hardShake < shake + 1 || hardShake > 40) return;
+    const rawDirection = 'direction' in saved ? saved.direction : undefined;
+    const direction = rawDirection === 'gravity' ? rawDirection : normalizeDownstrokeAxis(rawDirection);
+    if (rawDirection !== undefined && direction === undefined) return;
+    const wristAccent = 'wristAccent' in saved ? saved.wristAccent : undefined;
+    if (wristAccent !== undefined && !(typeof wristAccent === 'number' && wristAccent >= .35 && wristAccent <= 3)) return;
+    return { tuning: { ...tuning, shake, hardShake }, direction, wristAccent };
+  } catch { /* Motion remains available when browser storage is blocked or invalid. */ }
+}
+
+export function savePhoneShakeCalibration(
+  instrument: string, calibration: PhoneShakeCalibration, storage?: Pick<Storage, 'setItem'>,
+) {
+  const { tuning: { shake, hardShake }, direction, wristAccent } = calibration;
+  try {
+    (storage ?? localStorage).setItem(calibrationKey(instrument), JSON.stringify({ shake, hardShake, direction, wristAccent }));
+  } catch { /* Use the fitted calibration for the rest of this page. */ }
+}
 
 export function calibratePhoneShake(
   tuning: TambourineTuning, direction: TambourineDirection | undefined, signal: AbortSignal,
@@ -12,7 +47,7 @@ export function calibratePhoneShake(
 ) {
   let accept: ((reading: MotionReading) => void) | undefined;
   let observe: ((entry: TambourineTrace) => void) | undefined;
-  const wait = () => new Promise<{ tuning: TambourineTuning; direction: TambourineDirection | undefined; wristAccent?: number } | undefined>((resolve, reject) => {
+  const wait = () => new Promise<PhoneShakeCalibration | undefined>((resolve, reject) => {
     if (signal.aborted) { resolve(undefined); return; }
     const captureAxis = Array.isArray(direction) ? captureDownstrokeAxis() : undefined;
     let calibratedDirection = direction;

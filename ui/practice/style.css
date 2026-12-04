@@ -154,6 +154,9 @@
 .pad-shell[data-sample-status=standby] .pad:disabled,.voice-effects .fx-title:disabled{opacity:1}
 .pad-shell[data-sample-status=standby] kbd{visibility:hidden}
 
+#phone-motion-recovery { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+#phone-motion-recovery button { flex: 1; }
+
 #phone-motion-controls {
   display: flex;
   align-items: center;

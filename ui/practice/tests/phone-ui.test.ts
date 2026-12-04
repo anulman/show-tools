@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { sourceForVM } from '../../../scripts/source-for-vm.js';
 import { enablePhoneMotion, TAMBOURINE_DEFAULTS, type MotionReading, type MotionSurface } from '../phone-motion.js';
-import { calibratePhoneShake } from '../phone-calibration.js';
+import { calibratePhoneShake, readPhoneShakeCalibration, savePhoneShakeCalibration, type PhoneShakeCalibration } from '../phone-calibration.js';
 import { normalizeTambourineTuning } from '../tambourine-tuning.js';
 import { chartBarLabel } from '../../../lib/performance/chart-position.js';
 import type { PracticeEvent } from '../../../lib/performance/model.js';
@@ -47,7 +47,7 @@ test('actual shake UI enables input without audio startup and sends scoped typed
   const surface: MotionSurface = { secure: true, available: true, async permission() { return 'granted'; },
     listen(receive) { listener = receive; return () => { removed++; listener = undefined; }; }, hide() { return () => {}; } };
   const commands: unknown[] = [], errors: unknown[] = [];
-  const context = { chartMotionInstrument, createWristAccent, TAMBOURINE_DEFAULTS, createTambourineTrace, readTambourineSettings: () => ({ tuning: TAMBOURINE_DEFAULTS, savedTuning: false, mode: 'all' }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
+  const context = { chartMotionInstrument, createWristAccent, readPhoneShakeCalibration, TAMBOURINE_DEFAULTS, createTambourineTrace, readTambourineSettings: () => ({ tuning: TAMBOURINE_DEFAULTS, savedTuning: false, mode: 'all' }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
     phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
     document: { getElementById: () => null, createElement: () => new Node() },
     elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
@@ -84,11 +84,19 @@ for (const song of [christmas, tribulations]) {
     let grant: (result: string) => void = () => assert.fail('Start did not request motion');
     let listener: ((reading: MotionReading) => void) | undefined;
     let readingTuning: (() => unknown) | undefined;
+    let readAccent: (() => number) | undefined;
+    let hide: (() => void) | undefined;
+    let resume = Promise.resolve();
+    const recovery = new Node();
+    const stored = new Map<string, string>();
+    const storage = { getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => { stored.set(key, value); } };
     const readListener = () => listener;
     const savedTuning = { ...TAMBOURINE_DEFAULTS, shake: 11, hitsEnabled: true };
     const surface: MotionSurface = { secure: true, available: true,
       permission() { events.push('permission'); return new Promise(resolve => { grant = resolve; }); },
-      listen(receive) { listener = receive; return () => { listener = undefined; }; }, hide() { return () => {}; } };
+      listen(receive) { listener = receive; return () => { listener = undefined; }; },
+      hide(receive) { hide = receive; return () => { hide = undefined; }; } };
     let currentRun = 'before-permission';
     const audio = {
       snapshot: () => ({ runId: currentRun }),
@@ -104,15 +112,19 @@ for (const song of [christmas, tribulations]) {
       chartBarOrdinal: () => 10, playableBars: () => 200,
       phoneMotionAbort: undefined, phoneMotionStartAbort: undefined, armPhoneMotionOnStart: undefined,
       chartMotionInstrument, chartBarLabel, createWristAccent, createTambourineTrace, calibratePhoneShake, TAMBOURINE_DEFAULTS,
+      readPhoneShakeCalibration: (instrument: string) => readPhoneShakeCalibration(instrument, savedTuning, storage),
+      savePhoneShakeCalibration: (instrument: string, calibration: PhoneShakeCalibration) => savePhoneShakeCalibration(instrument, calibration, storage),
       readTambourineSettings: () => ({ tuning: savedTuning, savedTuning: true, mode: 'all' }),
       transport: { before() {} },
       window: { matchMedia: () => ({ matches: true }) },
-      document: { getElementById: () => null, createElement: () => new Node() },
+      document: { getElementById: (id: string) => id === 'phone-motion-recovery' ? recovery : null, createElement: () => new Node() },
       crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
+      act(action: () => Promise<void>) { resume = action(); return resume; },
       elements: { bpm: { value: '120' }, 'start-section': { value: '1' }, 'end-bar': { value: '10' },
         'count-in': { value: '1' }, loop: { checked: false }, 'live-voices': { insertAdjacentElement() {} } },
       enablePhoneMotion: (options: Parameters<typeof enablePhoneMotion>[0]) => {
         readingTuning = options.tambourineTuning;
+        readAccent = options.wristAccentThreshold;
         return enablePhoneMotion({ ...options, surface });
       },
     };
@@ -138,8 +150,54 @@ for (const song of [christmas, tribulations]) {
     await started;
     assert.deepEqual(events, ['permission', 'permission', 'count-in']);
     assert.equal(readingTuning?.(), savedTuning, 'the fallback keeps the saved audition settings after calibration');
-    sendWrist(shake, next, [...still, ...accent, ...lift, ...light, ...lift]);
+    next = sendWrist(shake, next, [...still, ...accent, ...lift, ...light, ...lift]);
     assert.deepEqual(events.slice(3), ['external/1', 'external/2', 'external/0', 'external/2']);
+    const fittedAccent = readAccent?.();
+    assert.notEqual(fittedAccent, undefined);
+    assert.notEqual(fittedAccent, .8, 'the performed calibration differs from the audition fallback');
+    const [resumeButton] = recovery.children;
+    assert.equal(resumeButton.textContent, 'Resume shake');
+
+    const interrupt = hide;
+    assert(interrupt);
+    interrupt();
+    assert.equal(readListener(), undefined);
+    for (const scenario of ['after backgrounding', 'with a stale listener']) {
+      const retired = readListener() ?? shake;
+      resumeButton.events.get('click')?.();
+      assert.equal(resumeButton.disabled, true);
+      assert.equal(readListener(), undefined, scenario);
+      assert.equal(events.at(-1), 'permission', 'motion permission is requested in the click');
+      grant('granted');
+      await resume;
+      assert.equal(resumeButton.disabled, false);
+      assert.equal(events.at(-1), 'permission', 'resuming requires no calibration stroke or count-in');
+      assert.equal(readAccent?.(), fittedAccent);
+      assert.equal(readingTuning?.(), savedTuning);
+      const fresh = readListener();
+      assert(fresh);
+      assert.notEqual(fresh, retired);
+      const from = events.length;
+      next = sendWrist(retired, next, [...still, ...accent]);
+      assert.equal(events.length, from);
+      next = sendWrist(fresh, next, [...still, ...accent, ...lift, ...light, ...lift]);
+      assert.deepEqual(events.slice(from), ['external/1', 'external/2', 'external/0', 'external/2']);
+    }
+    vm.runInContext('mountPhoneMotion()', context);
+    assert.equal(readListener(), undefined, 'remount discards the previous listener and its in-memory calibration');
+    const [freshButton] = recovery.children;
+    assert.notEqual(freshButton, resumeButton);
+    freshButton.events.get('click')?.();
+    grant('granted');
+    await resume;
+    assert.equal(readAccent?.(), fittedAccent, 'a fresh mount restores the fitted accent from browser storage');
+    assert.deepEqual(readingTuning?.(), savedTuning);
+    const restored = readListener();
+    assert(restored);
+    const from = events.length;
+    sendWrist(restored, next, [...still, ...accent, ...lift, ...light, ...lift]);
+    assert.deepEqual(events.slice(from), ['external/1', 'external/2', 'external/0', 'external/2']);
+    assert.equal(events.filter(event => event === 'count-in').length, 1);
     vm.runInContext('phoneMotionAbort.abort()', context);
     assert.equal(listener, undefined);
   });
@@ -290,6 +348,23 @@ test('actual source rows display Spit as its independent prepared voice rather t
   const spit = mounted.find(part => part.profile === 5); assert.equal(spit?.id, 'spit'); assert.equal(spit?.name, 'Spit Synth');
   const row = live.children.find(node => node.dataset.voice === 'spit'); assert(row);
   assert.equal(row.children[0].title, 'Prepared sampled voice'); assert.equal(context.rotationControls.length, 0);
+});
+
+test('saved phone calibration preserves fractional thresholds and stays scoped to the instrument', () => {
+  const entries = new Map<string, string>();
+  const storage = { getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); } };
+  const fitted: PhoneShakeCalibration = { tuning: { ...TAMBOURINE_DEFAULTS, shake: 5.862, hardShake: 13.126 },
+    direction: [0, 0, 1], wristAccent: 1.41 };
+  savePhoneShakeCalibration('tambourine', fitted, storage);
+  assert.deepEqual(readPhoneShakeCalibration('tambourine', TAMBOURINE_DEFAULTS, storage), fitted);
+  assert.equal(readPhoneShakeCalibration('sleigh-bells', TAMBOURINE_DEFAULTS, storage), undefined);
+  const [key] = entries.keys();
+  entries.set(key, '{"shake":5,"hardShake":9,"direction":[0,0,0]}');
+  assert.equal(readPhoneShakeCalibration('tambourine', TAMBOURINE_DEFAULTS, storage), undefined);
+  assert.equal(readPhoneShakeCalibration('tambourine', TAMBOURINE_DEFAULTS, {
+    getItem() { throw new Error('Storage denied'); },
+  }), undefined);
 });
 
 test('saved tambourine settings recover from damaged data and keep the shake layers ordered', () => {
