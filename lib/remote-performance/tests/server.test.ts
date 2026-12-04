@@ -198,6 +198,48 @@ test('profile server starts off without native executable and SSE bootstraps the
   }
 });
 
+test('Runway serves one public page and requires authentication for its score', async () => {
+  const { directory, profile, headers } = await fixture();
+  await mkdir(join(profile.staticRoot, 'runway'));
+  await writeFile(join(profile.staticRoot, 'runway/index.html'), '<title>Runway</title>');
+  const score = '{"songs":[{"id":101}]}';
+  await writeFile(join(profile.staticRoot, '../runway-score.json'), score);
+  const app = await serveProfile(profile);
+  try {
+    const response = await fetch(profile.origin + '/runway', { redirect: 'manual' });
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get('location'), '/runway/');
+    const page = await fetch(profile.origin + '/runway/');
+    assert.equal(page.status, 200);
+    assert.equal(await page.text(), '<title>Runway</title>');
+    for (const route of ['/runway/mobile/', '/runway-score.json']) {
+      assert.equal((await fetch(profile.origin + route)).status, 404);
+    }
+    assert.equal((await fetch(profile.origin + '/api/runway/score')).status, 401);
+    const chart = await fetch(profile.origin + '/api/runway/score', { headers });
+    assert.equal(chart.status, 200);
+    assert.equal(chart.headers.get('cache-control'), 'no-store');
+    assert.equal(await chart.text(), score);
+    for (const runway of [false, true]) {
+      const bootstrap = decodeDeskBootstrap(await (await fetch(profile.origin + '/api/session', { headers })).json());
+      const target = profile.origin + '/api/events' + (runway ? '?runway=1' : '');
+      const events = await fetch(target, { headers: { ...headers, 'x-session-id': bootstrap.sessionId } });
+      const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader();
+      try {
+        let frame = '';
+        while (!frame.includes('\n\n')) frame += (await reader.read()).value;
+        const publication = JSON.parse(frame.slice(6));
+        assert.equal(decodeDeskPublication(publication).type, 'desk');
+        if (runway) assert.match(publication.chartVersion, /^[a-f0-9]{64}$/);
+        else assert.equal(publication.chartVersion, undefined);
+      } finally { await reader.cancel(); }
+    }
+  } finally {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('killing the foreground server also releases its real owned fake native host', async () => {
   const { directory, profile, headers } = await fixture();
   await mkdir(join(directory, 'provenance'));
