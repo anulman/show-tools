@@ -191,7 +191,7 @@ const previewSettings = (baseUrl: string) => ({
   cameras: [{ ...allowlist[0], previewPath: 'phone' }, { ...allowlist[1], previewPath: 'facecam' }, allowlist[2]],
 });
 
-async function fakeWhep(t: TestContext, post: (response: ServerResponse) => void | Promise<void>) {
+async function fakeWhep(t: TestContext, post: (response: ServerResponse) => unknown) {
   const requests: { method: string | undefined; path: string | undefined; authorization: string | undefined; body: string }[] = [];
   const upstream = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
