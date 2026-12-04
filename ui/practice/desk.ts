@@ -1607,6 +1607,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
         description: 'Chart-compiled performance. Source cells and native instructions are available below.',
       } : await loadSong(id));
       if (generation !== songGeneration) return;
+      if (song?.id !== loaded.id) elements['count-in'].value = loaded.id === 'i-can-change' ? '2' : '1';
       song = loaded;
       chart = loaded.chart;
       if (!remoteSong) state = { phase: 'idle', bar: null, beat: 1, selectedChannel: 'R1', recording: null, microphone: false,
