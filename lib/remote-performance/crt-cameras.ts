@@ -1,5 +1,6 @@
 import { Schema } from 'effect';
 import type { CrtCameraId, CrtCameraProfile, OfflineCrtCameras, ReadyCrtCameras } from './crt-camera-schema.js';
+import type { CrtCameraPreviews } from './crt-camera-previews.js';
 import { ObsCrtConnection, ObsCrtError, obsSceneUuid, type ObsCrtRequest } from './obs-crt-connection.js';
 
 const collection = Schema.decodeUnknownSync(Schema.Struct({ currentSceneCollectionName: Schema.String }));
@@ -40,8 +41,10 @@ export class CrtCameras {
   private reading: Promise<ReadyCrtCameras | OfflineCrtCameras> | undefined;
   private pendingCuts = 0;
 
-  constructor(private readonly profile: CrtCameraProfile, private readonly password: string | undefined) {
-    this.offline = { kind: 'offline', cameras: profile.cameras.map(({ id, label }) => ({ id, label })) };
+  constructor(private readonly profile: CrtCameraProfile, private readonly password: string | undefined,
+    readonly previews?: CrtCameraPreviews) {
+    this.offline = { kind: 'offline', cameras: profile.cameras.map(({ id, label }) =>
+      previews?.enabled(id) ? { id, label, previewEnabled: true } : { id, label }) };
   }
 
   snapshot() {
@@ -64,6 +67,7 @@ export class CrtCameras {
   close() {
     this.closed = true;
     this.connection?.close();
+    this.previews?.close();
   }
 
   private enqueue(selected: CrtCameraId | undefined): Promise<CameraCut> {

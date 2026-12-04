@@ -17,6 +17,7 @@ import { InputBindingsSchema, decodeInputBindings, decodeInputAttach, type Input
 import { decodeRecordingId } from './recording-archive-schema.js';
 import { decodeCrtCameraSelection } from './crt-camera-schema.js';
 import type { CrtCameras } from './crt-cameras.js';
+import { CAMERA_PREVIEW_PATH, CAMERA_SDP_TIMEOUT_MS, CAMERA_SDP_TYPE, MAX_CAMERA_SDP_BYTES, cameraPreviewRoute, decodeCameraSdp, isCameraSdpType } from './crt-camera-previews.js';
 
 async function sendDemo(request: IncomingMessage, response: ServerResponse, demo: { file: import('node:fs/promises').FileHandle; bytes: number }) {
   response.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': demo.bytes, 'Cache-Control': 'no-store',
@@ -280,6 +281,21 @@ async function readBody(request: IncomingMessage, limit = MAX_BODY): Promise<unk
 	return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+async function readCameraOffer(request: IncomingMessage) {
+  if (Number(request.headers['content-length']) > MAX_CAMERA_SDP_BYTES) throw new BodyTooLarge();
+  const chunks: Buffer[] = [];
+  let length = 0;
+  const timer = setTimeout(() => request.destroy(), CAMERA_SDP_TIMEOUT_MS).unref();
+  try {
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+      length += chunk.length;
+      if (length > MAX_CAMERA_SDP_BYTES) throw new BodyTooLarge();
+      chunks.push(chunk);
+    }
+    return decodeCameraSdp(Buffer.concat(chunks));
+  } finally { clearTimeout(timer); }
+}
+
 const contentTypes: Record<string, string> = {
 	'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
 	'.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -456,6 +472,40 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
         }
         response.setHeader('allow', 'GET, POST');
         return json(response, 405, { error: 'Method not allowed' });
+      }
+      if (path.startsWith(CAMERA_PREVIEW_PATH)) {
+        if (request.headers.origin !== config.origin) return json(response, 403, { error: 'Origin required' });
+        const route = request.url === path && cameraPreviewRoute.exec(path);
+        const previews = config.crtCameras?.previews;
+        if (!route || !previews?.enabled(route[1])) return json(response, 404, { error: 'Camera preview is disabled' });
+        const [, cameraId, previewId] = route;
+        if (request.method === 'DELETE' && previewId) {
+          if (!await previews.release(cameraId, previewId)) return json(response, 502, { error: 'Camera preview cleanup failed' });
+          return response.writeHead(204, { 'cache-control': 'no-store' }).end();
+        }
+        if (request.method !== 'POST' || previewId) {
+          response.setHeader('allow', previewId ? 'DELETE' : 'POST');
+          return json(response, 405, { error: 'Method not allowed' });
+        }
+        if (!isCameraSdpType(request.headers['content-type'])) return json(response, 415, { error: 'Expected application/sdp' });
+        let offer: string;
+        try { offer = await readCameraOffer(request); }
+        catch (error) {
+          if (response.destroyed) return;
+          if (error instanceof BodyTooLarge) {
+            response.setHeader('connection', 'close');
+            return json(response, 413, { error: 'Camera offer is too large' });
+          }
+          return json(response, 400, { error: 'Invalid camera offer' });
+        }
+        const result = await previews.offer(cameraId, offer);
+        if (result.status !== 201) return json(response, result.status, { error: result.error });
+        if (response.destroyed) return void previews.release(cameraId, result.id);
+        response.once('close', () => { if (!response.writableFinished) void previews.release(cameraId, result.id); });
+        return response.writeHead(201, {
+          'content-type': CAMERA_SDP_TYPE, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+          location: `${path}/${result.id}`,
+        }).end(result.answer);
       }
 			if (request.method === 'GET' && path === '/api/session') {
 				const snapshot = controller.snapshot();

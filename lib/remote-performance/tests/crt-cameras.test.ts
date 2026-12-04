@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer, type ServerResponse } from 'node:http';
 import { setTimeout } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { NodeWS } from '@effect/platform-node/NodeSocket';
 import { Schema } from 'effect';
 import { CrtCameraProfileSchema, decodeCrtCameraSnapshot } from '../crt-camera-schema.js';
 import { CrtCameras } from '../crt-cameras.js';
+import { CrtCameraPreviews, MAX_CAMERA_SDP_BYTES } from '../crt-camera-previews.js';
 import { createGateway } from '../gateway.js';
 import { decodeDeskBootstrap } from '../session-schema.js';
 import { deskFixture } from './session-fixture.js';
@@ -178,6 +180,120 @@ async function desk(t: TestContext, crtCameras?: CrtCameras, controller = deskFi
     select: (cameraId: string) => send(cameraPath, { method: 'POST', body: JSON.stringify({ cameraId }) }),
   };
 }
+
+const previewPath = cameraPath + '/preview/';
+const offerSdp = 'v=0\r\ns=Video offer\r\na=recvonly\r\n';
+const answerSdp = 'v=0\r\ns=Video answer\r\na=sendonly\r\n';
+const upstreamId = '71de43d8-89e4-4c50-aacc-2b43aecb537a';
+const previewSettings = (baseUrl: string) => ({
+  ...settings, url: 'ws://127.0.0.1:9998',
+  preview: { baseUrl, credentials: { username: 'desk-preview', passwordFile: '/private/whep-secret' } },
+  cameras: [{ ...allowlist[0], previewPath: 'phone' }, { ...allowlist[1], previewPath: 'facecam' }, allowlist[2]],
+});
+
+async function fakeWhep(t: TestContext, post: (response: ServerResponse) => void) {
+  const requests: { method: string | undefined; path: string | undefined; authorization: string | undefined; body: string }[] = [];
+  const upstream = createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    requests.push({ method: request.method, path: request.url, authorization: request.headers.authorization, body: Buffer.concat(chunks).toString() });
+    if (request.method === 'POST') post(response);
+    else response.writeHead(200).end();
+  });
+  t.after(async () => {
+    upstream.closeAllConnections();
+    await new Promise<void>(resolve => upstream.close(() => resolve()));
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const address = upstream.address();
+  assert(address && typeof address !== 'string');
+  const baseUrl = 'http://127.0.0.1:' + address.port;
+  const profile = readProfile(previewSettings(baseUrl));
+  const previews = new CrtCameraPreviews(profile, password);
+  const api = await desk(t, new CrtCameras(profile, undefined, previews));
+  const sdpHeaders = { ...headers, 'content-type': 'application/sdp' };
+  const offer = (id = 'wide', options?: RequestInit) => api.send(previewPath + id, {
+    method: 'POST', headers: sdpHeaders, body: offerSdp, ...options,
+  });
+  return { api, offer, requests, sdpHeaders };
+}
+
+test('preview profiles name distinct paths and one HTTP origin with private Basic credentials', () => {
+  const valid = previewSettings('http://127.0.0.1:8889');
+  assert.equal(readProfile(valid).preview?.baseUrl, valid.preview.baseUrl);
+  for (const baseUrl of ['http://user:secret@localhost', 'https://localhost?token=hidden', 'https://localhost/extra', 'ftp://localhost']) {
+    assert.throws(() => readProfile({ ...valid, preview: { ...valid.preview, baseUrl } }));
+  }
+  for (const path of ['../phone', '/phone', 'phone?track=1', 'phone/%2e%2e', 'facecam']) {
+    assert.throws(() => readProfile({ ...valid, cameras: [{ ...allowlist[0], previewPath: path }, ...valid.cameras.slice(1)] }));
+  }
+  assert.throws(() => readProfile({ ...valid, preview: undefined }));
+  assert.throws(() => readProfile({ ...valid, cameras: allowlist }));
+  assert.throws(() => readProfile({ ...valid, preview: { baseUrl: valid.preview.baseUrl } }));
+});
+
+test('opens and retires only the allowlisted camera WHEP session, even while OBS is offline', async t => {
+  const { api, offer, requests, sdpHeaders } = await fakeWhep(t, response => response.writeHead(201, {
+    'content-type': 'application/sdp', location: '/phone/whep/' + upstreamId, link: '<turn:unused.example>; rel="ice-server"',
+  }).end(answerSdp));
+  assert.deepEqual(await api.read(), { kind: 'offline', cameras: [
+    { ...cameras[0], previewEnabled: true }, { ...cameras[1], previewEnabled: true }, cameras[2],
+  ] });
+  assert.equal((await offer(undefined, { headers: { ...sdpHeaders, authorization: '' } })).status, 401);
+  assert.equal((await offer(undefined, { headers: { ...sdpHeaders, origin: '' } })).status, 403);
+  assert.equal((await offer(undefined, { headers: { ...sdpHeaders, origin: 'https://elsewhere.example' } })).status, 403);
+  assert.equal((await offer(undefined, { headers })).status, 415);
+  assert.equal((await offer(undefined, { body: 'not SDP' })).status, 400);
+  assert.equal((await offer(undefined, { body: offerSdp + 'x'.repeat(MAX_CAMERA_SDP_BYTES) })).status, 413);
+  assert.equal((await offer('wide?path=/different')).status, 404);
+  assert.equal((await offer('side')).status, 404);
+  assert.equal((await offer('unknown')).status, 404);
+  assert.equal(requests.length, 0);
+
+  const reply = await offer();
+  const location = reply.headers.get('location');
+  assert.equal(reply.status, 201);
+  assert.equal(reply.headers.get('content-type'), 'application/sdp');
+  assert.equal(reply.headers.get('cache-control'), 'no-store');
+  assert.equal(reply.headers.get('link'), null);
+  assert.equal(await reply.text(), answerSdp);
+  assert(location !== null && location.startsWith(previewPath + 'wide/'));
+  assert(!location.includes(upstreamId));
+  assert.equal((await api.send(location, { method: 'PATCH' })).status, 405);
+  assert.equal((await api.send(location, { method: 'DELETE', headers: { ...headers, origin: '' } })).status, 403);
+  assert.equal((await api.send(location.replace('/wide/', '/close/'), { method: 'DELETE' })).status, 204);
+  assert.deepEqual(requests.map(entry => entry.path), ['/phone/whep']);
+  assert.equal((await api.send(location, { method: 'DELETE' })).status, 204);
+  assert.equal((await api.send(location, { method: 'DELETE' })).status, 204);
+  assert.deepEqual(requests, [
+    { method: 'POST', path: '/phone/whep', authorization: 'Basic ' + Buffer.from('desk-preview:' + password).toString('base64'), body: offerSdp },
+    { method: 'DELETE', path: '/phone/whep/' + upstreamId, authorization: 'Basic ' + Buffer.from('desk-preview:' + password).toString('base64'), body: '' },
+  ]);
+});
+
+test('rejects out-of-scope WHEP locations, redirects and oversized answers', async t => {
+  let inspect: (response: ServerResponse) => void = () => {};
+  const { offer, requests } = await fakeWhep(t, response => inspect(response));
+  for (const location of ['/facecam/whep/' + upstreamId, '/phone/whep/' + upstreamId + '?next=/other', 'http://127.0.0.1:1/phone/whep/' + upstreamId]) {
+    inspect = response => response.writeHead(201, { 'content-type': 'application/sdp', location }).end(answerSdp);
+    const rejected = await offer();
+    assert.equal(rejected.status, 502);
+    assert.equal(rejected.headers.get('location'), null);
+  }
+  inspect = response => response.writeHead(307, { location: '/facecam/whep' }).end();
+  assert.equal((await offer()).status, 502);
+  assert.deepEqual(requests.map(entry => entry.path), Array<string>(4).fill('/phone/whep'));
+
+  inspect = response => {
+    response.writeHead(201, { 'content-type': 'application/sdp', location: '/phone/whep/' + upstreamId });
+    response.write(answerSdp);
+    response.end('x'.repeat(MAX_CAMERA_SDP_BYTES));
+  };
+  assert.equal((await offer()).status, 502);
+  await t.waitFor(() => assert.equal(requests.at(-1)?.method, 'DELETE'));
+  assert.equal(requests.at(-1)?.path, '/phone/whep/' + upstreamId);
+});
 
 test('only authenticated Desk clients can read or submit a same-origin camera selection', async t => {
   const disabled = await desk(t);
