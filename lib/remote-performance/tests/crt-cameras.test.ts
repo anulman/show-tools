@@ -191,13 +191,13 @@ const previewSettings = (baseUrl: string) => ({
   cameras: [{ ...allowlist[0], previewPath: 'phone' }, { ...allowlist[1], previewPath: 'facecam' }, allowlist[2]],
 });
 
-async function fakeWhep(t: TestContext, post: (response: ServerResponse) => void) {
+async function fakeWhep(t: TestContext, post: (response: ServerResponse) => void | Promise<void>) {
   const requests: { method: string | undefined; path: string | undefined; authorization: string | undefined; body: string }[] = [];
   const upstream = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
     requests.push({ method: request.method, path: request.url, authorization: request.headers.authorization, body: Buffer.concat(chunks).toString() });
-    if (request.method === 'POST') post(response);
+    if (request.method === 'POST') await post(response);
     else response.writeHead(200).end();
   });
   t.after(async () => {
@@ -273,10 +273,11 @@ test('opens and retires only the allowlisted camera WHEP session, even while OBS
 });
 
 test('waits for a cold camera within the publisher startup window', async t => {
-  const { offer } = await fakeWhep(t, response => {
-    setTimeout(() => response.writeHead(201, {
+  const { offer } = await fakeWhep(t, async response => {
+    await setTimeout(5500);
+    response.writeHead(201, {
       'content-type': 'application/sdp', location: '/phone/whep/' + upstreamId,
-    }).end(answerSdp), 5500);
+    }).end(answerSdp);
   });
   assert.equal((await offer()).status, 201);
 });
