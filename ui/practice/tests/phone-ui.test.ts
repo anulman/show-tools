@@ -389,7 +389,7 @@ test('the approved wrist accent is restored on a fresh mount', async () => {
     localStorage: { getItem: (key: string) => stored.get(key), setItem: (key: string, value: string) => stored.set(key, value) },
     setTimeout, clearTimeout,
   });
-  vm.runInContext(source.replaceAll('export function ', 'function '), context);
+  vm.runInContext(source.replaceAll('export function ', 'function ').replaceAll('export const ', 'const '), context);
   const calibration = vm.runInContext('createWristAccent()', context);
   assert.equal(calibration.accentThreshold(), .8);
   calibration.setAuditionActive(true);

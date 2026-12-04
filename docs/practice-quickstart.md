@@ -185,9 +185,9 @@ To replace the whole layout with a JSON array of assignments, run `practice bind
 
 ## Switch the CRT camera from the Desk
 
-Use **CRT cameras** in Hardware mode. The camera pads are at the top on a phone and below the main controls on desktop. Press **1**, **2**, or **3** to cut to the camera with that number on its pad. Shortcuts work while the Hardware Desk has focus and no dialog or text field is active. The selected pad follows OBS. If a cut cannot be confirmed, check the connection message before pressing again.
+Use **CRT cameras** in Hardware mode. The full Desk shows camera pads at the top on a phone and immediately below transport on desktop. Press **1**, **2**, or **3** to cut to the camera with that number on its pad. Shortcuts work while the Hardware Desk has focus and no dialog or text field is active. The selected pad follows OBS. If a cut cannot be confirmed, check the connection message before pressing again.
 
-When the OBS Mac is serving previews, both pads show muted video. A tap on a preview cuts to that camera. **LIVE** marks the camera OBS is sending to the CRT. A missing preview can mean the camera is disconnected or the browser cannot reach the Mac on the show network.
+On desktop, select **Show previews** to see the muted video supplied by the OBS Mac. A tap on a preview cuts to that camera. **LIVE** marks the camera OBS is sending to the CRT. A missing preview can mean the camera is disconnected or the browser cannot reach the Mac on the show network.
 
 ### Connect OBS to the EliteDesk
 
@@ -239,6 +239,8 @@ Use the paired Program profile and collection in OBS. See the [show setup and op
 
 ## Test one capture before playing the whole song
 
+Open **Song setup** beneath transport to change tempo, count-in, or the practice range. Open **Band voices** to inspect or manage the other chart voices.
+
 Start with Dance Yrself Clean:
 
 1. Select the song with audio off. Check the song’s practice range and the desk’s global button assignments.
@@ -253,7 +255,12 @@ If the short test passes, start the full practice range. Then repeat the short t
 
 For Drunk Girls, check the eight-bar pickup loop before the later sustained-sample passages. For Tribulations, check replacement guitar layers and the prepared tambourine sample. Musical cues come from the canonical chart. A missed play or stop remains missed. Only authored commit operations auto-complete.
 
-To use Tribulations' phone tambourine, open the same hardware desk on the phone, select **Enable shake** for its displayed voice, and grant motion permission. Test during that voice's written playing window. Stop disables shake input; enable it again before the next run. Phone motion and audible playback require a physical check on that phone.
+## Play phone percussion
+
+1. On the phone, open **Phone Shake** at `/shake` on the same HTTPS address as the Hardware Desk. Enter the existing Desk key if prompted.
+2. Select **Tribulations** or **Christmas Will Break Your Heart** on the main Desk. The phone follows that selection.
+3. Tap **Enable shake** and grant motion permission. Use **Resume shake** if the phone pauses motion while you’re using another app.
+4. Start the song from the main Desk. Test the written shake cues on the physical phone before performing.
 
 During a song, any configured button with an LED still reaches full brightness while held, including an unassigned musical button. Release restores the sequenced level. Recording pulses take priority over the playing level, which is at most 70%.
 

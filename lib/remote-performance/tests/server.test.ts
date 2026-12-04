@@ -240,6 +240,26 @@ test('Runway serves one public page and requires authentication for its score', 
   }
 });
 
+test('the Hardware Desk serves Phone Shake on the same origin', async () => {
+  const { directory, profile } = await fixture();
+  await mkdir(join(profile.staticRoot, 'shake'));
+  await writeFile(join(profile.staticRoot, 'shake/index.html'), '<title>Phone Shake</title>');
+  const app = await serveProfile(profile);
+  try {
+    const redirect = await fetch(profile.origin + '/shake', { method: 'HEAD', redirect: 'manual' });
+    assert.equal(redirect.status, 308);
+    assert.equal(redirect.headers.get('location'), '/shake/');
+    const page = await fetch(profile.origin + '/shake');
+    assert.equal(page.status, 200);
+    assert.equal(new URL(page.url).pathname, '/shake/');
+    assert.match(await page.text(), /Phone Shake/);
+    assert.equal((await fetch(profile.origin + '/api/events')).status, 401);
+  } finally {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('killing the foreground server also releases its real owned fake native host', async () => {
   const { directory, profile, headers } = await fixture();
   await mkdir(join(directory, 'provenance'));

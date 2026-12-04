@@ -278,7 +278,7 @@ export async function enablePhoneMotion({
   tambourineDirection?: () => TambourineDirection | undefined;
   tambourineCalibration?: (reading: MotionReading) => boolean;
   wristAccentThreshold?: () => number;
-}): Promise<{ stop(): void }> {
+}): Promise<{ stop(): void; reset(): void }> {
   if (!surface.secure) throw new Error('Phone motion needs HTTPS or localhost');
   if (!surface.available) throw new Error('This browser does not provide motion input');
   signal.throwIfAborted();
@@ -290,9 +290,11 @@ export async function enablePhoneMotion({
     if (direction) return downstrokeDetector(hit, tuning, direction, tambourineTrace);
     return tambourineDetector(hit, tuning, tambourineTrace);
   };
-  const detectMotion = sensor === 'tambourine' ? undefined
+  const makeMotionDetector = () => sensor === 'tambourine' ? undefined
     : sensor === 'gyroscope' ? gyroscopeDetector(settings) : shakeDetector(settings);
-  const wrist = wristAccentThreshold && tambourineWristGrooveDetector(hit, wristAccentThreshold, tambourineTrace);
+  let detectMotion = makeMotionDetector();
+  const makeWristDetector = () => wristAccentThreshold && tambourineWristGrooveDetector(hit, wristAccentThreshold, tambourineTrace);
+  let wrist = makeWristDetector();
   let wristAvailable = false;
   let firstReading: number | undefined;
   let detectTambourine = sensor === 'tambourine' ? makeTambourineDetector() : undefined;
@@ -338,7 +340,15 @@ export async function enablePhoneMotion({
       const value = detectMotion?.(reading);
       if (value) hit(Number(value));
     });
-    return { stop };
+    return {
+      stop,
+      reset() {
+        if (detectTambourine) {
+          wrist = makeWristDetector();
+          detectTambourine = makeTambourineDetector();
+        } else detectMotion = makeMotionDetector();
+      },
+    };
   } catch (error) {
     stop();
     throw error;

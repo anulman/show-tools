@@ -60,11 +60,13 @@ test('the hardware desk admits Tribulations shake hits through the authenticated
       return response.result;
     };
     const audition = (velocity: number) => command('auditionTambourine', { velocity });
+    const externalHit = (expectedRunId: string) => command('control', { control: { id: 'external', slot: 0 }, commandId: 'phone-motion/test/1', expectedRunId });
     const otherAudition = async (velocity: number) => (await other.command('auditionTambourine', { velocity })).result;
     assert.equal((await audition(0)).outcome, 'rejected', 'an event stream is required before arming');
     await owner.attach();
     await other.attach();
 
+    assert.equal((await externalHit(audio.performance.state.runId)).outcome, 'rejected', 'idle transport cannot admit a guarded hit');
     assert.equal((await audition(100)).outcome, 'rejected');
     assert.equal((await audition(0)).outcome, 'applied');
     assert.equal((await audition(128)).outcome, 'rejected');
@@ -79,7 +81,8 @@ test('the hardware desk admits Tribulations shake hits through the authenticated
     assert.equal((await audition(0)).outcome, 'applied');
     assert.equal((await command('setClick', { enabled: false })).outcome, 'applied');
     for (const { bar, preview } of [{ bar: 137, preview: false }, { bar: 1, preview: true }]) {
-      assert.equal((await command('start', { bpm: 120, countInBars: 0, startBar: bar, endBar: bar, loop: true, recordDemo: true })).outcome, 'applied');
+      const started = await command('start', { bpm: 120, countInBars: 0, startBar: bar, endBar: bar, loop: true, recordDemo: true });
+      assert.equal(started.outcome, 'applied');
       await until(() => {
         const active = controller.snapshot().audio;
         if (active.kind !== 'ready') return;
@@ -89,9 +92,10 @@ test('the hardware desk admits Tribulations shake hits through the authenticated
       });
       assert.equal((await audition(100)).outcome, 'rejected', 'starting transport clears the old audition');
       if (preview) assert.equal((await audition(0)).outcome, 'applied', 'the first in-song audition can arm outside the chart window');
+      assert.equal((await externalHit(audio.performance.state.runId)).outcome, 'rejected', 'a former run cannot send a hit into the current run');
       const hit = preview
         ? await command('auditionTambourine', { velocity: 127, slot: 2 })
-        : await command('control', { control: { id: 'external', slot: 0 }, commandId: 'phone-motion/test/1' });
+        : await externalHit(started.state.runId);
       assert.equal(hit.outcome, 'applied');
       assert.equal(hit.state.phase, 'playing');
       if (preview) {
@@ -102,6 +106,7 @@ test('the hardware desk admits Tribulations shake hits through the authenticated
         return active.kind === 'ready' && active.performance.state.beat !== hit.state.beat ? true : undefined;
       });
       assert.equal((await command('stop', {})).outcome, 'applied');
+      assert.equal((await externalHit(started.state.runId)).outcome, 'rejected', 'Stop rejects hits even before another run begins');
       await until(() => {
         const active = controller.snapshot().audio;
         return active.kind === 'ready' && active.performance.demo === 'saved' ? true : undefined;

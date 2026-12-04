@@ -63,7 +63,7 @@ export function calibratePhoneShake(
     const abort = () => { finish(); resolve(undefined); };
     const timer = setTimeout(() => {
       finish();
-      reject(new Error('No clear calibration shake detected. Tap Start to retry.'));
+      reject(new Error('No clear calibration shake detected. Tap the button to retry.'));
     }, timeoutMs);
     signal.addEventListener('abort', abort, { once: true });
     prompt('Hold the phone still in your playing grip');
@@ -79,7 +79,7 @@ export function calibratePhoneShake(
         }
       } else if (entry.downstrokeStrength !== undefined) {
         wristAccent = fitWristAccent(entry.downstrokeStrength);
-        prompt(wristAccent === undefined ? 'Try a sharper main-beat downstroke' : 'Hold still before the count-in');
+        prompt(wristAccent === undefined ? 'Try a sharper main-beat downstroke' : 'Hold still to finish calibration');
         stillSince = undefined;
       } else if (stage === 'still' && entry.decision === 'awaiting-downstroke') {
         stage = 'shake';

@@ -11,13 +11,17 @@ function section(start: string, end: string) {
 }
 
 const cameraSection = '<section id="crt-cameras"';
+const songControls = '<section id="live-voices"';
+const footer = '<footer>';
 
 export const template = {
   header: section('<header class="topline">', '</header>').replace(
     '<select id="song-select" aria-label="Song"></select>',
     '<select id="song-select" hidden></select>',
   ),
-  song: section('</header>', cameraSection),
-  tail: (cameraSection + section(cameraSection, '</main>')).replace('href="./README.md"', 'href="/ui/practice/README.md"'),
+  transport: section('</header>', cameraSection),
+  cameras: cameraSection + section(cameraSection, songControls),
+  song: songControls + section(songControls, footer),
+  footer: (footer + section(footer, '</main>')).replace('href="./README.md"', 'href="/ui/practice/README.md"'),
   dialogs: section('</main>', '<script type="module"'),
 };

@@ -119,6 +119,7 @@ function MountedDesk({ mode }: { mode: AudioMode }) {
   const home = (mode === 'browser' ? '/browser' : '') + firstSongPath;
   const header = template.header.replace('href="./"', 'href="' + home + '"');
   const previewing = mode === 'hardware' && !!(requestedId && active && requestedId !== active.id);
+  const songSurface = { hidden: previewing, inert: previewing, style: { display: previewing ? 'none' : 'contents' } };
   async function chooseSong(id: string) {
     const entry = SET_SONGS.find(song => song.id === id);
     const slug = entry && songRoute(entry.id);
@@ -155,8 +156,10 @@ function MountedDesk({ mode }: { mode: AudioMode }) {
         </header>
         {error && <p role="alert">{error}</p>}
         <Outlet />
-        <div hidden={previewing} inert={previewing} style={{ display: previewing ? 'none' : 'contents' }} dangerouslySetInnerHTML={{ __html: template.song }} />
-        <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.tail }} />
+        <div {...songSurface} dangerouslySetInnerHTML={{ __html: template.transport }} />
+        <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.cameras }} />
+        <div {...songSurface} dangerouslySetInnerHTML={{ __html: template.song }} />
+        <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.footer }} />
       </main>
       <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.dialogs }} />
     </DeskState.Provider>
