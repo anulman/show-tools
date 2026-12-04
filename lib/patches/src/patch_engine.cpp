@@ -412,7 +412,7 @@ void Playback::prepare_sustain_cycle(double period) noexcept {
     sample.right -= mean.right;
     averaged_energy += sample.left * sample.left + sample.right * sample.right;
   }
-  if (averaged_energy <= 0 || averaged_energy * cycles < original_energy * .5) return;
+  if (averaged_energy <= 0 || averaged_energy * cycles < original_energy * (rock_hold_ ? .25 : .5)) return;
   const float gain = float(std::sqrt(original_energy / (averaged_energy * cycles)));
   for (auto& sample : sustain_table_) { sample.left *= gain; sample.right *= gain; }
   sustain_cycle_ = period;

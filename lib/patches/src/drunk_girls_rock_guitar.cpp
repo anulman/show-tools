@@ -136,23 +136,24 @@ struct Pick {
 
   double process(double input, double cabinet_signal, double power) noexcept {
     const bool audible = power > .0000018;
-    if (audible && !last_audible) {
+    if (audible && !has_picked) {
       scrape = brightness = ramp = 1;
       random_state = 84983;
     }
-    last_audible = audible;
+    has_picked |= audible;
     random_state ^= random_state << 13;
     random_state ^= random_state >> 17;
     random_state ^= random_state << 5;
     const double noise = 2 * (random_state >> 8) / 16777215. - 1;
     const double picked = noise_low.process(noise_high.process(noise));
     const double upper_mids = edge.process(cabinet_signal);
+    const double body = 1 + .65 * brightness;
     const double result = cabinet_signal * (1 + .24 * brightness) + (.18 + .93 * brightness) * upper_mids
       + .48 * picked * scrape * (1 - ramp) * std::min(1., 112 * std::abs(input) + 80 * std::sqrt(power));
     ramp *= 1 - rise;
     scrape *= settle;
     brightness *= damp;
-    return result;
+    return result * body;
   }
 
   void reset() noexcept {
@@ -161,14 +162,14 @@ struct Pick {
     noise_high.reset();
     scrape = brightness = ramp = 0;
     random_state = 84983;
-    last_audible = false;
+    has_picked = false;
   }
 
   Biquad edge, noise_low, noise_high;
   double rise, settle, damp;
   double scrape = 0, brightness = 0, ramp = 0;
   uint32_t random_state = 84983;
-  bool last_audible = false;
+  bool has_picked = false;
 };
 
 struct PhraseRelease {

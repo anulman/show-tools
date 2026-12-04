@@ -2115,7 +2115,22 @@ void Program::observe_sustain(SelectionWindow& window) noexcept {
     const double error = lag_error(lag);
     if (error < best) { best = error; period = lag * stride; }
   }
+  const bool plucked = takes_[window.take].rock_guitar;
   if (period && best < .15) {
+    if (plucked) {
+      // Prefer the first comparably coherent cycle over a longer multiple.
+      const double comparable = best + .02;
+      double previous = lag_error(minimum);
+      for (uint32_t lag = minimum + 1; lag < period / stride; ++lag) {
+        const double error = lag_error(lag);
+        if (error <= comparable && error < previous && error < lag_error(lag + 1)) {
+          period = lag * stride;
+          best = error;
+          break;
+        }
+        previous = error;
+      }
+    }
     const uint32_t cycles = (end - begin) / period;
     const uint32_t samples_per_cycle = period / stride;
     double quietest = std::numeric_limits<double>::infinity(), loudest = 0;
@@ -2136,7 +2151,7 @@ void Program::observe_sustain(SelectionWindow& window) noexcept {
         window.cut[bank] = window.finish[bank] = begin + cycles * period;
         window.sustain_period[bank] = period;
         window.coherent_cycle[bank] = 0;
-        if (best < .04 && samples_per_cycle > minimum && samples_per_cycle < maximum) {
+        if ((plucked || best < .04) && samples_per_cycle > minimum && samples_per_cycle < maximum) {
           const double left = lag_error(samples_per_cycle - 1), right = lag_error(samples_per_cycle + 1);
           const double curvature = left + right - 2 * best;
           if (curvature > 0)

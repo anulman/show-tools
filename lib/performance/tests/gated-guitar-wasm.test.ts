@@ -74,7 +74,7 @@ function expectPitch(pcm: Float32Array, semitones: number, label: string, minimu
   assert(Math.abs(actual - expected) < 1.1, `${label}: expected ${expected.toFixed(1)} Hz, heard ${actual} Hz`);
 }
 
-function playGuitar(expression: boolean, check: (render: (frames: number) => Float32Array, edge: (value: 0 | 1) => void, rotate: (delta: number) => void, phrase: Float32Array) => void, rock = false, amplitudeScale = 1) {
+function playGuitar(expression: boolean, check: (render: (frames: number) => Float32Array, edge: (value: 0 | 1) => void, rotate: (delta: number) => void, phrase: Float32Array, attack: Float32Array) => void, rock = false, amplitudeScale = 1, extraTone = 0) {
   const native = guitarEngine(expression, rock);
   const { bpm } = song.chart;
   const framesPerBeat = rate * 60 / bpm;
@@ -91,7 +91,8 @@ function playGuitar(expression: boolean, check: (render: (frames: number) => Flo
     const pcm = Float32Array.from({ length: frames }, (_, offset) => {
       if (!capture) return 0;
       const phase = 2 * Math.PI * fundamental * (frame + offset) / rate;
-      return amplitudeScale * (.24 * Math.sin(phase) + lowerHarmonic * Math.sin(4 * phase) + upperHarmonic * Math.sin(7 * phase));
+      return amplitudeScale * (.24 * Math.sin(phase) + lowerHarmonic * Math.sin(4 * phase) + upperHarmonic * Math.sin(7 * phase)
+        + extraTone * Math.sin(2 * Math.PI * 257 * (frame + offset) / rate));
     });
     native.process(pcm, [left, new Float32Array(frames)], frames);
     frame += frames;
@@ -111,8 +112,9 @@ function playGuitar(expression: boolean, check: (render: (frames: number) => Flo
     const gateFrame = at(gate.bar, gate.cueBeat ?? 0);
     while (frame < gateFrame) render(Math.min(2048, gateFrame - frame));
     rotate(-24); render(6000);
-    edge(1); render(12000);
-    check(render, edge, rotate, phrase);
+    edge(1);
+    const attack = render(12000);
+    check(render, edge, rotate, phrase, attack);
   } finally {
     native.dispose();
   }
@@ -189,4 +191,23 @@ test('Drunk Girls applies different rock voicings to loop playback and the held 
     edge(1); render(12000); expectPitch(render(12000), 0, 'rock guitar re-hit resets to root', .001);
     edge(0);
   }, true, .1);
+});
+
+test('the held rock guitar plucks once and sustains one pitch from a capture with a neighboring tone', () => {
+  playGuitar(true, (render, edge, _rotate, _phrase, attack) => {
+    render(rate / 2);
+    const sustained = render(rate);
+    expectPitch(sustained, 0, 'the held note retains its captured pitch', .001);
+    const power = (chunk: Float32Array) => chunk.reduce((sum, value) => sum + value * value, 0) / chunk.length;
+    const early = power(attack.subarray(960, 1920));
+    const settled = power(sustained);
+    assert(early > settled * 2.5, `the pluck should be louder than the sustained body, measured ${early / settled}`);
+    const root = amplitude(sustained, fundamental);
+    for (const offset of [-29, -15, 15, 29]) {
+      assert(amplitude(sustained, fundamental + offset) < root * .012,
+        `the held note should not have a loop sideband at ${fundamental + offset} Hz`);
+    }
+    edge(0);
+    assert(render(12000).every(sample => sample === 0), 'the cut ends on release');
+  }, true, .1, .052);
 });
