@@ -39,7 +39,8 @@ test('hardware Sheets follows native practice through authenticated GETs with no
   const tokenFile = join(directory, 'token');
   await writeFile(tokenFile, token, { mode: 0o600 });
   const off = deskFixture().snapshot();
-  const chart = chartMetadata(off.song.chart);
+  let bootstrapView: unknown = off;
+  const chart = { ...chartMetadata(off.song.chart), sheetId: off.song.chart.sheetId + 10 };
   const state = {
     phase: 'idle', bar: null, beat: null, countInRemaining: 0, bpm: 120, startBar: 1, endBar: 4, loop: false,
     automatic: false, click: false, selectedChannel: 'L1', runId: 'test-run', seq: 0,
@@ -54,6 +55,7 @@ test('hardware Sheets follows native practice through authenticated GETs with no
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   let releaseFirst: (() => void) | undefined;
   const opened: string[] = [];
+  let sheetLoading = true;
   const messages: string[] = [];
   const publish = (event: unknown) => {
     assert(stream);
@@ -74,7 +76,7 @@ test('hardware Sheets follows native practice through authenticated GETs with no
     if (url.pathname === '/api/session') {
       const sessionId = `session-${sessions.length}`;
       sessions.push(sessionId);
-      return Response.json({ sessionId, inputOwnerToken: 'owner', view: off });
+      return Response.json({ sessionId, inputOwnerToken: 'owner', view: bootstrapView });
     }
     assert.equal(url.pathname, '/api/events');
     assert.equal(headers.get('X-Session-Id'), sessions.at(-1));
@@ -89,8 +91,12 @@ test('hardware Sheets follows native practice through authenticated GETs with no
     openList: async (_address, url) => { opened.push(url); },
     select: async (_cdp, input, _connect, signal) => {
       const selection = parseChartSelection(input);
+      if (sheetLoading) {
+        sheetLoading = false;
+        throw new Error('Google Sheets did not become ready');
+      }
       selections.push(selection);
-      if (selections.length === 1) await new Promise<void>(resolve => {
+      if (selections.length === 3) await new Promise<void>(resolve => {
         releaseFirst = resolve;
         signal?.addEventListener('abort', () => resolve(), { once: true });
       });
@@ -101,7 +107,14 @@ test('hardware Sheets follows native practice through authenticated GETs with no
     await Promise.race([until(() => stream), running.then(() => assert.fail('exited before subscribing'))]);
     assert.deepEqual(opened, []);
     assert(!messages.some(message => message.startsWith('Helper')));
-    publish({ type: 'desk', view: ready });
+    await until(() => selections.length === 1 ? true : undefined);
+    assert.equal(selections[0].sheetId, off.song.chart.sheetId, 'a cold watcher opens the current chart in Standby');
+    const standbyChart = { ...off.song.chart, sheetId: off.song.chart.sheetId + 10 };
+    publish({ type: 'desk', view: { ...off, song: { chart: standbyChart } } });
+    await until(() => selections.length === 2 ? true : undefined);
+    assert.equal(selections[1].sheetId, standbyChart.sheetId, 'selecting a song switches the sheet before Start');
+    const runningReady = { ...ready, song: { ...ready.song, chart: standbyChart } };
+    publish({ type: 'desk', view: runningReady });
     const tuner = { ...performance.tuner, listening: true, preview: { kind: 'note', step: 0 }, pitch: {
       kind: 'pitched', frequency: 164.81, midi: 52, cents: 0, confidence: .99, rms: .15,
       note: { midi: 52, letter: 'E', accidental: 0, octave: 3 },
@@ -118,27 +131,27 @@ test('hardware Sheets follows native practice through authenticated GETs with no
     position(5, 'playing', 5, { attempt: 'stale-attempt' });
     await new Promise(resolve => setImmediate(resolve));
     releaseFirst?.();
-    await until(() => selections.length === 2 ? true : undefined);
-    assert.deepEqual(selections.map(item => item.range), [
+    await until(() => selections.length === 4 ? true : undefined);
+    assert.deepEqual(selections.slice(2).map(item => item.range), [
       rangeForBar(off.song.chart, 1, 'count-in'), rangeForBar(off.song.chart, 3, 'playing'),
     ]);
     position(5, 'playing', 3, { eventType: 'state', pendingBar: 6 });
-    await until(() => selections.length === 3 ? true : undefined, () => `Preview selection missing. Follower: ${messages.join(' | ')}`);
+    await until(() => selections.length === 5 ? true : undefined, () => `Preview selection missing. Follower: ${messages.join(' | ')}`);
     assert.equal(selections.at(-1)?.range, rangeForBar(off.song.chart, 6, 'playing'));
     position(6, 'playing', 4, { pendingBar: 6 });
     position(4, 'playing', 3);
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(selections.length, 3, 'current and stale beats preserve the selected preview column');
+    assert.equal(selections.length, 5, 'current and stale beats preserve the selected preview column');
     position(7, 'playing', 4, { eventType: 'state' });
-    await until(() => selections.length === 4 ? true : undefined);
+    await until(() => selections.length === 6 ? true : undefined);
     assert.equal(selections.at(-1)?.range, rangeForBar(off.song.chart, 4, 'playing'));
     const firstStream = stream;
+    bootstrapView = { ...runningReady, audio: { ...ready.audio,
+      performance: { ...performance, state: { ...state, seq: 8, phase: 'playing', bar: 4, pendingBar: 7 } },
+    } };
     publish({ type: 'gap' });
     await until(() => stream !== firstStream ? true : undefined);
-    publish({ type: 'desk', view: { ...ready, audio: { ...ready.audio,
-      performance: { ...performance, state: { ...state, seq: 8, phase: 'playing', bar: 4, pendingBar: 7 } },
-    } } });
-    await until(() => selections.length === 5 ? true : undefined);
+    await until(() => selections.length === 7 ? true : undefined);
     assert.equal(selections.at(-1)?.range, rangeForBar(off.song.chart, 7, 'playing'), 'a reconnected follower selects the snapshot preview');
     assert.deepEqual(sessions, ['session-0', 'session-1']);
     const previousStream = stream;
@@ -147,14 +160,14 @@ test('hardware Sheets follows native practice through authenticated GETs with no
       until(() => stream !== previousStream ? true : undefined),
       running.then(() => assert.fail('exited after an invalid song-switch event')),
     ]);
-    assert.equal(selections.length, 5, 'a chart we cannot decode must never select a column');
+    assert(selections.every(item => item.sheetId === standbyChart.sheetId || item.sheetId === off.song.chart.sheetId));
     const nextChart = { ...off.song.chart, sheetId: off.song.chart.sheetId + 1, leadInColumn: 9 };
     publish({ type: 'desk', view: { ...ready, song: { ...off.song, chart: nextChart,
       compiled: { cues: [{ playbackMode: 'quantized-one-shot' }] } },
       audio: { ...ready.audio, performance: { ...performance, state: { ...state, runId: 'switched-song',
         seq: 1, phase: 'count-in' } } },
     } });
-    await until(() => selections.length === 6 ? true : undefined);
+    await until(() => selections.at(-1)?.sheetId === nextChart.sheetId ? true : undefined);
     assert.equal(selections.at(-1)?.sheetId, nextChart.sheetId);
     assert.equal(selections.at(-1)?.range, 'I:I');
     assert.deepEqual(sessions, ['session-0', 'session-1', 'session-2']);

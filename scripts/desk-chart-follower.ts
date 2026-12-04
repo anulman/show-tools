@@ -8,7 +8,7 @@ import { ChartSchema } from '../lib/performance/compiled-song.js';
 import { DESK_STREAM_IDLE_MS } from '../lib/remote-performance/event-liveness.js';
 import { NativeEventSchema, NativeStateSchema } from '../lib/remote-performance/native-schema.js';
 import { AttemptSchema, DeskBootstrapSchema, NativeEpochSchema, ServerEpochSchema } from '../lib/remote-performance/session-schema.js';
-import { selectionFromEvent, type ChartSelection } from '../ui/practice/sheets-extension/selection.js';
+import { columnName, selectionFromEvent, type ChartSelection } from '../ui/practice/sheets-extension/selection.js';
 import type { openChart } from './open-chart.js';
 
 const MESSAGE_LIMIT = 8 * 1024 * 1024;
@@ -102,7 +102,8 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
   const url = new URL(origin);
   if (url.protocol !== 'https:' || url.origin !== origin) throw new DeskProtocolError('The hardware desk origin must be an exact HTTPS origin.');
   let active: AbortController | undefined;
-  let pending: ChartSelection | undefined;
+  type Target = Pick<ChartSelection, 'spreadsheetId' | 'sheetId' | 'range'>;
+  let pending: Target | undefined;
   let draining: Promise<void> | undefined;
   let selectedKey = '';
   let inFlightKey = '';
@@ -116,7 +117,7 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
     inFlightKey = '';
     lastPosition = undefined;
   };
-  const key = (selection: ChartSelection) => JSON.stringify([selection.runId, selection.spreadsheetId, selection.sheetId, selection.range]);
+  const key = (selection: Target) => JSON.stringify([selection.spreadsheetId, selection.sheetId, selection.range]);
   async function drain() {
     while (pending && !signal.aborted) {
       const selection = pending;
@@ -134,8 +135,13 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
           log(`Following ${selection.range}`);
         }
       } catch (error) {
-        if (current === generation && !signal.aborted)
+        if (current === generation && !signal.aborted) {
           log(`Sheets    ${error instanceof Error ? error.message : 'Could not select the current column'}`);
+          selectedKey = '';
+          inFlightKey = '';
+          pending ??= selection;
+          await delay(1000, undefined, { signal }).catch(() => {});
+        }
       } finally {
         active = undefined;
         inFlightKey = '';
@@ -143,10 +149,7 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
     }
     draining = undefined;
   }
-  function receive(event: Parameters<typeof selectionFromEvent>[0]) {
-    const selection = selectionFromEvent(event);
-    if (!selection || (lastPosition?.runId === selection.runId && selection.seq <= lastPosition.seq)) return;
-    lastPosition = selection;
+  function queue(selection: Target) {
     const next = key(selection);
     if (next === inFlightKey || (!inFlightKey && next === selectedKey)) {
       pending = undefined;
@@ -154,6 +157,12 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
     }
     pending = selection;
     draining ??= drain();
+  }
+  function receive(event: Parameters<typeof selectionFromEvent>[0]) {
+    const selection = selectionFromEvent(event);
+    if (!selection || (lastPosition?.runId === selection.runId && selection.seq <= lastPosition.seq)) return;
+    lastPosition = selection;
+    queue(selection);
   }
   async function get(path: string, abort: AbortSignal, sessionId?: string) {
     const response = await request(new URL(path, url), { redirect: 'error', cache: 'no-store', signal: abort,
@@ -166,11 +175,17 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
     }
     return response;
   }
-  function followSnapshot(view: typeof FollowerView.Type, chart: ReturnType<typeof sheetPosition>) {
+  function followSnapshot(view: typeof FollowerView.Type, chart: ReturnType<typeof sheetPosition>, sheetChanged: boolean) {
     const state = view.audio.kind === 'ready' ? view.audio.performance.state : undefined;
     if (state && (state.phase === 'playing' || state.phase === 'count-in')) {
       receive({ v: 1, seq: state.seq, runId: state.runId, state: { ...state, chart: state.chart ?? chart } });
-    } else stop();
+    } else if (sheetChanged) {
+      const column = chart.columns[0] ?? chart.leadInColumn;
+      if (column >= 1 && column <= 18278) {
+        const name = columnName(column);
+        queue({ spreadsheetId: chart.spreadsheetId, sheetId: chart.sheetId, range: `${name}:${name}` });
+      }
+    }
   }
   try {
     while (!signal.aborted) {
@@ -198,6 +213,7 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
         // Some Node versions leave a pending SSE read open after fetch is aborted.
         connected.addEventListener('abort', cancelRead, { once: true });
         log(`Desk      following ${origin}`);
+        followSnapshot(view, chart, true);
         const decoder = new TextDecoder();
         let buffer = '';
         while (!connected.aborted) {
@@ -217,16 +233,19 @@ export async function followDeskCharts({ origin, token, cdp, select, signal, log
             if (publication.type === 'gap') throw new Error('The EliteDesk reported dropped events.');
             if (publication.type === 'desk') {
               if (publication.view.serverEpoch !== view.serverEpoch) throw new Error('The EliteDesk server restarted.');
+              const nextChart = sheetPosition(publication.view.song.chart);
+              const sheetChanged = nextChart.spreadsheetId !== chart.spreadsheetId || nextChart.sheetId !== chart.sheetId;
+              if (sheetChanged) stop();
               view = publication.view;
-              chart = sheetPosition(view.song.chart);
-              followSnapshot(view, chart);
+              chart = nextChart;
+              followSnapshot(view, chart, sheetChanged);
             } else if (publication.type === 'native' && publication.serverEpoch === view.serverEpoch && view.audio.kind === 'ready'
               && publication.attempt === view.audio.attempt && publication.performance.hostEpoch === view.audio.performance.hostEpoch) {
               const { phase } = publication.performance.state;
-              if (phase === 'idle' || phase === 'ended') stop();
+              if (phase === 'idle' || phase === 'ended') lastPosition = undefined;
             } else if (publication.type === 'event' && view.audio.kind === 'ready' && publication.attempt === view.audio.attempt) {
               const { event } = publication;
-              if (event.state.phase === 'idle' || event.state.phase === 'ended') stop();
+              if (event.state.phase === 'idle' || event.state.phase === 'ended') lastPosition = undefined;
               else if (event.type === 'beat' || event.type === 'state') {
                 receive({ ...event, state: { ...event.state, chart: event.state.chart ?? chart } });
               }
