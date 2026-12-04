@@ -1,0 +1,22 @@
+# Run camera previews on the OBS Mac
+
+The Performance Desk exchanges WebRTC signaling through its authenticated gateway. MediaMTX on the OBS Mac sends the video directly to the browser over the show LAN. The preview worker reads each composed OBS camera scene at 480 pixels wide and eight frames per second. It encodes video with VideoToolbox and publishes to a loopback RTSP listener. MediaMTX starts the worker on the first reader and stops it two seconds after the last reader leaves.
+
+## Install the preview service
+
+1. Use Node 22.18 or later and FFmpeg with `h264_videotoolbox`. Enable password authentication on the OBS WebSocket server. Download [MediaMTX v1.22.0 for macOS arm64](https://github.com/bluenviron/mediamtx/releases/tag/v1.22.0) and check the archive against the SHA-256 digest from the release.
+2. Create the private install directory at `~/Library/Application Support/Show Tools/Camera Preview` with mode `0700`. Copy the MediaMTX binary and [camera publisher](../../scripts/camera-preview/publish-obs-camera.ts) into it. Generate the reader password with `openssl rand -hex 32` and store it in `reader-password` with mode `0600`. Preserve the existing password on upgrades.
+3. Copy the [MediaMTX configuration](../../scripts/camera-preview/mediamtx.example.yml) to `mediamtx.yml` in the install directory with mode `0600`. Replace `INSTALL_DIRECTORY` with its absolute path. Replace `MAC_LAN_IP` and `DESK_LAN_IP` with the assigned show LAN addresses, and put the reader password in `DESK_PREVIEW_PASSWORD`. The Weekends Never Ended installation uses `192.168.0.76` for the Mac and `192.168.0.9` for the Desk.
+4. Save the [LaunchAgent](../../scripts/camera-preview/com.show-tools.camera-preview.example.plist) as `~/Library/LaunchAgents/com.show-tools.camera-preview.plist`. Replace `INSTALL_DIRECTORY` with the same absolute path. Set the agent's `PATH` to include Node and FFmpeg.
+5. Run `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.show-tools.camera-preview.plist"`. Check `camera-preview.log` for HTTP on the Mac's TCP port 8889 and ICE on its UDP port 8189.
+6. Copy `reader-password` to an app-private file on the Desk host. Point its preview profile at `http://MAC_LAN_IP:8889`, authenticate as `desk-preview`, and map each camera ID to its MediaMTX path. Use `facecam` for `Camera - Facecam` and `phone` for `Camera - Phone`. Signaling goes over the private show LAN.
+
+Use the existing OBS scene collection for these paths. The worker checks the named camera input in each scene before publishing, and once per second while running. When the input reports zero dimensions, its preview is unavailable. The camera scenes supply their own crop and rotation.
+
+## Check the installed service
+
+Open both previews in the Desk and check each camera with the corresponding device active. Confirm the Facecam view shows the 4:3 scene. Check that a connected phone has the same orientation and framing as its OBS scene. For an offline phone, the Desk reports an unavailable preview and MediaMTX logs a source timeout.
+
+Close the previews and look for `runOnDemand command stopped: not needed by anyone` in `camera-preview.log`. For a network check, inspect the browser's selected WebRTC candidate pair. The remote candidate should be the Mac LAN address on UDP port 8189. The Mac and the viewing browser must be able to reach each other on that network.
+
+To stop the preview service, run `launchctl bootout "gui/$(id -u)/com.show-tools.camera-preview"`. Use the same command before replacing the installed worker or binary. The preview service sends read requests to OBS and keeps its own process and configuration.

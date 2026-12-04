@@ -187,6 +187,8 @@ To replace the whole layout with a JSON array of assignments, run `practice bind
 
 Use **CRT cameras** in Hardware mode. The camera pads are at the top on a phone and below the main controls on desktop. Press **1**, **2**, or **3** to cut to the camera with that number on its pad. Shortcuts work while the Hardware Desk has focus and no dialog or text field is active. The selected pad follows OBS. If a cut cannot be confirmed, check the connection message before pressing again.
 
+When the OBS Mac is serving previews, both pads show muted video. A tap on a preview cuts to that camera. **LIVE** marks the camera OBS is sending to the CRT. A missing preview can mean the camera is disconnected or the browser cannot reach the Mac on the show network.
+
 ### Connect OBS to the EliteDesk
 
 1. In OBS, open **Tools → WebSocket Server Settings**. Enable the server with password authentication. Use a private network path that the EliteDesk can reach. Use an encrypted private path or a TLS proxy if the connection crosses a network you do not trust.

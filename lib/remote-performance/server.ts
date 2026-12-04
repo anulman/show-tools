@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { createGateway } from './gateway.js';
 import { CrtCameras } from './crt-cameras.js';
+import { CrtCameraPreviews } from './crt-camera-previews.js';
 import { PersistentDesk } from './controller.js';
 import { SongBindingAuthority, prepareSongBindings } from './song-bindings.js';
 import { loadInstalledSongCatalog } from './song-catalog.js';
@@ -28,13 +29,16 @@ export async function serveProfile(input: SessionProfile) {
   };
   const runtime = resolve(profile.runtimeRoot);
   if (runtime === root || runtime.startsWith(root + sep)) throw new Error('Runtime root must be outside the static root');
-  const [tokenFile, catalog, tls, obsPassword] = await Promise.all([
+  const readCameraPassword = (path: string) => privateFile(path, 4096).then(bytes => {
+    const password = bytes.toString('utf8').replace(/\r?\n$/, '');
+    return password && !/[\r\n\0]/.test(password) ? password : undefined;
+  }, () => undefined);
+  const previewCredentials = profile.crtCameras?.preview?.credentials;
+  const [tokenFile, catalog, tls, obsPassword, previewPassword] = await Promise.all([
     privateFile(profile.tokenFile), Effect.runPromise(loadInstalledSongCatalog(profile.catalog)),
     profile.tls ? Promise.all([readFile(profile.tls.cert), privateFile(profile.tls.key)]).then(([cert, key]) => ({ cert, key })) : undefined,
-    profile.crtCameras ? privateFile(profile.crtCameras.passwordFile, 4096).then(bytes => {
-      const password = bytes.toString('utf8').replace(/\r?\n$/, '');
-      return password && !/[\r\n\0]/.test(password) ? password : undefined;
-    }, () => undefined) : undefined,
+    profile.crtCameras ? readCameraPassword(profile.crtCameras.passwordFile) : undefined,
+    previewCredentials ? readCameraPassword(previewCredentials.passwordFile) : undefined,
   ]);
   const database = resolve(await realpath(dirname(profile.authoringDatabase)), basename(profile.authoringDatabase));
   if (database === root || database.startsWith(root + sep)) throw new Error('Authoring database must be outside the static root');
@@ -58,7 +62,8 @@ export async function serveProfile(input: SessionProfile) {
     if (!initial) throw new Error('Initial chart preparation did not produce a song');
   } catch (error) { bindings.close(); throw error; }
   const controller = new PersistentDesk(profile, initial.installed, { catalog, bindings, charts, chartPreviews, initialChart: initial.chart });
-  const crtCameras = profile.crtCameras && new CrtCameras(profile.crtCameras, obsPassword);
+  const previews = profile.crtCameras?.preview && previewPassword ? new CrtCameraPreviews(profile.crtCameras, previewPassword) : undefined;
+  const crtCameras = profile.crtCameras && new CrtCameras(profile.crtCameras, obsPassword, previews);
   const server = createGateway({ host: profile.host, port: profile.port, origin: profile.origin,
     token: Buffer.from(tokenFile.toString('utf8').trim()), staticRoot: root, tls, peripheralProfile: profile.peripheralProfile, crtCameras }, controller, {
       choices: () => controller.songChoices(), preview: id => controller.songPreview(id),

@@ -143,6 +143,37 @@ export class RemoteDesk {
     if (snapshot.kind !== 'ready' || snapshot.selectedId !== cameraId) throw new Error('CRT camera cut unconfirmed.');
     return snapshot;
   }
+  async openCameraPreview(cameraId: CrtCameraId, offer: string, signal: AbortSignal) {
+    if (this.connectionState.kind !== 'connected') throw new Error('Connect to the hardware desk first.');
+    const path = `/api/crt-cameras/preview/${cameraId}`;
+    const headers = { Authorization: `Bearer ${this.token}` };
+    const response = await fetch(path, {
+      method: 'POST', cache: 'no-store', mode: 'same-origin', redirect: 'error',
+      headers: { ...headers, 'Content-Type': 'application/sdp' }, body: offer,
+      signal: AbortSignal.any([signal, this.abort.signal]),
+    });
+    if (response.status !== 201) throw new Error(`Camera preview unavailable (${response.status}).`);
+    const location = response.headers.get('Location');
+    const prefix = path + '/';
+    if (!location?.startsWith(prefix) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(location.slice(prefix.length))) {
+      throw new Error('Camera preview session location is invalid.');
+    }
+    const close = () => {
+      void fetch(location, {
+        method: 'DELETE', cache: 'no-store', mode: 'same-origin', redirect: 'error', headers,
+        keepalive: true, signal: AbortSignal.timeout(5000),
+      }).catch(() => {});
+    };
+    try {
+      if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/sdp') {
+        throw new Error('Camera preview answer is invalid.');
+      }
+      return { answer: await response.text(), close };
+    } catch (error) {
+      close();
+      throw error;
+    }
+  }
   async waitForStandby(signal: AbortSignal) {
     if (this.latest.audio.kind !== 'stopping') return;
     const wait = AbortSignal.any([signal, this.abort.signal, AbortSignal.timeout(8000)]);

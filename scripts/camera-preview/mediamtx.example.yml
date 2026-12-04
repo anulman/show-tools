@@ -1,0 +1,37 @@
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtmp: false
+hls: false
+srt: false
+moq: false
+
+webrtcAddress: MAC_LAN_IP:8889
+webrtcLocalUDPAddress: MAC_LAN_IP:8189
+webrtcAllowOrigins: []
+webrtcIPsFromInterfaces: false
+webrtcAdditionalHosts: [MAC_LAN_IP]
+writeQueueSize: 64
+
+authInternalUsers:
+  - user: any
+    ips: [127.0.0.1]
+    permissions:
+      - action: publish
+        path: "~^(phone|facecam)$"
+  - user: desk-preview
+    pass: DESK_PREVIEW_PASSWORD
+    ips: [DESK_LAN_IP]
+    permissions:
+      - action: read
+        path: "~^(phone|facecam)$"
+
+pathDefaults:
+  maxReaders: 12
+  runOnDemandStartTimeout: 6s
+  runOnDemandCloseAfter: 2s
+
+paths:
+  phone:
+    runOnDemand: node "INSTALL_DIRECTORY/publish-obs-camera.ts" "Camera - Phone" "iPWN"
+  facecam:
+    runOnDemand: node "INSTALL_DIRECTORY/publish-obs-camera.ts" "Camera - Facecam" "Elgato Facecam MK.2"

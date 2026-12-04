@@ -25,7 +25,7 @@ const ready = { ...off, revision: '3', audio: { kind: 'ready', attempt: 'attempt
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 async function fixture(run: (fixture: { desk: RemoteDesk; publish: (value: unknown) => Promise<void>; calls: { url: string; body: Record<string, unknown> }[]; setInputStatus: (value: unknown) => void }) => Promise<void>,
-  cameraResponse?: (init: RequestInit | undefined) => Response) {
+  cameraResponse?: (init: RequestInit | undefined, path: string) => Response) {
   const previous = globalThis.fetch;
   const calls: { url: string; body: Record<string, unknown> }[] = [];
   let inputStatus: unknown = { kind: 'unknown' };
@@ -36,7 +36,7 @@ async function fixture(run: (fixture: { desk: RemoteDesk; publish: (value: unkno
     if (url === '/api/session') return Response.json({ sessionId: 'session', inputOwnerToken: 'original-input-owner', view: off });
     if (url === '/api/input-intent-status') return Response.json(inputStatus);
     if (url === '/api/events') return new Response(new ReadableStream({ start(controller) { stream = controller; } }));
-    if (url === '/api/crt-cameras' && cameraResponse) return cameraResponse(init);
+    if (url.startsWith('/api/crt-cameras') && cameraResponse) return cameraResponse(init, url);
     const body = JSON.parse(String(init?.body)); calls.push({ url, body });
     if (url === '/api/audio') return Response.json({ outcome: 'accepted', view: body.goal === 'on' ? { ...off, revision: '2', audio: { kind: 'starting', attempt: 'attempt' } } : { ...off, revision: '5' } });
     const revision = String(calls.length + 1);
@@ -82,6 +82,57 @@ test('camera cuts use authenticated readback independently of hardware audio com
       : Response.json({ kind: 'ready', cameras, selectedId: 'close' });
   });
   assert.equal(cameraRequest?.aborted, true);
+});
+
+test('camera preview negotiates SDP and only releases a session for the requested camera', async () => {
+  const cameras = [{ id: 'phone', label: 'Phone' }, { id: 'facecam', label: 'Facecam' }];
+  const endpoint = '/api/crt-cameras/preview/phone';
+  const session = endpoint + '/00000000-0000-4000-8000-000000000001';
+  const deletions: string[] = [];
+  const signal = new AbortController().signal;
+  let location = session;
+  let mediaType = 'application/sdp';
+  await fixture(async ({ desk, calls }) => {
+    const snapshot = await desk.cameraSnapshot(signal);
+    assert.equal(snapshot.kind, 'ready');
+    const cameraId = snapshot.cameras[0].id;
+    const offer = 'v=0';
+    const preview = await desk.openCameraPreview(cameraId, offer, signal);
+    assert.equal(preview.answer, 'v=0');
+    preview.close();
+    assert.deepEqual(deletions, [session]);
+
+    for (const unsafe of [
+      session.replace('/phone/', '/facecam/'),
+      'https://other.example' + session,
+      session + '?x=1',
+    ]) {
+      location = unsafe;
+      await assert.rejects(desk.openCameraPreview(cameraId, offer, signal), /location is invalid/);
+    }
+    assert.deepEqual(deletions, [session]);
+    location = session;
+    mediaType = 'text/html';
+    await assert.rejects(desk.openCameraPreview(cameraId, offer, signal), /answer is invalid/);
+    assert.deepEqual(deletions, [session, session]);
+    assert.deepEqual(calls, []);
+  }, (init, path) => {
+    if (path === '/api/crt-cameras') return Response.json({ kind: 'ready', cameras, selectedId: 'phone' });
+    assert.equal(init?.mode, 'same-origin');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(init?.cache, 'no-store');
+    if (init?.method === 'DELETE') {
+      assert.equal(path, session);
+      assert.equal(init.keepalive, true);
+      deletions.push(path);
+      return new Response(null, { status: 204 });
+    }
+    assert.equal(path, endpoint);
+    assert.equal(init?.method, 'POST');
+    assert.equal(new Headers(init.headers).get('Content-Type'), 'application/sdp');
+    assert.equal(init.body, 'v=0');
+    return new Response('v=0', { status: 201, headers: { Location: location, 'Content-Type': mediaType } });
+  });
 });
 
 for (const outcome of ['applied', 'rejected', 'unknown']) test(`Stop during an outstanding Start tracks only that Start (${outcome})`, async () => {
