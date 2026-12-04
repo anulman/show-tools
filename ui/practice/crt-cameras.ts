@@ -1,8 +1,10 @@
 import type { CrtCamera, CrtCameraSnapshot } from '../../lib/remote-performance/crt-camera-schema.js';
 import type { RemoteDesk } from './remote-session.js';
+import { mountCameraPreview } from './crt-camera-preview.js';
 
-type CameraDesk = Pick<RemoteDesk, 'cameraSnapshot' | 'cutCamera'>;
+type CameraDesk = Pick<RemoteDesk, 'cameraSnapshot' | 'cutCamera' | 'openCameraPreview'>;
 type Connection = { desk: CameraDesk; lifetime: AbortController };
+const hasPreview = (camera: CrtCamera) => 'previewEnabled' in camera && camera.previewEnabled === true;
 type CameraView = CrtCameraSnapshot | { kind: 'unavailable'; cameras: readonly CrtCamera[] };
 const POLL_INTERVAL_MS = 1500;
 const CAMERA_SHORTCUTS = ['1', '2', '3'];
@@ -28,17 +30,24 @@ export function mountCrtCameras(elements: {
   let nextPoll: ReturnType<typeof setTimeout> | undefined;
   let pendingCut: CrtCamera | undefined;
   let failedCut: CrtCamera | undefined;
+  let previewLifetime = new AbortController();
   let buttons: { camera: CrtCamera; button: HTMLButtonElement; live: HTMLElement }[] = [];
 
   function render() {
     panel.hidden = lifetime.aborted || view.kind === 'disabled';
     const cameras = view.kind === 'disabled' ? [] : view.cameras;
     if (cameras.length !== buttons.length || cameras.some((camera, index) =>
-      camera.id !== buttons[index].camera.id || camera.label !== buttons[index].camera.label)) {
+      camera.id !== buttons[index].camera.id || camera.label !== buttons[index].camera.label
+      || hasPreview(camera) !== hasPreview(buttons[index].camera))) {
+      previewLifetime.abort();
+      previewLifetime = new AbortController();
+      const current = connection;
       buttons = cameras.map((camera, index) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'crt-camera-pad';
+        const heading = document.createElement('span');
+        heading.className = 'crt-camera-pad-label';
         const shortcut = CAMERA_SHORTCUTS[index];
         if (shortcut) {
           const key = document.createElement('kbd');
@@ -46,7 +55,7 @@ export function mountCrtCameras(elements: {
           key.textContent = shortcut;
           key.setAttribute('aria-hidden', 'true');
           button.setAttribute('aria-keyshortcuts', shortcut);
-          button.append(key);
+          heading.append(key);
         }
         const label = document.createElement('span');
         label.textContent = camera.label;
@@ -54,7 +63,14 @@ export function mountCrtCameras(elements: {
         live.className = 'crt-camera-live';
         live.textContent = 'LIVE';
         live.setAttribute('aria-hidden', 'true');
-        button.append(label, live);
+        heading.append(label, live);
+        button.append(heading);
+        if (current && hasPreview(camera)) {
+          const preview = mountCameraPreview(current.desk, camera.id, AbortSignal.any([current.lifetime.signal, previewLifetime.signal]));
+          button.append(preview.frame);
+          button.classList.add('crt-camera-pad-preview');
+          button.setAttribute('aria-describedby', preview.description);
+        }
         button.addEventListener('click', () => void cut(camera), { signal: lifetime });
         return { camera, button, live };
       });
