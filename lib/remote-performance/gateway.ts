@@ -417,20 +417,31 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
     if (inputs.isClosedAndEmpty(session)) inputOwners.delete(session.inputOwnerToken);
   };
   const decodeIntentStatusRequest = Schema.decodeUnknownSync(InputIntentStatusRequestSchema, { onExcessProperty: 'error' });
-	const clients = new Set<ServerResponse>();
+	const clients = new Map<ServerResponse, boolean>();
 	const send = (client: ServerResponse, data: Buffer) => {
 		if (client.destroyed || client.writableLength + data.length > MAX_EVENT_BUFFER) {
 			clients.delete(client); client.destroy(); return;
 		}
 		client.write(data);
 	};
+  const deskFrame = (view: DeskView, runway: boolean) => Buffer.from(`data: ${JSON.stringify({
+    type: 'desk', view: deskWireView(view), ...(runway ? { chartVersion: controller.loadedChartVersion?.() } : {}),
+  })}\n\n`);
 	const unsubscribe = controller.subscribe((observation) => {
-		const publication = observation.type === 'desk' ? { ...observation, view: deskWireView(observation.view) } : observation;
-		const data = Buffer.from(`data: ${JSON.stringify(publication)}\n\n`);
-		for (const client of clients) send(client, data);
+    if (observation.type === 'desk') {
+      const standard = deskFrame(observation.view, false);
+      let annotated: Buffer | undefined;
+      for (const [client, runway] of clients) {
+        if (runway) annotated ??= deskFrame(observation.view, true);
+        send(client, runway && annotated ? annotated : standard);
+      }
+    } else {
+      const data = Buffer.from(`data: ${JSON.stringify(observation)}\n\n`);
+      for (const client of clients.keys()) send(client, data);
+    }
 	});
 	const heartbeat = setInterval(() => {
-		for (const client of clients) send(client, Buffer.from(': show-tools-heartbeat\n\n'));
+		for (const client of clients.keys()) send(client, Buffer.from(': show-tools-heartbeat\n\n'));
 	}, DESK_HEARTBEAT_MS);
 	heartbeat.unref();
 	const authenticated = (request: IncomingMessage) => {
@@ -518,6 +529,16 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 				setTimeout(() => { if (!session.attached) closeSession(sessionId, session); }, 30_000).unref();
 				return json(response, 200, { view: deskWireView(snapshot), sessionId, inputOwnerToken });
 			}
+      if (request.method === 'GET' && path === '/api/runway/score') {
+        try {
+          const root = await realpath(config.staticRoot);
+          const score = await readFile(resolve(root, '..', 'runway-score.json'));
+          response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff', 'content-length': score.byteLength,
+            etag: '"' + createHash('sha256').update(score).digest('hex') + '"' });
+          return response.end(score);
+        } catch { return json(response, 404, { error: 'Runway score is not installed' }); }
+      }
       if (request.method === 'POST' && path === '/api/input-intent-status') {
         if (request.headers.origin !== config.origin) return json(response, 403, { error: 'Origin required' });
         let input: ReturnType<typeof decodeIntentStatusRequest>;
@@ -619,11 +640,12 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 				if (!session || session.attached) return json(response, 409, { error: 'Session expired or already attached' });
 				session.attached = true;
 				response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
-				clients.add(response);
+				const runway = url.searchParams.get('runway') === '1';
+				clients.set(response, runway);
 				request.on('close', () => { clients.delete(response); closeSession(sessionId as string, session); });
 				response.on('error', () => { clients.delete(response); response.destroy(); });
 				const snapshot = controller.snapshot();
-				if (snapshot) send(response, Buffer.from(`data: ${JSON.stringify({ type: 'desk', view: deskWireView(snapshot) })}\n\n`));
+				if (snapshot) send(response, deskFrame(snapshot, runway));
 				return;
 			}
 			if (request.method === 'POST' && ['/api/command', '/api/audio', '/api/song', '/api/button-bindings', '/api/chart'].includes(path)) {
@@ -677,6 +699,10 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 			}
 			return json(response, 404, { error: 'Not found' });
 		}
+    if (path === '/runway' && (request.method === 'GET' || request.method === 'HEAD')) {
+      response.writeHead(308, { location: '/runway/' + url.search, 'cache-control': 'no-store' });
+      return response.end();
+    }
 		if (request.method !== 'GET' && request.method !== 'HEAD') return json(response, 405, { error: 'Method not allowed' });
 		let relative: string;
 		try { relative = decodeURIComponent(path); } catch { return json(response, 400, { error: 'Invalid path' }); }
@@ -745,6 +771,6 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 		});
 	};
 	const server = config.tls ? createHttpsServer(config.tls, safeHandler) : createServer(safeHandler);
-	server.on('close', () => { config.crtCameras?.close(); clearInterval(heartbeat); unsubscribe(); for (const client of clients) client.destroy(); for (const [id, session] of sessions) closeSession(id, session); });
+	server.on('close', () => { config.crtCameras?.close(); clearInterval(heartbeat); unsubscribe(); for (const client of clients.keys()) client.destroy(); for (const [id, session] of sessions) closeSession(id, session); });
 	return server;
 }

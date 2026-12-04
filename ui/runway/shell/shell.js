@@ -1,6 +1,8 @@
-(() => {
-  'use strict';
-  const { songs } = JSON.parse(document.getElementById('score').textContent);
+'use strict';
+let disposeRunway;
+function mountRunway({ songs }) {
+  disposeRunway?.();
+  const handlers = new AbortController();
   const selector = document.getElementById('song');
   const root = document.getElementById('stage');
   const params = new URLSearchParams(location.search);
@@ -152,6 +154,7 @@
     return true;
   };
 
+  selector.replaceChildren();
   for (const entry of songs) {
     const option = document.createElement('option');
     option.value = String(entry.id);
@@ -168,11 +171,20 @@
     mount(next, firstMeasure(next));
     root.dataset.clock = 'ready';
     selector.blur();
-  });
+  }, { signal: handlers.signal });
   addEventListener('keydown', event => {
     if (event.code === 'Space' && event.target !== selector && !event.altKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       stage.snap();
     }
-  });
-})();
+  }, { signal: handlers.signal });
+  disposeRunway = () => {
+    handlers.abort();
+    stopFrames();
+    stage.destroy();
+    delete root.dataset.clock;
+  };
+}
+const embeddedScore = document.getElementById('score');
+if (embeddedScore) mountRunway(JSON.parse(embeddedScore.textContent));
+window.mountRunway = mountRunway;

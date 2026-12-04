@@ -30,6 +30,7 @@ const peripheral = await readPeripheralArtifact(root, resolve(options['periphera
 const runtime = resolve(options['node-runtime']);
 const catalog = await readSongCatalog(resolve(options['song-catalog']));
 const output = resolve(options.out);
+const runwayScore = join(output, 'runway-score.json');
 const benchFiles = ['raw_keys.py', 'publish_marker.py', 'raw_motion.py'];
 const bench = new Map(await Promise.all(benchFiles.map(async name => [name, await readFile(join(root, 'lib/peripherals/bench', name))] as const)));
 const sha256 = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
@@ -55,7 +56,14 @@ if (nativeBytes.length < 20 || nativeBytes.readUInt32BE(0) !== 0x7f454c46 || nat
 const nodeBytes = await readFile(join(runtime, 'bin/node'));
 if (sha256(nodeBytes) !== '94efd062ed066c1a0b332e18249859c905e920eeada5df55d24c99b919629a90') throw new Error('Expected the reviewed official Node22.23.4 Linux x64 executable');
 if (catalog.catalog.entries.map(entry => entry.id).sort().join(',') !== SET_SONGS.map(entry => entry.id).sort().join(',')) throw new Error('Release catalog must match the registered set songs');
+for (const entry of catalog.catalog.entries) {
+  if (sha256(await readFile(join(root, 'songs', entry.id + '.musicxml'))) !== entry.files['source.musicxml'])
+    throw new Error('Runway source differs from the installed song catalog for ' + entry.id);
+}
 await mkdir(output);
+execFileSync(process.execPath, ['--import', 'tsx', 'ui/runway/projection/build.ts', runwayScore],
+  { cwd: root, stdio: 'inherit' });
+
 execFileSync('bash', ['lib/beat-tracker/scripts/build-manual-wasm.sh'], { cwd: root, stdio: 'inherit' });
 execFileSync(process.execPath, ['--import', 'tsx', 'scripts/build-ui.ts'], { cwd: root, stdio: 'inherit' });
 if (options['desk-preview']) execFileSync(process.execPath, ['--import', 'tsx', 'scripts/build-desk-preview.ts'], { cwd: root, stdio: 'inherit' });
@@ -88,7 +96,7 @@ const reviewSources = new Set(git('ls-files', '-z', '--', 'lib', 'scripts/build-
   'scripts/build-song-catalog.ts', 'scripts/build-rehearsal-catalog.ts', 'scripts/tests/build-song-catalog.test.ts', 'scripts/session-bundles.ts', 'scripts/peripheral-artifact.ts', 'scripts/build-peripheral-artifact.ts',
   'scripts/stage-session-release.py', 'scripts/tests/stage-session-release.test.py',
   'scripts/require-release-main.ts', 'scripts/tests/require-release-main.test.ts',
-  'scripts/build-ui.ts', 'scripts/generate-sampler-abi.ts', 'scripts/wasm-exports.ts', '.github/workflows/native-host.yml', '.github/workflows/peripherals.yml',
+  'scripts/build-ui.ts', 'ui/runway', 'ui/practice/hardware-auth.ts', 'songs', 'scripts/generate-sampler-abi.ts', 'scripts/wasm-exports.ts', '.github/workflows/native-host.yml', '.github/workflows/peripherals.yml',
   'package.json', 'package-lock.json', ...(options['desk-preview'] ? ['scripts/build-desk-preview.ts', 'ui/desk-start', 'ui/practice', 'ui/tuner', 'songs'] : [])).split('\0').filter(Boolean));
 for (const name of Object.keys(SESSION_BUNDLES)) {
   const inputs = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(

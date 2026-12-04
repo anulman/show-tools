@@ -116,6 +116,7 @@ export const decodeNativeOutcome = Schema.decodeUnknownSync(NativeOutcomeSchema)
 
 export interface DeskController {
   snapshot(): DeskView;
+  loadedChartVersion?(): string | undefined;
   subscribe(listener: (publication: DeskPublication) => void): () => void;
   setAudio(goal: AudioGoal): AudioDecision;
   command(target: NativeTarget, input: unknown): Promise<NativeOutcome>;

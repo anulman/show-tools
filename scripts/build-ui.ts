@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { build } from 'esbuild';
 import { cp, mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { resolve, relative } from 'node:path';
@@ -47,6 +48,16 @@ async function copyAssets(directory: string): Promise<void> {
   }
 }
 await copyAssets(resolve(root, 'ui/practice'));
+const runway = resolve(root, 'ui/runway');
+await build({
+  absWorkingDir: root,
+  entryPoints: ['ui/runway/hosted/client.ts'],
+  outfile: resolve(output, 'runway/client.js'),
+  bundle: true, format: 'iife', target: 'es2022',
+});
+execFileSync(process.execPath, [resolve(runway, 'shell/build.mjs'), runway, '-',
+  resolve(output, 'runway/index.html'), '--hosted']);
+
 await cp(resolve(root, 'ui/tuner/panel.css'), resolve(output, 'ui/practice/tuner.css'));
 const index = resolve(output, 'ui/practice/index.html');
 await writeFile(index, (await readFile(index, 'utf8')).replace('href="../tuner/panel.css"', 'href="./tuner.css"'));
