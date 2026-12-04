@@ -34,6 +34,7 @@ const voice = Schema.Struct({ ...voiceEffectConfiguration, prepared: Schema.Bool
 const tempo = Schema.Struct({ beatHint: Schema.NullOr(Schema.Literal(1)), source: Schema.Literals(['pedal', 'chart']), estimated: Schema.Boolean });
 const state = Schema.Struct({ phase: Schema.Literals(['idle', 'count-in', 'playing', 'ended']), bar: Schema.NullOr(finite), beat: Schema.NullOr(finite),
   pendingBar: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: PF.MAX_BARS }))),
+  pendingBeat: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 }))),
   countInRemaining: count, bpm: finite, startBar: count, endBar: count, loop: Schema.Boolean, automatic: Schema.Boolean, click: Schema.Boolean,
   selectedChannel: channel, runId: id, seq: count,
   channels: list(Schema.Struct({ id: channel, gain: finite, muted: Schema.Boolean, looping: Schema.Boolean, ready: Schema.Boolean,

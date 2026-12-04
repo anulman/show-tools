@@ -117,6 +117,7 @@ export interface TransportState {
 }
 export interface PracticeState extends TransportState {
   pendingBar?: number;
+  pendingBeat?: number;
   channels: ChannelState[];
   looping: ChannelId[];
   recording: RecordingState | null;

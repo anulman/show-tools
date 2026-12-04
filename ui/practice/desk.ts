@@ -1118,7 +1118,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   function renderTransport(current: PracticeState) {
-    render({ ...current, pendingBar: current.pendingBar });
+    render({ ...current, pendingBar: current.pendingBar, pendingBeat: current.pendingBeat });
   }
 
   function render(next: Partial<PracticeState>) {
@@ -1166,7 +1166,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     elements['pending-bar'].hidden = !target;
     if (target) {
       const label = requiredElement('strong', HTMLElement, elements['pending-bar']);
-      const text = target.label ?? String(target.bar);
+      const text = (target.label ?? String(target.bar)) + (state.pendingBeat ? ` · Beat ${state.pendingBeat}` : '');
       if (label.textContent !== text) label.textContent = text;
     }
     elements['beat-number'].textContent = String(state.beat || 1);
