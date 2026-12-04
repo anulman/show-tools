@@ -40,8 +40,12 @@ async function connectPage(page: string, port: string, signal: AbortSignal) {
         try { reply = JSON.parse(event.data); } catch { return; }
         if (reply.id !== id) return;
         clean();
-        if (reply.error || reply.result?.exceptionDetails) reject(new Error('Chrome could not run the Runway clock callback'));
-        else resolve(reply.result?.result?.value);
+        if (reply.error?.code === -32000 &&
+            /context.*(?:not found|destroyed)|no frame with given id|cannot find default execution context/i.test(reply.error.message ?? '')) {
+          resolve('unavailable');
+        } else if (reply.error || reply.result?.exceptionDetails) {
+          reject(new Error('Chrome could not run the Runway clock callback'));
+        } else resolve(reply.result?.result?.value);
       };
       const onClose = () => { clean(); reject(new Error('Chrome closed the Runway connection')); };
       const clean = () => {
@@ -78,7 +82,19 @@ async function connectPage(page: string, port: string, signal: AbortSignal) {
     });
     const available = await evaluate(`location.href === ${JSON.stringify(page)} && typeof window.runwayUpdate === 'function' ? 'ready' : 'unavailable'`);
     if (available !== 'ready') throw new Error('This tab does not expose the Runway callback. Open the current Runway HTML');
-    return { evaluate, close: () => socket.close() };
+    return {
+      evaluate,
+      watchReload(onReload: () => void) {
+        socket.addEventListener('message', event => {
+          if (typeof event.data !== 'string') return;
+          let message;
+          try { message = JSON.parse(event.data); } catch { return; }
+          if (message.method === 'Page.loadEventFired') onReload();
+        });
+        socket.send(JSON.stringify({ id: ++serial, method: 'Page.enable' }));
+      },
+      close: () => socket.close(),
+    };
   } catch (error) {
     socket.close();
     throw error;
@@ -87,19 +103,28 @@ async function connectPage(page: string, port: string, signal: AbortSignal) {
 
 export function latestOnly(send: (update: RunwayUpdate) => Promise<void>, fail: (error: unknown) => void) {
   let pending: RunwayUpdate | undefined;
+  let selection: RunwayUpdate | undefined;
   let sending: Promise<void> | undefined;
   async function flush() {
     try {
-      while (pending) {
-        const update = pending;
-        pending = undefined;
+      for (;;) {
+        const update = selection ?? pending;
+        if (!update) break;
+        if (selection) selection = undefined;
+        else pending = undefined;
         await send(update);
       }
-    } catch (error) { pending = undefined; fail(error); }
+    } catch (error) { pending = undefined; selection = undefined; fail(error); }
     finally { sending = undefined; }
   }
   return {
-    update(update: RunwayUpdate) { pending = update; sending ??= Promise.resolve().then(flush); },
+    update(update: RunwayUpdate) {
+      if (update.select) {
+        selection = update;
+        pending = undefined;
+      } else pending = update;
+      sending ??= Promise.resolve().then(flush);
+    },
     drain() { return sending; },
   };
 }
@@ -125,16 +150,32 @@ export async function main(args = process.argv.slice(2), env = process.env) {
       const token = await readToken(env);
       let deliveryError: unknown;
       let lastUnmapped = '';
+      let selected: RunwayUpdate | undefined;
+      let lastTransport: RunwayUpdate | undefined;
       const queue = latestOnly(async update => {
         const result = await tab.evaluate(deliveryExpression(page, update));
-        if (result === 'unavailable') throw new Error('The Runway tab changed or is unavailable');
+        if (result === 'unavailable') return;
         if (result === 'unmapped' && update.column !== undefined) {
           const key = `${update.sheetId}:${update.column}`;
           if (key !== lastUnmapped) console.error(`Runway did not accept worksheet ${update.sheetId} column ${update.column}`);
           lastUnmapped = key;
         } else lastUnmapped = '';
       }, error => { deliveryError = error; controller.abort(); });
-      await followDesk({ origins, token, signal: controller.signal, emit: queue.update, log: console.log });
+      tab.watchReload(() => {
+        if (controller.signal.aborted) return;
+        if (selected) queue.update(selected);
+        if (lastTransport?.playing) {
+          const { sheetId, column, beat, countIn } = lastTransport;
+          queue.update({ sheetId, column, beat, countIn, playing: true });
+        } else if (lastTransport) queue.update(lastTransport);
+      });
+      await followDesk({ origins, token, signal: controller.signal, emit(update) {
+        if (update.select) {
+          selected = update;
+          lastTransport = undefined;
+        } else lastTransport = update;
+        queue.update(update);
+      }, log: console.log });
       await queue.drain();
       if (deliveryError) throw deliveryError;
     } finally { tab.close(); }

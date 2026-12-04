@@ -16,7 +16,8 @@
     spark: '<path d="M12 2c0 7 3 10 10 10-7 0-10 3-10 10 0-7-3-10-10-10 7 0 10-3 10-10Z"/>',
     bell: '<path d="M5 18h14l-2-4V9a5 5 0 0 0-10 0v5Zm5 2a2 2 0 0 0 4 0m-2-18v2"/>',
     glass: '<path d="M5 3h14l-2 19H7ZM6 11q3-2 6 0t6 0"/>',
-    wave: '<path d="M2 12h3l2-7 3 14 3-15 3 15 3-7h3"/>'
+    wave: '<path d="M2 12h3l2-7 3 14 3-15 3 15 3-7h3"/>',
+    disco: '<path d="M12 1v4m8-2v4m-2-2h4M4 7v4m-2-2h4"/><circle cx="12" cy="14" r="8"/><ellipse cx="12" cy="14" rx="4" ry="8"/><path d="M4 14h16M6 9q6 3 12 0M6 19q6-3 12 0"/>'
   };
   const iconFor = name => {
     if (/alien/i.test(name)) return 'alien';
@@ -35,6 +36,22 @@
     if (label !== undefined) el.textContent = label;
     return el;
   };
+  function icon(name, label) {
+    const element = node('span', 'rs-icon');
+    if (label) {
+      element.setAttribute('role', 'img');
+      element.setAttribute('aria-label', label);
+    } else element.setAttribute('aria-hidden', 'true');
+    element.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + iconPaths[name] + '</svg>';
+    return element;
+  }
+
+  function controlLabel(element, id, detail = '') {
+    if (id === 'Knob') element.append(icon('disco', 'Disco ball knob'));
+    else element.append(id);
+    if (detail) element.append(' · ' + detail);
+  }
+
   const px = value => value + 'px';
   const orderControls = ids => [...new Set(ids)].sort((a,b) => controlOrderIndex(a)-controlOrderIndex(b) || a.localeCompare(b));
   const countText = at => String(Math.floor(at)+1) + (['','e','&','a'][Math.round((at%1)*4)] || '');
@@ -80,15 +97,33 @@
       const width = bar.counts || 1;
       const section = bar.section || '—';
       const previous = sections.at(-1);
-      if (previous?.label !== section) sections.push({ label:section, first:i, start:duration, end:duration+width, numbered:0 });
+      if (previous?.label !== section) {
+        const index = bar.sectionColorIndex ?? sections.length;
+        const color = bar.countIn ? '#bbc7df' : sectionColors[index % sectionColors.length];
+        sections.push({ label:section, color, first:i, start:duration, end:duration+width, numbered:0 });
+      }
       const segment = sections.at(-1);
       segment.end=duration+width;
-      if (bar.counts && /^[1-9][0-9]*(?:\*| \(part\))?$/.test(bar.label)) segment.numbered++;
+      if (bar.countIn || (bar.counts && /^[1-9][0-9]*(?:\*| \(part\))?$/.test(bar.label))) segment.numbered++;
       const result = { ...bar, i, start:duration, width, sectionIndex:sections.length-1, ordinal:segment.numbered };
       duration += width;
       return result;
     });
     return {bars, sections, duration};
+  }
+
+  function intervalLabel(parent, style, text, labels) {
+    const element = node('span', style, text);
+    parent.append(element);
+    const label = { parent, element };
+    labels.push(label);
+    return label;
+  }
+
+  function pinLabel(label, left) {
+    const inset = 6;
+    const offset = Math.min(Math.max(inset, inset - left), label.width - label.textWidth - inset);
+    label.element.style.translate = px(Math.max(0, offset)) + ' 0';
   }
 
   function mount(root, song, options = {}) {
@@ -100,29 +135,31 @@
     root.dataset.pitch = options.pitch ? 'relative' : 'text';
     const map = node('header','rs-map');
     const summary = node('div','rs-map-summary');
-    const sectionName = node('strong','rs-section-name');
+    const title = node('h1','rs-song-title',song.title);
     const sectionPosition = node('span','rs-section-position');
-    summary.append(sectionName,sectionPosition);
+    summary.append(title,sectionPosition);
+    const horizon = node('div','rs-map-horizon');
     const strip = node('div','rs-map-strip');
-    const cursor = node('div','rs-map-cursor');
-    for (const [i,section] of sections.entries()) {
+    const mapTape = node('div','rs-tape');
+    const mapLabels = [];
+    for (const section of sections) {
       const segment = node('div','rs-map-segment');
-      segment.style.flexGrow = section.end-section.start;
-      segment.style.setProperty('--section-color', sectionColors[i%sectionColors.length]);
-      segment.setAttribute('aria-label',section.label);
-      segment.append(node('span','rs-map-label',section.label));
-      strip.append(segment);
+      segment.style.setProperty('--section-color', section.color);
+      segment.dataset.section = section.label;
+      intervalLabel(segment,'rs-map-label',section.label,mapLabels);
+      mapTape.append(segment);
     }
-    strip.append(cursor);
-    map.append(summary,strip);
+    strip.append(mapTape);
+    horizon.append(node('div','rs-map-rail'),strip);
+    map.append(summary,horizon);
     const frame = node('div','rs-frame');
     const ruler = node('div','rs-ruler');
-    const rulerLabel = node('div','rs-lane-id rs-ruler-id','SCORE');
+    const rulerRail = node('div','rs-lane-id');
     const rulerViewport = node('div','rs-viewport');
     const rulerTape = node('div','rs-tape');
     rulerTape.dataset.tape='ruler';
     rulerViewport.append(rulerTape);
-    ruler.append(rulerLabel,rulerViewport);
+    ruler.append(rulerRail,rulerViewport);
     const lanesPanel = node('div','rs-lanes');
     const tracks = [];
     let voiceIndex = 0;
@@ -149,15 +186,14 @@
             if(origin!==undefined)pitchOrigins.set(lane.id,origin);
           }
           const name = node('div','rs-lane-id rs-name');
-          const icon = node('span','rs-icon');
-          icon.setAttribute('aria-hidden','true');
-          icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+iconPaths[iconFor(lane.label)]+'</svg>';
-          name.append(icon,node('strong','',lane.label));
+          name.append(icon(iconFor(lane.label)),node('strong','',lane.label));
           row(name,'rs-voice', (bar,tile)=>paintVoice(lane,bar,tile), voiceColors[voiceIndex++%voiceColors.length],lane.id);
         }
         lane.controlIds.forEach(id=>{
           const label=node('div','rs-lane-id rs-control-id');
-          label.append(node('span','rs-control-tag',id));
+          const tag = node('span','rs-control-tag');
+          controlLabel(tag,id);
+          label.append(tag);
           row(label,'rs-control',(bar,tile)=>paintControl(lane,id,bar,tile),controlColor[id]||'#cad1df',lane.id,id);
         });
       }
@@ -165,8 +201,8 @@
     const playhead = node('div','rs-playhead');
     playhead.setAttribute('aria-hidden','true');
     playhead.dataset.playhead='fixed';
-    frame.append(ruler,lanesPanel,playhead);
-    root.replaceChildren(map,frame);
+    frame.append(ruler,lanesPanel);
+    root.replaceChildren(map,frame,playhead);
 
     function paintVoice(lane, bar, tile) {
       const cell = bar.cells[lane.i];
@@ -220,8 +256,9 @@
         const open = marks.some(m=>m.kind==='press'&&m.at==null);
         if(ranged || open || !marks.length) {
           const ambiguous = !ranged && !open;
-          const label = ambiguous && entry.text.trim()!==id ? id + ' · ' + entry.text.trim() : id;
-          const window = node('span','rs-window'+(ambiguous?' rs-unplaced':''),label);
+          const detail = ambiguous && entry.text.trim()!==id ? entry.text.trim() : '';
+          const window = node('span','rs-window'+(ambiguous?' rs-unplaced':''));
+          controlLabel(window,id,detail);
           window.dataset.window=ranged?'range':open?'bar':'unplaced';
           source(window,entry);
           if(ranged){
@@ -233,7 +270,8 @@
       }
       function paintMark(mark,entry) {
         if(!Number.isFinite(mark.at)||mark.at<0||mark.at>=bar.width)return;
-        const hit=node('span',mark.kind==='execute'?'rs-execution':'rs-button-hit',mark.kind==='execute'?'':id);
+        const hit=node('span',mark.kind==='execute'?'rs-execution':'rs-button-hit');
+        if (mark.kind !== 'execute') controlLabel(hit,id);
         hit.style.left=(mark.at/bar.width)*100+'%';
         hit.dataset.count=countText(mark.at);
         source(hit,entry);
@@ -250,27 +288,32 @@
       const tile=node('div','rs-bar'+(sections[bar.sectionIndex].first===bar.i?' rs-section-start':''));
       tile.dataset.bar=bar.label;
       tile.style.width=px(width);
-      tile.style.setProperty('--section-color',sectionColors[bar.sectionIndex%sectionColors.length]);
+      tile.style.setProperty('--section-color',sections[bar.sectionIndex].color);
       tile.style.setProperty('--counts',bar.counts||1);
       return tile;
     }
+    const rulerLabels = [];
     function paintRuler(bar,tile) {
-      const interval=sections[bar.sectionIndex];
-      if(bar.counts) {
-        const label=node('div','rs-bar-label',bar.label);
-        const ticks=node('div','rs-counts');
-        for(let count=0;count<bar.counts;count++)ticks.append(node('span','rs-tick',String(count+1)));
-        tile.append(label,ticks);
-      } else tile.append(node('div','rs-counts rs-uncounted',bar.label));
-      if(interval.first===bar.i){
-        const boundary=node('div','rs-boundary-name',interval.label);
-        boundary.dataset.section=interval.label;
-        tile.append(boundary);
+      if (bar.countIn) tile.dataset.countIn = 'true';
+      const barHat = node('div','rs-bar-hat');
+      const label = bar.countIn ? bar.label.replace(/^Count-in\s+/i,'') : bar.label;
+      intervalLabel(barHat,'rs-bar-label',label,rulerLabels).start = bar.start;
+      tile.append(barHat);
+      const counts = node('div','rs-counts');
+      for (let count = 0; count < bar.counts; count++) {
+        const tick = node('div','rs-tick');
+        intervalLabel(tick,'rs-count-label',String(count+1),rulerLabels).start = bar.start+count;
+        for (const division of ['sixteenth','eighth','sixteenth']) {
+          tick.append(node('span','rs-subdivision rs-' + division));
+        }
+        counts.append(tick);
       }
+      tile.append(counts);
     }
     function rebuild(from,to) {
       const active=bars.slice(from,to+1);
-      for(const {track,paint} of [{track:rulerTape,paint:paintRuler},...tracks]) {
+      rulerLabels.length=0;
+      for (const {track,paint} of [{track:rulerTape,paint:paintRuler},...tracks]) {
         const chunk=document.createDocumentFragment();
         for (const bar of active) {
           const tile=paintTile(bar,bar.width*unit);
@@ -279,12 +322,38 @@
         }
         track.replaceChildren(chunk);
       }
+      const first = bars[from].sectionIndex, last = bars[to].sectionIndex;
+      for (let i = first; i <= last; i++) {
+        const section = sections[i];
+        const hat = node('div','rs-section-hat');
+        hat.dataset.section = section.label;
+        hat.style.left = px((section.start-bars[from].start)*unit);
+        hat.style.width = px((section.end-section.start)*unit);
+        hat.style.setProperty('--section-color',section.color);
+        intervalLabel(hat,'rs-boundary-name',section.label,rulerLabels).start = section.start;
+        rulerTape.append(hat);
+      }
+      for (const label of rulerLabels) {
+        label.width = label.parent.getBoundingClientRect().width;
+        label.textWidth = label.element.getBoundingClientRect().width;
+      }
     }
     function area() {
       width=rulerViewport.clientWidth;
       unit=Math.max(37, Math.min(92, width/(song.beats*3.05)));
       anchor=Math.round(width*.31);
-      frame.style.setProperty('--playhead-left',px(rulerLabel.offsetWidth+anchor));
+      root.style.setProperty('--playhead-left',px(rulerRail.offsetWidth+anchor));
+      root.style.setProperty('--playhead-top',px(strip.getBoundingClientRect().top-root.getBoundingClientRect().top));
+      const futureWidth = width-anchor;
+      horizon.style.setProperty('--map-step',px(Math.max(36,Math.floor(futureWidth/3.5))));
+      horizon.style.setProperty('--map-max',px(Math.max(36,Math.floor(futureWidth/2.65))));
+      let mapStart = 0;
+      for (const label of mapLabels) {
+        label.start = mapStart;
+        label.width = label.parent.getBoundingClientRect().width;
+        label.textWidth = label.element.getBoundingClientRect().width;
+        mapStart += label.width;
+      }
     }
     function at(t) {
       let left=0,right=bars.length-1;
@@ -307,13 +376,18 @@
       rulerTape.style.transform=transform;
       for(const {track} of tracks)track.style.transform=transform;
       const displayBar=bars[at(position)], section=sections[displayBar.sectionIndex];
-      if(sectionName.textContent!==section.label)sectionName.textContent=section.label;
       root.dataset.section=section.label;
-      sectionName.style.color=sectionColors[displayBar.sectionIndex%sectionColors.length];
       const countStatus = section.numbered ? displayBar.ordinal+' / '+section.numbered+' · '+(section.numbered-displayBar.ordinal)+' left' : '';
-      const status = browsedPosition===null ? countStatus : ['Browse', countStatus].filter(Boolean).join(' · ');
-      if(sectionPosition.textContent!==status)sectionPosition.textContent=status;
-      cursor.style.left=(position/duration*100)+'%';
+      if(sectionPosition.textContent!==countStatus)sectionPosition.textContent=countStatus;
+      for (const label of rulerLabels) pinLabel(label, anchor+(label.start-position)*unit);
+      const mapLabel = mapLabels[displayBar.sectionIndex];
+      const sectionProgress = (position-section.start)/(section.end-section.start);
+      const mapX = anchor-(mapLabel.start+sectionProgress*mapLabel.width);
+      mapTape.style.transform = 'translate3d('+px(mapX)+',0,0)';
+      for (const label of mapLabels) {
+        const left = mapX + label.start;
+        if (left+label.width >= 0 && left <= width) pinLabel(label,left);
+      }
       root.dataset.browsing=browsedPosition===null?'false':'true';
     }
     const resize = new ResizeObserver(()=>{area();render();});

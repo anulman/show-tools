@@ -5,7 +5,12 @@
 <meta name="color-scheme" content="dark">
 <title>Rhythm Runway · Stage</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1110;color:#f3f8ee;font-family:system-ui,sans-serif}#stage{min-height:calc(100dvh - 40px)}footer{display:flex;justify-content:flex-end;padding:5px 12px}select{font:inherit;color:#e0ebe0;background:#151e18;border:1px solid #44534a;border-radius:5px;max-width:min(100%,360px);padding:3px 7px}select:focus-visible{outline:2px solid #b5fb92}
+*{box-sizing:border-box}
+html,body{margin:0;overflow:hidden;overscroll-behavior:none}
+body{height:100vh;height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto;background:#0b1110;color:#f3f8ee;font-family:system-ui,sans-serif}
+#stage{min-height:0;min-width:0;overflow:hidden}
+footer{display:flex;min-width:0;justify-content:flex-end;padding:4px 10px}
+select{font:inherit;color:#e0ebe0;background:#151e18;border:1px solid #44534a;border-radius:5px;max-width:min(100%,360px);padding:3px 7px}select:focus-visible{outline:2px solid #b5fb92}
 @@CSS@@
 </style>
 <main id="stage" class="stage" aria-label="Performance score"></main>

@@ -5,9 +5,10 @@
   const root = document.getElementById('stage');
   const params = new URLSearchParams(location.search);
   const study = document.documentElement.dataset.study === 'true';
-  const requestedSong = songs.find(s => String(s.id) === params.get('song')) ?? songs[0];
-  const labelIndex = (s, label) => s.bars.findIndex(b => b.label === String(label));
-  const chartIndex = (s, position) => {
+  const requestedSong = songs.find(song => String(song.id) === params.get('song')) ?? songs[0];
+  const firstMeasure = song => Math.max(0, song.bars.findIndex(bar => bar.counts > 0));
+
+  function chartIndex(song, position) {
     let column = position.column;
     if (Number.isSafeInteger(column) && column > 0) {
       let name = '';
@@ -18,76 +19,155 @@
       }
       column = name;
     }
-    if (typeof column === 'string') return s.bars.findIndex(b => b.column === column.toUpperCase());
+    if (typeof column === 'string') return song.bars.findIndex(bar => bar.column === column.toUpperCase());
     if (position.bar == null) return -1;
     const label = String(position.bar);
-    const indexes = s.bars.flatMap((b, i) => b.label === label ? [i] : []);
+    const indexes = song.bars.flatMap((bar, index) => bar.label === label ? [index] : []);
     return indexes.length === 1 ? indexes[0] : -1;
-  };
+  }
+
   const options = {
     windowStyle: (params.get('windows') ?? (study ? 'striped' : 'solid')) === 'striped' ? 'striped' : 'solid',
     pitch: (params.get('pitch') ?? (study ? '1' : '0')) === '1',
   };
-  let song, stage, anchor, animation;
+
+  let song, displayed, stage, anchor, animation, leadIn;
+  let livePlaying = false;
+
   function stopFrames() {
     if (animation !== undefined) cancelAnimationFrame(animation);
     animation = undefined;
+    anchor = undefined;
   }
-  function mount(next, index) {
+
+  function mount(next, index, virtual = null) {
     stage?.destroy();
     song = next;
+    leadIn = virtual;
+    displayed = virtual ? { ...song, bars: virtual.bars } : song;
     selector.value = String(song.id);
-    stage = window.runwayStage.mount(root, song, options);
-    stage.setPosition(Math.max(0, index), 0);
+    document.title = song.title + ' · Rhythm Runway';
+    stage = window.runwayStage.mount(root, displayed, options);
+    stage.setPosition(index, 0);
     stage.snap();
   }
+
   function draw(now) {
     animation = undefined;
     if (!anchor) return;
-    const progress = anchor.rate ? Math.min(.999, Math.max(0, now-anchor.time) * anchor.rate / 60000) : 0;
+    const elapsed = Math.max(0, now - anchor.time);
+    const progress = anchor.duration ? Math.min(.999, elapsed / anchor.duration) : 0;
     const position = anchor.beat + progress;
-    const max = Math.max(0, song.bars[anchor.index].counts - .001);
+    const max = Math.max(0, displayed.bars[anchor.index].counts - .001);
     stage.setPosition(anchor.index, Math.min(max, position));
-    if (anchor.rate && progress < .999) animation = requestAnimationFrame(draw);
+    if (anchor.duration && progress < .999) animation = requestAnimationFrame(draw);
   }
+
+  function countInPosition(next, position) {
+    const { runId, barsRemaining, beatsPerBar, startColumn } = position.countIn;
+    if (typeof runId !== 'string' || !runId ||
+        !Number.isInteger(barsRemaining) || barsRemaining < 1 || barsRemaining > 4 ||
+        ![2, 3, 4, 5, 6].includes(beatsPerBar)) return -1;
+
+    if (next === song && leadIn?.runId === runId) {
+      return barsRemaining <= leadIn.count ? leadIn.at + leadIn.count - barsRemaining : -1;
+    }
+
+    const start = chartIndex(next, { column: startColumn });
+    if (start < 0 || !next.bars[start].counts) return -1;
+    const sourceLeadIn = chartIndex(next, position);
+    const remove = sourceLeadIn >= 0 && sourceLeadIn === start - 1 && next.bars[sourceLeadIn].counts === 0 ? 1 : 0;
+    const at = start - remove;
+    const additions = Array.from({ length: barsRemaining }, (_, index) => ({
+      ...(remove && index === barsRemaining - 1 ? next.bars[sourceLeadIn] : { cells: [], controls: {} }),
+      label: 'Count-in ' + (index + 1),
+      section: 'Count-in',
+      counts: beatsPerBar,
+      countIn: true,
+    }));
+    let previousSection, sectionColorIndex = -1;
+    const chartBars = next.bars.map(bar => {
+      if (bar.section !== previousSection || sectionColorIndex < 0) ++sectionColorIndex;
+      previousSection = bar.section;
+      return { ...bar, sectionColorIndex };
+    });
+    const bars = [...chartBars.slice(0, at), ...additions, ...chartBars.slice(start)];
+    mount(next, at, { runId, bars, at, count: barsRemaining, start });
+    return at;
+  }
+
   window.runwayUpdate = position => {
     if (!position || typeof position !== 'object') return false;
-    if (position.playing === false && position.column == null && position.bar == null) {
-      if (position.sheetId != null && String(position.sheetId) !== String(song.id)) return false;
+    const next = songs.find(entry => String(entry.id) === String(position.sheetId));
+    if (position.select === true) {
+      if (!next) return false;
+      const index = chartIndex(next, position);
       stopFrames();
-      anchor = undefined;
-      root.dataset.clock = 'stopped';
+      livePlaying = false;
+      mount(next, index >= 0 ? index : firstMeasure(next));
+      root.dataset.clock = 'ready';
       return true;
     }
-    const next = songs.find(s => String(s.id) === String(position.sheetId));
+
+    if (position.playing === false && position.column == null && position.bar == null) {
+      if (position.sheetId != null && !next) return false;
+      if (!next || next === song) {
+        stopFrames();
+        livePlaying = false;
+        root.dataset.clock = 'stopped';
+      }
+      return true;
+    }
     if (!next) return false;
-    const index = chartIndex(next, position);
+
+    let index;
+    if (position.countIn && typeof position.countIn === 'object') {
+      if (position.playing !== true) return false;
+      index = countInPosition(next, position);
+    } else {
+      const sourceIndex = chartIndex(next, position);
+      if (sourceIndex < 0) return false;
+      if (next !== song || (!livePlaying && leadIn)) mount(next, sourceIndex);
+      index = leadIn && sourceIndex >= leadIn.start
+        ? leadIn.at + leadIn.count + sourceIndex - leadIn.start
+        : sourceIndex;
+    }
     if (index < 0) return false;
-    const bar = next.bars[index];
-    const hasBeat = Number.isFinite(position.beat) && position.beat >= 0 &&
-      position.beat < bar.counts;
-    const beat = hasBeat ? position.beat : 0;
-    const rate = position.playing && hasBeat && Number.isFinite(position.bpm) && position.bpm > 0
-      && position.bpm <= 600 ? position.bpm : 0;
+
+    const bar = displayed.bars[index];
+    if (!bar) return false;
+    const hasBeat = Number.isFinite(position.beat) && position.beat >= 0 && position.beat < bar.counts;
+    const exactDuration = position.beatDurationMs;
+    const fromBpm = Number.isFinite(position.bpm) && position.bpm > 0 && position.bpm <= 600 ? 60000 / position.bpm : 0;
+    const duration = position.playing && hasBeat
+      ? Number.isFinite(exactDuration) && exactDuration > 0 ? exactDuration : fromBpm
+      : 0;
+    const resume = position.playing === true && !livePlaying;
+    livePlaying = position.playing === true;
     stopFrames();
-    if (next !== song) mount(next, index);
-    anchor = { index, beat, rate, time: performance.now() };
-    root.dataset.clock = position.playing ? 'following' : 'stopped';
+    anchor = { index, beat: hasBeat ? position.beat : 0, duration, time: performance.now() };
+    root.dataset.clock = livePlaying ? 'following' : 'stopped';
     draw(anchor.time);
+    if (resume) stage.snap();
     return true;
   };
-  for (const s of songs) {
-    const opt = document.createElement('option');
-    opt.value = String(s.id);
-    opt.textContent = s.title;
-    selector.append(opt);
+
+  for (const entry of songs) {
+    const option = document.createElement('option');
+    option.value = String(entry.id);
+    option.textContent = entry.title;
+    selector.append(option);
   }
-  mount(requestedSong, labelIndex(requestedSong, params.get('bar') ?? '1'));
+  const requestedIndex = params.has('bar') ? chartIndex(requestedSong, { bar: params.get('bar') }) : -1;
+  mount(requestedSong, requestedIndex >= 0 ? requestedIndex : firstMeasure(requestedSong));
   selector.addEventListener('change', () => {
+    const next = songs.find(entry => String(entry.id) === selector.value);
+    if (!next) return;
     stopFrames();
-    anchor = undefined;
-    const next = songs.find(s => String(s.id) === selector.value);
-    if (next) mount(next, labelIndex(next,'1'));
+    livePlaying = false;
+    mount(next, firstMeasure(next));
+    root.dataset.clock = 'ready';
+    selector.blur();
   });
   addEventListener('keydown', event => {
     if (event.code === 'Space' && event.target !== selector && !event.altKey && !event.metaKey && !event.ctrlKey) {

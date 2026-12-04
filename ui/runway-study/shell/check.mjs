@@ -8,8 +8,8 @@ const browser=await chromium.launch({executablePath:process.env.RUNWAY_CHROME,he
 await mkdir(out+'/previews',{recursive:true});
 try {
  const records=[];
- for(const width of [768,1440]){
-  const page=await browser.newPage({viewport:{width,height:900}});
+ for(const {width,height} of [{width:680,height:520},{width:768,height:900},{width:1440,height:900}]){
+  const page=await browser.newPage({viewport:{width,height}});
   const errors=[];
   page.on('pageerror',error=>errors.push(String(error)));
   await page.goto(url+'?song=101&bar=13');
@@ -25,7 +25,11 @@ try {
    for(const bar of [first,last]) {
     assert(await page.evaluate(({sid,column})=>window.runwayUpdate({sheetId:sid,column,beat:0,playing:false}),{sid:song.id,column:bar.column}));
     assert.deepEqual(await stage.locator('[data-lane]').evaluateAll(nodes=>nodes.map(n=>n.dataset.lane)),before);
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert(await page.evaluate(() =>
+      document.documentElement.scrollWidth <= innerWidth + 1 &&
+      document.documentElement.scrollHeight <= innerHeight &&
+      document.querySelector('#song').getBoundingClientRect().bottom <= innerHeight
+    ), 'stage and selector fit the viewport');
    }
    audit.push({song:song.id,lanes:before.length});
   }
@@ -59,6 +63,14 @@ try {
   const next=await tapePosition();
   assert.notDeepEqual(start,next,'live anchor animates the tape');
   assert.equal(await playhead.evaluate(e=>e.getBoundingClientRect().x),x);
+  const geometry = await page.evaluate(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const line = rect('[data-playhead]');
+    const horizon = rect('.rs-map-strip');
+    const ruler = rect('.rs-ruler');
+    return line.top <= horizon.top && line.bottom >= ruler.bottom && line.x > horizon.left && line.x < horizon.right;
+  });
+  assert(geometry,'one playhead crosses the horizon and score');
   assert(await page.evaluate(()=>window.runwayUpdate({sheetId:101,playing:false})));
   const frozen=await tapePosition();
   await page.waitForTimeout(140);
@@ -70,8 +82,38 @@ try {
   await page.keyboard.press('Space');
   assert.equal(await page.locator('#stage').getAttribute('data-browsing'),'false');
   assert.deepEqual(await tapePosition(),frozen,'Space snaps to the last live coordinate');
+  await page.mouse.wheel(420,0);
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.browsing==='true');
+  const icc=dataset.songs.find(song=>song.id===103);
+  const first=icc.bars.find(bar=>bar.counts);
+  const initial=icc.bars.find(bar=>bar.label==='1');
+  const send=position=>page.evaluate(value=>window.runwayUpdate(value),position);
+  assert(await send({sheetId:103,select:true,column:initial.column,playing:false}));
+  assert.equal(await page.title(),'I Can Change · Rhythm Runway');
+  assert.equal(await page.locator('#song').inputValue(),'103');
+  assert.equal(await page.locator('#stage').getAttribute('data-browsing'),'false');
+
+  const countIn={runId:'fixture:1',barsRemaining:2,beatsPerBar:4,startColumn:first.column};
+  const authoredLeadIn=icc.bars.find(bar=>bar.label==='Count-in');
+  assert(await send({sheetId:103,column:authoredLeadIn.column,countIn,beat:0,playing:true}));
+  assert.equal(await page.locator('.rs-section-position').textContent(),'1 / 2 · 1 left');
+  assert(await page.locator('[data-count-in][data-bar="Count-in 1"]').count());
+  assert(await page.locator('[data-count-in][data-bar="Count-in 2"]').count());
+  await page.screenshot({path:out+'/previews/count-in-'+width+'.png'});
+  assert(await send({sheetId:103,countIn:{...countIn,barsRemaining:1},beat:0,playing:true}));
+  assert.equal(await page.locator('.rs-section-position').textContent(),'2 / 2 · 0 left');
+  assert(await send({sheetId:103,column:first.column,beat:0,playing:true}));
+  assert.equal(await page.locator('#stage').getAttribute('data-section'),'Intro 1');
+  assert(await send({sheetId:103,playing:false}));
+
+  await page.locator('#song').selectOption('101');
+  await page.locator('#song').selectOption('103');
+  assert.equal(await page.locator('#stage').getAttribute('data-browsing'),'false');
+  const manualStart=await tapePosition();
+  assert(await send({sheetId:103,column:first.column,beat:0,playing:false}));
+  assert.deepEqual(await tapePosition(),manualStart,'song selection starts at first written measure');
   assert.deepEqual(errors,[]);
-  records.push({width,all12:audit,stationaryPlayhead:true,movingTape:true,stopFreezes:true,scrollAndSnap:true,authoredWindowStyles:true,sectionCountdown:true});
+  records.push({width,height,songSwitch:true,multiBarCountIn:true,viewportFit:true,all12:audit,stationaryPlayhead:true,movingTape:true,stopFreezes:true,scrollAndSnap:true,authoredWindowStyles:true,sectionCountdown:true});
   await page.close();
  }
  await writeFile(out+'/verification.json',JSON.stringify(records,null,2)+'\n');
