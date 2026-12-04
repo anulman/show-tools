@@ -852,7 +852,7 @@ bool render_preflight(pf_engine* engine) {
   std::array<float, 128> input{}, left{}, right{};
   input.fill(.25f);
   uint32_t offset = 0, song_frames = 0;
-  ok(engine, pf_process_stems_with_song_span(engine, input.data(), left.data(), right.data(), nullptr, nullptr, 128, &offset, &song_frames));
+  ok(engine, pf_process_stems_with_song_span(engine, input.data(), left.data(), right.data(), nullptr, nullptr, nullptr, 128, &offset, &song_frames));
   require(song_frames == 0, "preflight PCM is not published as song audio");
   return std::any_of(left.begin(), left.end(), [](float value) { return std::abs(value) > .001f; });
 }

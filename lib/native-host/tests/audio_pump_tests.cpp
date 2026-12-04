@@ -74,6 +74,41 @@ struct StatefulDevice {
   }
   int drop() { capture = playback = State::Setup; draining = false; ++drops; return 0; }
 };
+void verify_click_routing(bool song_click) {
+  native_host::Instrument instrument({8000, 32, 30, 509, true});
+  const auto packet = compiled_packet();
+  native_host::Profiles dry{};
+  dry.revisions.fill(1);
+  require(instrument.prepare(packet.data(), packet.size(), dry));
+  if (!song_click) require(instrument.set_click(0) == 0);
+  require(instrument.start({120, 1, 1, 1, 0, 0}));
+  std::array<float, 509> input{};
+  input.fill(.25f);
+  Sink speakers{{}, 17};
+  uint32_t recorded = 0;
+  constexpr uint32_t beat_frames = 4000;
+  constexpr uint32_t run_frames = 9 * beat_frames;
+  for (uint32_t offset = 0; offset < run_frames; offset += input.size()) {
+    const uint32_t frames = std::min<uint32_t>(input.size(), run_frames - offset);
+    require(instrument.render(input.data(), frames) == 0);
+    const auto* mix = instrument.mix();
+    require(std::all_of(mix->song_mix(), mix->song_mix() + mix->song_frames() * 2,
+      [](float sample) { return sample == .25f; }));
+    recorded += mix->song_frames();
+    while (instrument.pending()) require(instrument.write(write_short, &speakers) > 0);
+  }
+  require(recorded == 4 * beat_frames);
+  require(speakers.samples.size() == 2 * run_frames);
+  for (uint32_t beat = 0; beat < 9; ++beat) {
+    const float music = .25f;
+    bool heard_click = false;
+    for (uint32_t i = beat * beat_frames; i < (beat + 1) * beat_frames; ++i) {
+      require(speakers.samples[i * 2] == music);
+      heard_click |= std::abs(speakers.samples[i * 2 + 1] - music) > .01f;
+    }
+    require(heard_click == (beat > 0 && (beat < 5 || song_click)));
+  }
+}
 void verify_idle_monitor() {
   native_host::Instrument instrument({8000, 32, 30, 509, true, true});
   native_host::AlsaRun run;
@@ -178,7 +213,8 @@ void verify_tambourine_audition() {
   require(instrument.has_tambourine_output());
   Sink mix{{}, 17};
   while (instrument.pending()) require(instrument.write(write_short, &mix) > 0);
-  require(mix.samples.size() == input.size() * 2 && mix.samples[0] != .25f && mix.samples[1] != .25f);
+  require(mix.samples.size() == input.size() * 2 && mix.samples[0] != .25f);
+  for (size_t frame = 0; frame < input.size(); ++frame) require(mix.samples[frame * 2] == mix.samples[frame * 2 + 1]);
 
   require(instrument.render(input.data(), input.size()) == 0 && instrument.pending() == input.size());
   device.read();
@@ -312,6 +348,8 @@ struct Engine {
 };
 }
 int main() {
+  verify_click_routing(true);
+  verify_click_routing(false);
   verify_idle_monitor();
   verify_tambourine_audition();
   verify_tambourine_retrigger_during_drain();

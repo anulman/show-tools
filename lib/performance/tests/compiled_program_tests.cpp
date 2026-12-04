@@ -235,7 +235,7 @@ void final_printed_one_shot_drains_into_the_song_capture() {
   start_tail();
   std::vector<float> left(32000), right(left.size());
   uint32_t offset = 0, frames = 0;
-  ok(engine, pf_process_stems_with_song_span(engine, nullptr, left.data(), right.data(), nullptr, nullptr, left.size(), &offset, &frames));
+  ok(engine, pf_process_stems_with_song_span(engine, nullptr, left.data(), right.data(), nullptr, nullptr, nullptr, left.size(), &offset, &frames));
   require(offset == 0 && frames > 11000 && frames < 12000, "song capture includes exactly the post-boundary vocal body");
   require(std::all_of(left.begin(), left.begin() + frames, [](float value) { return value == .25f; })
     && std::all_of(left.begin() + frames, left.end(), [](float value) { return value == 0; }), "song span stops where the vocal ends");
@@ -340,7 +340,7 @@ void tambourine_audition_uses_sample_output() {
   hit();
   const bool needs_audio = pf_audio_needed(engine);
   const int result = pf_process_stems_with_song_span(engine, nullptr, left.data(), right.data(), live_left.data(), live_right.data(),
-    left.size(), &song_offset, &song_frames);
+    nullptr, left.size(), &song_offset, &song_frames);
   watch_heap = false;
   ok(engine, result);
   require(needs_audio, "a hit needs audio even without a microphone");
@@ -364,7 +364,7 @@ void tambourine_audition_uses_sample_output() {
   arm(); hit();
   left.fill(0); right.fill(0);
   const int active_result = pf_process_stems_with_song_span(engine, nullptr, left.data(), right.data(), live_left.data(), live_right.data(),
-    left.size(), &song_offset, &song_frames);
+    nullptr, left.size(), &song_offset, &song_frames);
   ok(engine, pf_audition_tambourine(engine, -1, -1));
   watch_heap = false;
   ok(engine, active_result);
