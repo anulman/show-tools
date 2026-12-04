@@ -50,11 +50,13 @@ export function decodeNativeState(data: ArrayLike<number>, channelData: ArrayLik
     const active = channels.find(channel => channel.status === 'recording')
       ?? channels.find(channel => channel.status === 'armed') ?? channels.find(channel => channel.status === 'stopping');
     const recording = active && (active.status === 'armed' || active.status === 'recording' || active.status === 'stopping') ? { id: active.id, status: active.status } : null;
-    const pendingBar = data[PF.PENDING_BAR];
-    if (!Number.isSafeInteger(pendingBar) || pendingBar < 0 || pendingBar > PF.MAX_BARS)
+    const pendingBar = data[PF.PENDING_BAR], pendingBeat = data[PF.PENDING_BEAT];
+    if (!Number.isSafeInteger(pendingBar) || pendingBar < 0 || pendingBar > PF.MAX_BARS
+      || !Number.isSafeInteger(pendingBeat) || pendingBeat < 0 || pendingBeat > data[PF.BEATS_PER_BAR]
+      || Boolean(pendingBeat) !== Boolean(pendingBar))
       throw new Error('Invalid native bar jump target');
     const tunerAwaitingDismissal = stage === PF.TUNER_AWAITING_DISMISSAL;
-    return { phase, ...(pendingBar ? { pendingBar } : {}), preflightStage: tunerAwaitingDismissal ? PF.PREFLIGHT_TUNING : stage, tunerAwaitingDismissal, bar: data[PF.BAR_NUMBER] < 0 ? null : data[PF.BAR_NUMBER], beat: data[PF.BEAT_NUMBER] < 0 ? null : data[PF.BEAT_NUMBER], countInRemaining: data[PF.COUNT_IN_REMAINING], bpm: data[PF.BPM],
+    return { phase, ...(pendingBar ? { pendingBar, pendingBeat } : {}), preflightStage: tunerAwaitingDismissal ? PF.PREFLIGHT_TUNING : stage, tunerAwaitingDismissal, bar: data[PF.BAR_NUMBER] < 0 ? null : data[PF.BAR_NUMBER], beat: data[PF.BEAT_NUMBER] < 0 ? null : data[PF.BEAT_NUMBER], countInRemaining: data[PF.COUNT_IN_REMAINING], bpm: data[PF.BPM],
       startBar: data[PF.START_BAR], endBar: data[PF.END_BAR], loop: data[PF.LOOP] === 1, automatic: data[PF.AUTOMATIC] === 1, click: data[PF.CLICK] === 1, selectedChannel: CONTROL_IDS[data[PF.SELECTED_CHANNEL]],
       runId: runId, seq: data[PF.SEQUENCE], channels, looping: channels.filter(channel => channel.looping).map(channel => channel.id), recording, microphone: data[PF.MICROPHONE] === 1, error: data[PF.ERROR] ? message(data[PF.ERROR]) : null };
 }

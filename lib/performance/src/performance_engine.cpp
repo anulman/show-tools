@@ -73,7 +73,7 @@ struct BeatForecast {
 struct pf_engine {
   performance_input::Router inputs;
   performance_input::BarJumpGesture bar_jump;
-  int jump_on_crossing = 0;
+  std::optional<performance_input::JumpTarget> jump_on_crossing;
   std::unique_ptr<tuner::Engine> tuning;
   std::unique_ptr<patches::ShakePercussion> percussion;
   bool tambourine_armed = false, required_tuning = false, tuning_complete = false, tuner_output = true;
@@ -304,7 +304,7 @@ int advance_tuning_note(pf_engine* engine) {
 void silence(pf_engine* engine, int reason = 3, bool keep_preflight = false, bool finish_printed = false) {
   if (!keep_preflight) engine->preflight = {};
   engine->bar_jump.reset();
-  engine->jump_on_crossing = 0;
+  engine->jump_on_crossing.reset();
   bt_cancel_pedal_tempo(engine->tracker);
   engine->pedal_tempo_beat = -1;
   engine->restart_at_end = false;
@@ -397,11 +397,16 @@ bool can_dial_bar(const pf_engine* engine) {
   return engine->mode == PF_PRACTICE && engine->compiled && engine->phase == PF_PLAYING
     && !engine->preflight.stage && engine->bar >= engine->start && engine->bar <= engine->end;
 }
+int nearest_transport_count(const pf_engine* engine) {
+  double clock[BT_S_COUNT];
+  bt_snapshot(engine->tracker, clock);
+  const int last = (engine->end - engine->start + 1) * engine->beats_per_bar - 1;
+  return std::clamp(engine->position + (clock[BT_S_PHASE] >= .5 ? 1 : 0), 0, last);
+}
 void finish_bar_jump(pf_engine* engine, const performance_input::BarJumpRelease& release) {
   if (!can_dial_bar(engine)) return;
-  if (!release.target_bar) {
-    constexpr double max_tap_seconds = .35;
-    if (engine->processed - release.pressed_frame <= max_tap_seconds * engine->rate)
+  if (!release.target) {
+    if (!release.armed)
       tempo_hit(engine, 0, 0, true, release.pressed_frame);
     return;
   }
@@ -416,7 +421,7 @@ void finish_bar_jump(pf_engine* engine, const performance_input::BarJumpRelease&
     return;
   }
   engine->pedal_tempo_beat = -1;
-  engine->jump_on_crossing = *release.target_bar;
+  engine->jump_on_crossing = release.target;
   pf_flush(engine);
 }
 int chart_tempo_hit(void* context, int hint) { return tempo_hit(static_cast<pf_engine*>(context), hint, 1); }
@@ -1303,11 +1308,14 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
     event[PF_EVENT_INPUT_KIND] = producer->kind;
     event[PF_EVENT_INPUT_EDGE] = edge;
   }
+  if (edge == PP_RELEASE || edge == PP_MOVEMENT || edge == PP_PRESS) {
+    if (can_dial_bar(engine) && engine->bar_jump.arm(engine->processed, engine->rate)) emit(engine, PF_STATE, engine->processed);
+  }
   if (edge == PP_RELEASE) {
     const uint64_t owner = producer->ownership[input];
     producer->ownership[input] = 0;
     if (producer->kind == PF_INPUT_PHYSICAL && input == performance_input::pedal) {
-      if (const auto release = engine->bar_jump.release(owner)) finish_bar_jump(engine, *release);
+      if (const auto release = engine->bar_jump.release(owner, nearest_transport_count(engine), engine->start, engine->end, engine->beats_per_bar)) finish_bar_jump(engine, *release);
       emit(engine, PF_STATE, engine->processed);
       return 0;
     }
@@ -1322,9 +1330,9 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
     }
   } else if (edge == PP_MOVEMENT) {
     if (producer->kind == PF_INPUT_PHYSICAL) {
-      const auto previous = engine->bar_jump.preview_target();
+      const auto previous = engine->bar_jump.bar_target();
       if (engine->bar_jump.move(producer->ownership[performance_input::pedal], value, engine->start, engine->end)) {
-        if (previous != engine->bar_jump.preview_target()) emit(engine, PF_STATE, engine->processed);
+        if (previous != engine->bar_jump.bar_target()) emit(engine, PF_STATE, engine->processed);
         return accepted(engine);
       }
     }
@@ -1371,11 +1379,19 @@ int pf_input_event(pf_engine* engine, uint32_t slot, double session, double gene
     }
     if (producer->kind == PF_INPUT_PHYSICAL && input == performance_input::pedal) {
       if (can_dial_bar(engine)) {
-        if (engine->bar_jump.begin(producer->ownership[input], engine->processed, engine->bar))
-          emit(engine, PF_STATE, engine->processed);
+        engine->bar_jump.begin(producer->ownership[input], engine->processed, engine->bar);
       } else if (!running(engine)) emit(engine, PF_STATE, engine->processed);
       else if (const int code = tempo_hit(engine, 0, 0, true); code != PF_OK) return fail(engine, code);
       return accepted(engine);
+    }
+    if (producer->kind == PF_INPUT_PHYSICAL && can_dial_bar(engine) && target.kind == PF_INPUT_CUES) {
+      const int direction = target.rows == 1u ? -1 : target.rows == 4u ? 1 : 0;
+      if (direction && engine->bar_jump.shift(producer->ownership[performance_input::pedal], direction,
+          nearest_transport_count(engine), engine->start, engine->end, engine->beats_per_bar)) {
+        producer->ownership[input] = 0;
+        emit(engine, PF_STATE, engine->processed);
+        return accepted(engine);
+      }
     }
     if (target.kind == PF_INPUT_PANIC) return pf_control(engine, 4, 0, nullptr, 0);
     if (target.kind == PF_INPUT_TEMPO) return pf_control(engine, 6, 0, nullptr, 0);
@@ -1433,8 +1449,8 @@ int pf_on_beat(pf_engine* engine, double id, double when, double epoch) {
   engine->error_code = PF_OK; engine->error = "";
   bool running = engine->mode == PF_PRACTICE && (engine->phase == PF_PLAYING || engine->phase == PF_COUNT_IN);
   bool stopped = false, downbeat = false;
-  const int destination = engine->jump_on_crossing;
-  engine->jump_on_crossing = 0;
+  const auto destination = engine->jump_on_crossing;
+  engine->jump_on_crossing.reset();
   if (running) {
     if (engine->last_beat >= 0 && epoch != engine->run_epoch) { fail(engine, PF_CLOCK_RESTARTED); stopped = true; }
     else if (engine->last_beat >= 0 && id <= engine->last_beat) return 0;
@@ -1447,7 +1463,7 @@ int pf_on_beat(pf_engine* engine, double id, double when, double epoch) {
         engine->count_remaining = engine->count_beats - engine->count_elapsed++; downbeat = engine->beat == 1;
       } else {
         engine->phase = PF_PLAYING; engine->count_remaining = 0;
-        if (destination) engine->position = (destination - engine->start) * engine->beats_per_bar;
+        if (destination) engine->position = destination->count;
         else ++engine->position;
         if (engine->position == (engine->end - engine->start + 1) * engine->beats_per_bar) {
           if (engine->loop || engine->restart_at_end) {
@@ -1471,7 +1487,10 @@ int pf_on_beat(pf_engine* engine, double id, double when, double epoch) {
   if (engine->compiled && running && (!stopped || engine->phase == PF_ENDED)) {
     const int bar = stopped ? engine->end + 1 : engine->bar;
     const int beat = stopped ? 1 : engine->beat;
-    if (destination && !stopped) engine->compiled->relocate(destination, when, engine->bpm, live_active(engine));
+    if (destination && !stopped) {
+      if (destination->bar_jump) engine->compiled->relocate(bar, when, engine->bpm, live_active(engine), beat);
+      else engine->compiled->shift_beat(bar, beat, when, engine->bpm, live_active(engine));
+    }
     else engine->compiled->beat(engine->phase, bar, beat, engine->count_remaining, when, engine->bpm, live_active(engine));
     if (engine->compiled->error() != PF_OK) {
       int error = engine->compiled->error(); engine->compiled->clear_error();
@@ -1602,6 +1621,7 @@ static int process_stems(pf_engine* engine, const float* input, float* left, flo
         emit(engine, PF_STATE, start + cursor + performed);
       }
     };
+    const int previous_preview_count = engine->bar_jump.tracks_current_count() ? nearest_transport_count(engine) : -1;
     bt_process(engine->tracker, input ? input + offset : nullptr, length);
     double events[64 * BT_E_COUNT]; unsigned count;
     do {
@@ -1620,7 +1640,10 @@ static int process_stems(pf_engine* engine, const float* input, float* left, flo
       }
     } while (count == 64);
     render(length);
-    if (tuning_changed) emit(engine, PF_STATE, engine->processed);
+    const bool hold_armed = can_dial_bar(engine) && engine->bar_jump.arm(engine->processed, engine->rate);
+    const bool preview_moved = previous_preview_count >= 0 && engine->bar_jump.tracks_current_count()
+      && previous_preview_count != nearest_transport_count(engine);
+    if (tuning_changed || hold_armed || preview_moved) emit(engine, PF_STATE, engine->processed);
     publish_beat_prediction_if_changed(engine);
     offset += length;
   }
@@ -1750,7 +1773,13 @@ void pf_snapshot(const pf_engine* engine, double* out) {
   out[PF_ERROR] = engine->error_code; out[PF_CLICK_ENABLED] = click_enabled(engine);
   out[PF_TRACKER_DROPS] = engine->telemetry_drops; out[PF_EVENT_DROPS] = engine->event_drops;
   out[PF_PREFLIGHT_STAGE] = tuner_waits_for_mushroom(engine) ? PF_TUNER_AWAITING_DISMISSAL : pf_preflight_stage(engine);
-  out[PF_PENDING_BAR] = engine->bar_jump.preview_target().value_or(0);
+  if (engine->bar_jump.armed() && can_dial_bar(engine)) {
+    const auto target = engine->bar_jump.preview(nearest_transport_count(engine), engine->start, engine->end, engine->beats_per_bar);
+    if (target) {
+      out[PF_PENDING_BAR] = engine->start + target->count / engine->beats_per_bar;
+      out[PF_PENDING_BEAT] = target->count % engine->beats_per_bar + 1;
+    }
+  }
 }
 void pf_channel_info(const pf_engine* engine, int id, double* out) {
   if (!out) return;

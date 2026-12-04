@@ -54,7 +54,8 @@ class Program {
   void release_owner(uint64_t owner) noexcept;
   const performance_input::Binding* input_bindings() const noexcept { return input_bindings_; }
   void beat(int phase, int bar, int beat, int count_remaining, double frame, double bpm, bool live = true) noexcept;
-  void relocate(int bar, double frame, double bpm, bool live) noexcept;
+  void relocate(int bar, double frame, double bpm, bool live, int beat = 1) noexcept;
+  void shift_beat(int bar, int beat, double frame, double bpm, bool live) noexcept;
   void render(const float* input, float* left, float* right, float* live_left, float* live_right,
     uint32_t frames, double frame, double bpm, bool live, patches::Rack& default_rack, patches::Rack& backup_rack) noexcept;
   void set_channel(int button, double gain, bool muted) noexcept;
@@ -140,6 +141,7 @@ class Program {
   };
   std::unique_ptr<KnobCue[]> knob_cues_;
   int knob_count_ = 0, tail_bar_ = 0;
+  void apply_bar_actions(int bar) noexcept;
   void apply_knob_cue(KnobCue& cue) noexcept;
   void set_backing_voice(int voice, bool resume) noexcept;
 

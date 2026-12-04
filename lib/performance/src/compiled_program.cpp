@@ -2424,7 +2424,9 @@ void Program::beat(int phase, int bar, int beat, int count_remaining, double fra
     take.grid[active_capture_.bank].add(anchor_position_, take.cache[active_capture_.bank]->length());
   }
   apply_pending(boundary_frame(frame), bpm, live);
-  if (active_preflight_take_ >= 0 || phase != PF_PLAYING || beat != 1) return;
+  if (active_preflight_take_ < 0 && phase == PF_PLAYING && beat == 1) apply_bar_actions(bar);
+}
+void Program::apply_bar_actions(int bar) noexcept {
   for (int id = 0; id < playback_count_; ++id) if (playback_[id].bar == bar) select(playback_[id].voice, playback_[id].selection, true);
   for (int id = 0; id < knob_count_; ++id) {
     auto& cue = knob_cues_[id];
@@ -2433,8 +2435,8 @@ void Program::beat(int phase, int bar, int beat, int count_remaining, double fra
   }
   if (bar == tail_bar_) for (int voice = 0; voice < PF_CHANNELS; ++voice) stop_voice(voice, true);
 }
-void Program::relocate(int bar, double frame, double bpm, bool live) noexcept {
-  const double destination = (bar - 1) * beats_;
+void Program::relocate(int bar, double frame, double bpm, bool live, int count) noexcept {
+  const double destination = (bar - 1) * beats_ + count - 1;
   cue_floor_ = bar;
   for (int id = 0; id < cue_count_; ++id) {
     pending_[id] = {};
@@ -2481,7 +2483,43 @@ void Program::relocate(int bar, double frame, double bpm, bool live) noexcept {
   bar_ = bar;
   anchor_frame_ = query_frame_ = frame;
   anchor_position_ = query_position_ = destination;
-  beat(PF_PLAYING, bar, 1, 0, frame, bpm, live);
+  beat(PF_PLAYING, bar, count, 0, frame, bpm, live);
+  if (count != 1) apply_bar_actions(bar);
+}
+void Program::shift_beat(int bar, int count, double frame, double bpm, bool live) noexcept {
+  const double destination = (bar - 1) * beats_ + count - 1;
+  const double previous = position(frame, bpm);
+  const int previous_bar = bar_;
+  if (destination > previous) {
+    for (int id = 0; id < cue_count_; ++id) {
+      if (pending_[id].cue >= 0 && pending_[id].position < destination - epsilon
+        && cues_[pending_[id].cue].kind != PF_STOP) pending_[id] = {};
+    }
+    if (follow_cursor_ < follow_count_ && follow_[follow_cursor_].at < destination - epsilon)
+      reset_follow(destination);
+  }
+  for (int id = 0; id < cue_count_; ++id)
+    cues_[id].occurred_frame = std::numeric_limits<double>::quiet_NaN();
+  for (int id = 0; id < take_count_; ++id) for (int bank = 0; bank < 2; ++bank) {
+    auto& take = takes_[id];
+    auto& clock = take.clock[bank];
+    if (clock.counts <= 0 || !clock.frames || take.playback[bank]->state() != patches::PlaybackState::playing) continue;
+    const double current = loop_phase(take, bank);
+    const double adjusted = current + destination - previous;
+    if (clock.repeat_begin > 0 && current >= clock.repeat_begin && adjusted < clock.repeat_begin) {
+      const double period = clock.counts - clock.repeat_begin;
+      clock.phase = clock.repeat_begin + std::fmod(std::fmod(adjusted - clock.repeat_begin, period) + period, period);
+    } else {
+      clock.phase = clock.wrap(adjusted);
+    }
+    clock.warped = true;
+  }
+
+  // Advance from the corrected anchor without treating a backward shift as a range wrap.
+  anchor_frame_ = query_frame_ = frame;
+  anchor_position_ = query_position_ = destination;
+  beat(PF_PLAYING, bar, count, 0, frame, bpm, live);
+  if (bar > previous_bar && count != 1) apply_bar_actions(bar);
 }
 void Program::render(const float* input, float* left, float* right, float* live_left, float* live_right,
   uint32_t frames, double frame, double bpm, bool live, patches::Rack& default_rack, patches::Rack& backup_rack) noexcept {

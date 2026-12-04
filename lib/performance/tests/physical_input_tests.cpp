@@ -154,7 +154,12 @@ void pedal_bar_jump_cues_an_immediate_downbeat() {
 
   const auto initial = snapshot();
   input(4, 1);
-  require(snapshot()[PF_PENDING_BAR] == 2, "the preview pins to the bar at pedal press");
+  require(snapshot()[PF_PENDING_BAR] == 0, "a new press has no jump preview");
+  for (int block = 0; block < 21; ++block) render(engine, 128);
+  render(engine, 111);
+  require(snapshot()[PF_PENDING_BAR] == 0, "the preview stays hidden through the first 2799 frames");
+  render(engine, 1);
+  require(snapshot()[PF_PENDING_BAR] == 2 && snapshot()[PF_PENDING_BEAT] == 1, "350 ms arms the pinned bar preview");
   until(engine, 3, 1);
   input(7, 47);
   require(snapshot()[PF_PENDING_BAR] == 2 && snapshot()[PF_BAR_NUMBER] == 3, "clock and fine motion leave the preview pinned across a real bar change");
@@ -174,6 +179,7 @@ void pedal_bar_jump_cues_an_immediate_downbeat() {
   require(tempo[PF_TEMPO_COUNT] == 0, "dialing never contributes tempo evidence");
   until(engine, 1, 2);
   input(4, 1);
+  for (int block = 0; block < 22; ++block) render(engine, 128);
   input(7, 96);
   require(snapshot()[PF_PENDING_BAR] == 3, "preview armed before device detach");
   ok(engine, pf_input_revoke(engine, 0, 1));
@@ -187,6 +193,51 @@ void pedal_bar_jump_cues_an_immediate_downbeat() {
   pf_tempo_info(engine, tempo);
   require(tempo[PF_TEMPO_COUNT] == 1 && snapshot()[PF_PENDING_BAR] == 0, "a normal tap still provides tempo evidence");
 }
+void pedal_pads_shift_counts_in_both_meters() {
+  for (int meter : {4, 6}) {
+    Engine engine;
+    load(engine, empty_program({0, PF_INPUT_CUES, 1, 2, PF_INPUT_CUES, 4}, meter));
+    attach(engine, 0, 1, PF_INPUT_PHYSICAL, 63);
+    start(engine);
+    until(engine, 2, 1);
+    const auto snapshot = [&] {
+      std::array<double, PF_FIELDS> values{};
+      pf_snapshot(engine, values.data());
+      return values;
+    };
+    int sequence = 0;
+    const auto input = [&](int id, double value) { event(engine, 0, 1, ++sequence, id, value); };
+    input(4, 1);
+    input(0, 1); input(0, 0);
+    input(7, 48);
+    input(4, 0);
+    double taps[PF_TEMPO_FIELDS];
+    pf_tempo_info(engine, taps);
+    require(taps[PF_TEMPO_COUNT] == 1 && snapshot()[PF_PENDING_BAR] == 0, "an unarmed kick remains a tempo tap with no jump");
+    input(4, 1);
+    for (int block = 0; block < 22; ++block) render(engine, 128);
+    require(snapshot()[PF_BEAT_NUMBER] == 1, "the second beat has not sounded yet");
+    input(0, 1); input(0, 0);
+    require(snapshot()[PF_PENDING_BAR] == 2 && snapshot()[PF_PENDING_BEAT] == 1, "L1 previews the previous count");
+    input(4, 0);
+    require(snapshot()[PF_BAR_NUMBER] == 2 && snapshot()[PF_BEAT_NUMBER] == 1 && snapshot()[PF_PENDING_BAR] == 0,
+      "a release before the next click uses the nearest beat, then lands one count earlier");
+    input(4, 1);
+    for (int block = 0; block < 22; ++block) render(engine, 128);
+    until(engine, 2, meter);
+    input(2, 1); input(2, 0);
+    require(snapshot()[PF_PENDING_BAR] == 3 && snapshot()[PF_PENDING_BEAT] == 1, "R1 previews across the meter's barline");
+    input(4, 0);
+    require(snapshot()[PF_BAR_NUMBER] == 3 && snapshot()[PF_BEAT_NUMBER] == 1, "R1 lands across the barline");
+    input(4, 1);
+    for (int block = 0; block < 22; ++block) render(engine, 128);
+    input(7, 48);
+    input(2, 1); input(2, 0);
+    require(snapshot()[PF_PENDING_BAR] == 4 && snapshot()[PF_PENDING_BEAT] == 2, "spinner and pad offsets can be combined");
+    input(4, 0);
+    require(snapshot()[PF_BAR_NUMBER] == 4 && snapshot()[PF_BEAT_NUMBER] == 2, "the combined jump lands on the selected count");
+  }
+}
 void bar_jump_preserves_an_unfinished_capture() {
   Engine engine;
   load(engine, held_program(false));
@@ -195,6 +246,7 @@ void bar_jump_preserves_an_unfinished_capture() {
   event(engine, 0, 1, 1, 0, 1);
   until(engine, 1);
   event(engine, 0, 1, 2, 4, 1);
+  for (int block = 0; block < 22; ++block) render(engine, 128);
   event(engine, 0, 1, 3, 7, 96);
   event(engine, 0, 1, 4, 4, 0);
   double state[PF_FIELDS], channel[PF_CHANNEL_FIELDS];
@@ -878,6 +930,7 @@ void vocal_preflight_checks() {
 int main() {
   vocal_preflight_checks();
   pedal_bar_jump_cues_an_immediate_downbeat();
+  pedal_pads_shift_counts_in_both_meters();
   bar_jump_preserves_an_unfinished_capture();
   dedicated_pedal_checks();
   pedal_tempo_waits_for_the_next_downbeat(0, false);
