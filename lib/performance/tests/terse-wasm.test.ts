@@ -1252,7 +1252,9 @@ test('Home filters the same Arp take on the written downbeat', async () => {
   const selectionAt = (bar: number) => arp?.events.find(event => event.at.bar === bar);
   assert.equal(selectionAt(19)?.selectionId, selectionAt(17)?.selectionId);
   assert.equal(selectionAt(19)?.lowPass, true);
-  assert.equal(selectionAt(83)?.selectionId, selectionAt(16)?.selectionId);
+  const invert = song.cues.find(cue => cue.kind === 'commit' && cue.voiceId === 'arp-synth' && cue.sourceName === 'invert');
+  assert(invert?.selectionId);
+  assert.equal(selectionAt(83)?.selectionId, invert.selectionId);
   assert.equal(selectionAt(83)?.lowPass, true);
   const native = engine(Array.from(encodeCompiledProgram(song)));
   try {
@@ -1270,12 +1272,11 @@ test('Home filters the same Arp take on the written downbeat', async () => {
         native.process(input, [new Float32Array(count), new Float32Array(count)], count);
       }
     }
-    to(12);
-    native.control({ id: 'L1' });
     to(13);
     native.control({ id: 'L1' });
     to(14, 2500);
-    to(15);
+    native.control({ id: 'L1' });
+    to(15, 2500);
     to(17);
     const dry = render(native, 1024, 0);
     to(19);
@@ -1283,8 +1284,8 @@ test('Home filters the same Arp take on the written downbeat', async () => {
     const peak = (pcm: Float32Array) => Math.max(...pcm.map(Math.abs));
     assert(peak(dry) > .15, 'the dry base recording plays');
     assert(peak(filtered) > .001 && peak(filtered) < .045, 'filter attenuates the treble of that same recording');
-    to(42);
-    assert(render(native, 512, 0).every(sample => sample === 0), 'the next unmarked live section is dry of loop playback');
+    to(41);
+    assert(peak(render(native, 1024, 0).slice(256)) > .15, 'the written dry entrance removes the filter');
   } finally { native.dispose(); }
 });
 
