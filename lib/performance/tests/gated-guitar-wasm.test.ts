@@ -211,6 +211,7 @@ test('canonical Guitar voices use the rock amp across songs and a score can opt 
     'drunk-girls': ['guitar'],
     'all-i-want': [null],
     'tribulations': ['strum', 'pick', 'loud'],
+    'you-wanted-a-hit': ['g-main', 'g-bright'],
     'daft-punk': ['muted', 'strong'],
   };
   for (const [id, names] of Object.entries(guitars)) {
