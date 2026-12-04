@@ -22,7 +22,7 @@ bool Instrument::prepare(const uint8_t* packet, uint32_t bytes, const Profiles& 
       !valid(profiles) || bytes > 8 * 1024 * 1024 || !std::isfinite(config_.sample_rate) || config_.sample_rate <= 0 || config_.max_voices <= 0 ||
       !std::isfinite(config_.max_seconds) || config_.max_seconds <= 0 || !config_.block_capacity) return false;
   Engine candidate(pf_create(config_.sample_rate, PF_PRACTICE, config_.max_voices, config_.max_seconds, 4), pf_destroy);
-  if (!candidate || pf_set_tuner_output(candidate.get(), 0) < 0 || pf_prepare_voice_effects(candidate.get(), profiles.effects, profiles.counts.data(), profiles.revisions.data()) < 0 ||
+  if (!candidate || pf_set_click(candidate.get(), 1) < 0 || pf_set_tuner_output(candidate.get(), 0) < 0 || pf_prepare_voice_effects(candidate.get(), profiles.effects, profiles.counts.data(), profiles.revisions.data()) < 0 ||
       pf_load_compiled_bytes(candidate.get(), packet, bytes) < 0 || pf_set_microphone(candidate.get(), config_.microphone_ready ? 1 : 0) < 0) return false;
   for (const auto& wave : waves) {
     if (pf_prepare_external_wav(candidate.get(), wave.slot, wave.bytes.data(), uint32_t(wave.bytes.size())) < 0) return false;

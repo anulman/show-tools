@@ -497,7 +497,7 @@ void advance_vocal_preflight(pf_engine* engine, double frame) {
   engine->phase = PF_IDLE;
   emit(engine, PF_STATE, frame);
 }
-void render_segment(pf_engine* engine, const float* input, float* left, float* right, float* live_left, float* live_right, unsigned count, double start) {
+void render_segment(pf_engine* engine, const float* input, float* left, float* right, float* live_left, float* live_right, float* click_out, unsigned count, double start) {
   if (!count) return;
   if (engine->compiled && engine->profiles[PF_DEFAULT_PROFILE].rack) {
     engine->compiled->render(input, left, right, live_left, live_right, count, start, engine->bpm, live_active(engine), *engine->profiles[PF_DEFAULT_PROFILE].rack, *engine->profiles[PF_BACKUP_PROFILE].rack);
@@ -541,8 +541,11 @@ void render_segment(pf_engine* engine, const float* input, float* left, float* r
       const float* click = engine->clicks[accent];
       unsigned base = unsigned(std::floor(age));
       double value = (click[base] + (age - base) * (click[base + 1] - click[base])) * engine->click_gain;
-      if (left) left[index] = float(left[index] + value);
-      if (right) right[index] = float(right[index] + value);
+      if (click_out) click_out[index] = float(click_out[index] + value);
+      else {
+        if (left) left[index] = float(left[index] + value);
+        if (right) right[index] = float(right[index] + value);
+      }
     }
   }
   if (engine->mode != PF_TRACKER) st_render(engine->sampler, left, right, count, start);
@@ -1571,7 +1574,7 @@ void pf_flush(pf_engine* engine) {
   } while (count == 64);
   publish_beat_prediction_if_changed(engine);
 }
-static int process_stems(pf_engine* engine, const float* input, float* left, float* right, float* live_left, float* live_right, uint32_t frames, uint32_t& song_offset, uint32_t& song_frames) {
+static int process_stems(pf_engine* engine, const float* input, float* left, float* right, float* live_left, float* live_right, float* click, uint32_t frames, uint32_t& song_offset, uint32_t& song_frames) {
   if (!engine || !frame(engine->processed) || engine->processed < 0 || engine->processed + frames > safe_frame) return fail(engine, PF_ACTION_FAILED, "Invalid audio block");
   song_offset = song_frames = 0;
   pf_flush(engine);
@@ -1616,7 +1619,7 @@ static int process_stems(pf_engine* engine, const float* input, float* left, flo
       }
       render_segment(engine, input ? input + first : nullptr, left ? left + first : nullptr,
         right ? right + first : nullptr, live_left ? live_left + first : nullptr,
-        live_right ? live_right + first : nullptr, count, start + cursor);
+        live_right ? live_right + first : nullptr, click ? click + first : nullptr, count, start + cursor);
       if (finishing && !engine->compiled->printed_tail_frames()) {
         engine->finishing_printed_run = false;
         emit(engine, PF_STATE, start + cursor + performed);
@@ -1652,18 +1655,18 @@ static int process_stems(pf_engine* engine, const float* input, float* left, flo
 }
 int pf_process(pf_engine* engine, const float* input, float* left, float* right, uint32_t frames) {
   uint32_t offset, playing;
-  return process_stems(engine, input, left, right, nullptr, nullptr, frames, offset, playing);
+  return process_stems(engine, input, left, right, nullptr, nullptr, nullptr, frames, offset, playing);
 }
 int pf_process_stems(pf_engine* engine, const float* input, float* left, float* right, float* live_left, float* live_right, uint32_t frames) {
   uint32_t offset, playing;
-  return pf_process_stems_with_song_span(engine, input, left, right, live_left, live_right, frames, &offset, &playing);
+  return pf_process_stems_with_song_span(engine, input, left, right, live_left, live_right, nullptr, frames, &offset, &playing);
 }
 int pf_process_stems_with_song_span(pf_engine* engine, const float* input, float* left, float* right,
-                                    float* live_left, float* live_right, uint32_t frames,
+                                    float* live_left, float* live_right, float* click, uint32_t frames,
                                     uint32_t* song_offset, uint32_t* song_frames) {
-  const float* spans[] = {input, left, right, live_left, live_right};
-  if (!song_offset || !song_frames || !disjoint_audio(spans, 5, frames)) return -1;
-  return process_stems(engine, input, left, right, live_left, live_right, frames, *song_offset, *song_frames);
+  const float* spans[] = {input, left, right, live_left, live_right, click};
+  if (!song_offset || !song_frames || !disjoint_audio(spans, 6, frames)) return -1;
+  return process_stems(engine, input, left, right, live_left, live_right, click, frames, *song_offset, *song_frames);
 }
 int pf_render_idle_monitor(pf_engine* engine, const float* input, float* left, float* right, uint32_t frames) {
   return pf_render_idle_monitor_voice(engine, PF_DEFAULT_PROFILE, input, left, right, frames);

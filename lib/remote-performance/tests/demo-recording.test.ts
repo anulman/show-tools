@@ -32,6 +32,7 @@ test('the native desk records the exact song mix and serves the last completed W
     controller.setAudio('on');
     const audio = await until(ready);
     assert.equal(audio.performance.demo, 'idle');
+    assert.equal(audio.performance.state.click, true);
     assert.equal(audio.performance.audition, null);
     const target = { attempt: audio.attempt, hostEpoch: audio.performance.hostEpoch };
     const bootstrap = await fetch(base + 'session', { headers }).then(response => response.json());
@@ -86,7 +87,7 @@ test('the native desk records the exact song mix and serves the last completed W
     const finished = Buffer.from(await (await download()).arrayBuffer());
     assert(finished.length > 44 && finished.length < wav.length);
     assert(Array.from({ length: (finished.length - 44) / 2 }, (_, index) => finished.readInt16LE(44 + index * 2))
-      .some(sample => sample !== 8192), 'The enabled song click is included in the mono-input stereo mix');
+      .every(sample => sample === 8192), 'The hardware WAV retains processed input with the song click enabled');
 
     controller.setAudio('off');
     await until(() => controller.snapshot().audio.kind === 'off' ? true : undefined);
