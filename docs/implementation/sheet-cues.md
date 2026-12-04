@@ -40,7 +40,7 @@ The legacy `dyc-v1` ingestion path explicitly migrates `clb`, `1p*`, and numeric
 
 ## Knob-controlled backing
 
-A knob action with `next-bar` execution requires a recognized turn and applies on the following downbeat. For an essential restart, set the mapping's resume action to `guaranteed-next-bar`. The same downbeat restores the backing if the gesture was missed.
+A knob action with `next-bar` execution requires a recognized turn and applies on the following downbeat. For an essential restart, set the mapping's resume action to `guaranteed-next-bar`. The same downbeat restores the backing if the gesture was missed. Use `eighth-grid` for a gesture-triggered action on its written beat. A recognized late turn within the knob cue window applies on the next eighth.
 
 List the cells for essential breaks in the mapping's `guaranteedStops`. Each listed cell contains one stop with a written press beat, such as `2x`. Playback stops on that beat with or without the pad press. I Can Change uses guaranteed stops on beat 2 of bars 12 and 64 and guaranteed restarts on the downbeats of bars 13 and 65 for Disco Beat and Tom Toms.
 

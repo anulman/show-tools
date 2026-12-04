@@ -41,7 +41,7 @@
     { "cell": "P19", "voiceIds": ["disco-beat", "tom-toms"], "action": "resume", "execution": "guaranteed-next-bar" },
     { "cell": "BP19", "voiceIds": ["disco-beat", "tom-toms"], "action": "resume", "execution": "guaranteed-next-bar" },
     { "cell": "EI19", "voiceIds": ["tom-toms"], "action": "stop", "execution": "now" },
-    { "cell": "EJ19", "voiceIds": ["tom-toms"], "action": "resume", "execution": "now" }
+    { "cell": "EJ19", "voiceIds": ["tom-toms"], "action": "resume", "execution": "eighth-grid" }
   ],
   "liveParts": [{ "id": "vocals", "labelCell": "A10", "role": "default-live" }],
   "cueWindow": { "earlyMs": 25, "lateMs": 25, "ties": "reject" },

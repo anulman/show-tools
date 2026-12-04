@@ -1818,6 +1818,28 @@ void chart_knob_cues_and_tail() {
     until(fallback, 4);
     require(playing(0) && playing(1), "guaranteed resume starts both loops on the next downbeat regardless of knob travel");
   }
+  for (int offset : {-80, 80}) {
+    auto grid = song;
+    const auto knob = std::find(grid.begin(), grid.end(), PF_COMPILED_KNOB_MAGIC);
+    knob[2 + PF_COMPILED_KNOB_FIELDS + 5] = 2;
+    knob[2 + 3 * PF_COMPILED_KNOB_FIELDS + 5] = 3;
+    Engine quantized;
+    prepare(quantized, grid);
+    ok(quantized, pf_set_jiggle_thresholds(quantized, 4, 2));
+    ok(quantized, pf_start(quantized, 120, 1, 1, 6, 0, 0));
+    until(quantized, 1); ok(quantized, press(quantized, 1));
+    until(quantized, 4, 2); ok(quantized, pf_control(quantized, 5, -4, nullptr, 0));
+    const auto playing = [&](int id) { return take(quantized, id)[PF_TAKE_PLAYBACK_STATE] == int(patches::PlaybackState::playing); };
+    require(!playing(0) && playing(1), "the stop clears only its target voice");
+    render(quantized, 2000 + offset);
+    ok(quantized, pf_control(quantized, 5, 4, nullptr, 0));
+    require(!playing(0), "a grid resume does not launch at the gesture");
+    const uint32_t frames_until_grid = offset < 0 ? -offset : 2000 - offset;
+    render(quantized, frames_until_grid - 2);
+    require(!playing(0), "the voice waits until the next eligible eighth");
+    render(quantized, 4);
+    require(playing(0) && playing(1), "the grid boundary restarts the retained voice");
+  }
   Engine engine;
   prepare(engine, song);
   ok(engine, pf_set_jiggle_thresholds(engine, 4, 2));

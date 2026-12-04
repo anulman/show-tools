@@ -131,9 +131,9 @@ class Program {
   struct KnobCue {
     enum class State { waiting, scheduled, applied };
     int bar = 0, direction = 0;
-    double at = 0;
+    double at = 0, scheduled_at = 0;
     uint32_t voices = 0;
-    enum class Execution { now, next_bar, guaranteed_next_bar };
+    enum class Execution { now, next_bar, guaranteed_next_bar, eighth_grid };
     bool resume = false;
     Execution execution = Execution::now;
     State state = State::waiting;
