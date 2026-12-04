@@ -20,7 +20,7 @@ Use a song slug or a 1-indexed set-list number:
 
 Without a song, the command finds and activates a tab for `SHOW_TOOLS_SET_LIST_URL`, or opens that spreadsheet if absent. If that URL includes a `gid`, it selects the specified sheet. Otherwise an existing tab keeps its current sheet. `--no-cdp` requires an existing working CDP browser and never launches one. `--skip-open` suppresses initial song-chart or set-list opening; later practice events still open and select their requested chart. These flags can appear before or after the song.
 
-An explicit startup song selects its chart only. Choose the matching song separately in the practice UI. Later practice events identify their own song chart, so the helper follows UI song changes.
+An explicit startup song opens its chart first. In Hardware mode, the watcher then opens the song the Desk currently has selected, including in Standby. Selecting a song on the Desk switches Sheets before Start. If Sheets is still loading, the watcher keeps trying the latest target. Browser mode follows playback events from the practice UI.
 
 The CLI starts no audio or practice web server. Microphone capture still starts through **Start** in the page. Startup chart opening activates the chart tab once. Automatic bar following stays in the background and does not move keyboard focus away from the practice controls.
 

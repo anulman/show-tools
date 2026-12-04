@@ -55,6 +55,7 @@ test('gateway commands reach the native engine and attachment does not stop it',
   const controller = new PersistentDesk(sessionProfile(directory), installedPackage().installed);
   let server: ReturnType<typeof createGateway> | undefined;
   const followerAbort = new AbortController();
+  const observerAbort = new AbortController();
   let follower: Promise<void> | undefined;
   try {
     assert.equal(controller.snapshot().audio.kind, 'off');
@@ -107,7 +108,7 @@ test('gateway commands reach the native engine and attachment does not stop it',
     assert.deepEqual(updated.state.voiceEffects[1].effects, slapback);
     assert.equal((await edit(bootstrap.sessionId, 4, 0, 1, [])).outcome, 'rejected');
     const observer = await (await fetch(`${base}/api/session`, { headers })).json();
-    const stream = await fetch(`${base}/api/events`, { headers: { ...headers, 'x-session-id': observer.sessionId } });
+    const stream = await fetch(`${base}/api/events`, { headers: { ...headers, 'x-session-id': observer.sessionId }, signal: observerAbort.signal });
     assert.ok(stream.body);
     const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
     const nativeEvents = (async () => {
@@ -139,7 +140,9 @@ test('gateway commands reach the native engine and attachment does not stop it',
         }
       }
     })();
+    void nativeEvents.catch(() => {});
     const selected: string[] = [];
+    const openingBar = rangeForBar(song.chart, 1);
     let followerReady = false;
     let followerError: unknown;
     follower = followDeskCharts({ origin: 'https://desk.test', token: token.toString(), cdp: 'fixture', signal: followerAbort.signal,
@@ -162,6 +165,8 @@ test('gateway commands reach the native engine and attachment does not stop it',
       if (followerError) throw followerError;
       return followerReady ? true : undefined;
     });
+    await until(() => selected.length > 0 ? true : undefined, 'Idle Desk did not select the current song');
+    assert.deepEqual([...selected], [openingBar]);
     const bindingGeneration = audio.performance.state.inputRouting?.bindingGeneration;
     assert.ok(bindingGeneration);
     assert.equal((await command(5, 'inputAttach', { intentId: 'vertical-board', kind: 'physical', bindingGeneration, releasedMask: 1, heldMask: 0 })).outcome, 'applied');
@@ -177,13 +182,13 @@ test('gateway commands reach the native engine and attachment does not stop it',
     const again = await (await fetch(`${base}/api/session`, { headers })).json();
     assert.equal(again.view.audio.performance.state.runId, started.state.runId);
     const leadIn = rangeForBar(song.chart, null, 'count-in');
-    const openingBar = rangeForBar(song.chart, 1);
-    await until(() => selected.includes(openingBar) ? true : undefined, 'Direct Mac subscriber did not reach the first song bar');
-    assert.deepEqual(selected.slice(0, 2), [leadIn, openingBar]);
+    await until(() => selected.length >= 3 ? true : undefined, 'Direct Mac subscriber did not return to the first song bar');
+    assert.deepEqual(selected.slice(0, 3), [openingBar, leadIn, openingBar]);
     const stopped = await command(10, 'stop', {});
     assert.equal(stopped.outcome, 'applied');
     await reader.cancel();
   } finally {
+    observerAbort.abort();
     followerAbort.abort();
     await follower;
     await controller.close();
