@@ -43,12 +43,14 @@ function sendWrist(read: (reading: MotionReading) => void, start: number, frames
 
 test('actual shake UI enables input without audio startup and sends scoped typed external hits to the existing session', async () => {
   const source = await sourceForVM(new URL('../desk.ts', import.meta.url));
-  let listener: ((reading: MotionReading) => void) | undefined, pending = Promise.resolve(); let group: Node | undefined, removed = 0;
+  let listener: ((reading: MotionReading) => void) | undefined, pending = Promise.resolve(); let group: Node | undefined, recovery: Node | undefined, removed = 0;
   const surface: MotionSurface = { secure: true, available: true, async permission() { return 'granted'; },
     listen(receive) { listener = receive; return () => { removed++; listener = undefined; }; }, hide() { return () => {}; } };
+  const readListener = () => listener;
   const commands: unknown[] = [], errors: unknown[] = [];
   const context = { chartMotionInstrument, createWristAccent, TAMBOURINE_DEFAULTS, createTambourineTrace, readTambourineSettings: () => ({ tuning: TAMBOURINE_DEFAULTS, savedTuning: false, mode: 'all' }), song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote: false, audio: undefined,
     phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
+    transport: { after(node: Node) { recovery = node; } },
     document: { getElementById: () => null, createElement: () => new Node() },
     elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
     enablePhoneMotion: (options: Parameters<typeof enablePhoneMotion>[0]) => enablePhoneMotion({ ...options, surface }),
@@ -59,22 +61,29 @@ test('actual shake UI enables input without audio startup and sends scoped typed
   vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf('function mountPhoneMotion()'), source.indexOf('function browserModeBusy()')), context);
   vm.runInContext('mountPhoneMotion()', context);
-  assert(group); const button = group.children[0]; assert(button.textContent.includes('Tambourine'));
-  assert.equal(group.children[1]?.textContent, 'Audition Tambourine');
-  assert.equal(group.children.at(-1)?.textContent, 'Chart shake plays in bars 137–160');
+  assert(group && recovery); const button = recovery.children[0]; assert(button.textContent.includes('Tambourine'));
+  assert.equal(group.children[0]?.textContent, 'Audition Tambourine');
+  assert.equal(group.children.at(-1)?.textContent, 'Chart shake plays in bars 1–160');
   const picker = group.children.find(child => child.textContent === 'Audition sound')?.children[0];
   assert.deepEqual(picker?.children.map(option => option.textContent), ['Tambourine', 'Glockenspiel', 'Sleigh bells']);
-  assert.equal(group.children.length, 6, 'the three sounds share one audition and accent control');
+  assert.equal(group.children.length, 5, 'the three sounds share one audition and accent control');
   button.events.get('click')?.(); await pending;
   assert(button.textContent.startsWith('Disable shake')); assert.equal(context.audio, undefined);
   vm.runInContext('audio = { control: (control, options) => { captured.push({ control, options }); return Promise.resolve(); } }', Object.assign(context, { captured: commands }));
   assert(listener);
   sendWrist(listener, 100, [...still, ...accent]);
   assert.equal(commands.length, 1); assert.equal(JSON.stringify(commands[0]), JSON.stringify({ control: { id: 'external', slot: 1 }, options: { commandId: 'phone-motion/motion-fixture/1' } }));
+  vm.runInContext('phoneMotionAbort.abort()', context);
+  assert.equal(readListener(), undefined);
+  button.events.get('click')?.(); await pending;
+  const rejoined = readListener();
+  assert(rejoined, 'a fresh press restores motion without starting the song again');
+  sendWrist(rejoined, 100, [...still, ...accent]);
+  assert.equal(commands.length, 2);
   context.songGeneration++;
-  listener?.({ x: 0, y: 0, z: 0, time: 250, gravity: false });
-  listener?.({ x: 12, y: 0, z: 0, time: 400, gravity: false });
-  assert.equal(commands.length, 1); assert.equal(removed, 1); assert.equal(errors.length, 0);
+  readListener()?.({ x: 0, y: 0, z: 0, time: 250, gravity: false });
+  readListener()?.({ x: 12, y: 0, z: 0, time: 400, gravity: false });
+  assert.equal(commands.length, 2); assert.equal(removed, 2); assert.equal(errors.length, 0);
 });
 
 for (const song of [christmas, tribulations]) {
@@ -105,7 +114,7 @@ for (const song of [christmas, tribulations]) {
       phoneMotionAbort: undefined, phoneMotionStartAbort: undefined, armPhoneMotionOnStart: undefined,
       chartMotionInstrument, chartBarLabel, createWristAccent, createTambourineTrace, calibratePhoneShake, TAMBOURINE_DEFAULTS,
       readTambourineSettings: () => ({ tuning: savedTuning, savedTuning: true, mode: 'all' }),
-      transport: { before() {} },
+      transport: { before() {}, after() {} },
       window: { matchMedia: () => ({ matches: true }) },
       document: { getElementById: () => null, createElement: () => new Node() },
       crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
@@ -180,6 +189,7 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
       readTambourineSettings: () => ({ tuning: TAMBOURINE_DEFAULTS, savedTuning: false, mode: 'all' }),
       song: tribulations, chartBarLabel, songGeneration: 1, switching: false, starting: false, remote, audio: remote || running ? audio : undefined,
       phoneMotionAbort: undefined, armPhoneMotionOnStart: undefined, phoneAuditionTransition: Promise.resolve(), crypto: { randomUUID: () => 'motion-fixture' }, AbortController, DOMException,
+      transport: { after() {} },
       document: { getElementById: () => null, createElement: () => new Node() },
       elements: { 'live-voices': { insertAdjacentElement(_position: string, element: Node) { group = element; } } },
       enablePhoneMotion: (options: Parameters<typeof enablePhoneMotion>[0]) => {
@@ -198,7 +208,7 @@ for (const { remote, running } of [{ remote: false, running: false }, { remote: 
     vm.runInContext(source.slice(source.indexOf('function mountPhoneMotion()'), source.indexOf('function browserModeBusy()')), context);
     vm.runInContext('mountPhoneMotion()', context);
     assert(group);
-    const button = group.children[1];
+    const button = group.children[0];
     button.events.get('click')?.();
     assert.equal(context.audio, audio, 'browser playback unlock starts in the click');
     assert.deepEqual(commands, []);

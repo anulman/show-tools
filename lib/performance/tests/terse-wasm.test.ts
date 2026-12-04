@@ -12,6 +12,7 @@ import { NativePerformance } from '../wasm-performance.js';
 import { PF } from '../wasm-abi.js';
 import { TunerStateSchema } from '../../tuner/schema.js';
 import tribulations from '../../../songs/tribulations.js';
+import christmas from '../../../songs/christmas.js';
 
 const module = await WebAssembly.compile(await readFile(new URL('../../../ui/practice/wasm/manual-clock.wasm', import.meta.url)));
 function engine(program: readonly number[], profiles?: Parameters<NativePerformance['prepareVoiceEffects']>[0], sampleRate = 8000) {
@@ -798,8 +799,22 @@ test('canonical Drunk Girls pickup loop restarts in 0.8 and crosses numbered one
   } finally { native.dispose(); }
 });
 
-test('canonical All I Want waits for Start, fires the vocal pads immediately, and follows the written backing', async () => {
-  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/all-i-want.musicxml', import.meta.url), 'utf8'));
+for (const timing of ['quantized', 'immediate'] as const) test(`All I Want can play ${timing} vocals and follow the written backing`, async () => {
+  const canonical = await readMusicXmlSong(await readFile(new URL('../../../songs/all-i-want.musicxml', import.meta.url), 'utf8'));
+  assert(canonical.source && canonical.mapping);
+  const play = canonical.song.cues.filter(cue => cue.kind === 'play' && (cue.sourceName === 'ahoh' || cue.sourceName === 'lala'));
+  for (const [name, beat] of [['ahoh', 0], ['lala', 3.5]] as const) {
+    const cues = play.filter(cue => cue.sourceName === name);
+    assert(cues.length > 0);
+    assert(cues.every(cue => cue.playbackMode === 'quantized-one-shot' && cue.execution.kind === 'beat' && cue.execution.beat === beat));
+  }
+  let { song } = canonical;
+  if (timing === 'immediate') {
+    const values = canonical.source.values.map(row => row.map(cell =>
+      cell === '1po(ahoh)1' ? 'p(ahoh)' : cell === '(4)&po(lala)4&' ? 'p(lala)' : cell));
+    const { xml } = await importSheetMusicXml({ source: { ...canonical.source, values }, mapping: canonical.mapping });
+    song = (await readMusicXmlSong(xml)).song;
+  }
   assert(song.executable);
   const piano = song.followTracks?.find(track => track.voiceId === 'piano');
   const guitar = song.followTracks?.find(track => track.voiceId === 'guitar');
@@ -897,6 +912,21 @@ test('canonical All I Want waits for Start, fires the vocal pads immediately, an
     vocalPad(2);
     render(native, 1, 0);
     const firstAttack = native.compiledTake(ahoh);
+    if (timing === 'quantized') {
+      assert.equal(firstAttack.selectionIndex, null, 'the unmarked pad press does not launch the vocal');
+      const firstCue = play.find(cue => cue.sourceName === 'ahoh');
+      assert(firstCue);
+      const cueLabel = song.chart.bars[firstCue.bar - 1]?.label;
+      assert(cueLabel);
+      native.stop();
+      start(cueLabel);
+      at(cueLabel, 1);
+      vocalPad(2);
+      assert(render(native, 2048, 0).some(value => Math.abs(value) > .05), 'the written beat-1 cue fires the captured vocal');
+      render(native, 1024, 0);
+      assert.equal(native.compiledTake(ahoh).selectionIndex, null, 'the quantized cue plays once');
+      return;
+    }
     assert(firstAttack.selectionIndex !== null, 'the pad launches between beats and outside a marked bar');
     assert(firstAttack.phase >= attack - 160 && firstAttack.phase <= attack, 'one-shot playback starts within 20 ms before the recorded attack');
     vocalPad(3);
@@ -1020,47 +1050,43 @@ test('All My Friends follows named Piano 1 loops captured at matching pickups', 
   } finally { native.dispose(); }
 });
 
-test('Tribulations uses the same four recorded samples for Audition and chart playback', async () => {
-  assert(tribulations.compiled);
-  const native = engine(Array.from(encodeCompiledProgram(tribulations.compiled)), undefined, 48000);
-  try {
-    const samples = await prepareDeclaredExternalAssets(tribulations.compiled.externalSamples);
-    assert.deepEqual(samples.map(sample => sample.slot), [0, 1, 2, 3]);
-    for (const { slot, bytes } of samples) native.prepareExternalWav(slot, bytes);
-    const auditions: Float32Array[] = [];
-    assert.throws(() => native.auditionTambourine(127, 0));
-    native.auditionTambourine(0);
-    assert(render(native, 2048, 0).every(value => value === 0));
-    for (const { slot } of samples) {
-      native.auditionTambourine(127, slot);
-      const pcm = render(native, 2048, 0);
-      assert(pcm.some(value => Math.abs(value) > .001), `audible sample in slot ${slot}`);
-      assert(!auditions.some(prior => prior.every((value, frame) => value === pcm[frame])), 'each slot sounds different');
-      auditions.push(pcm);
-      native.auditionTambourine(-1);
-      assert(render(native, 2048, 0).every(value => value === 0), 'ending audition clears tails');
+for (const song of [tribulations, christmas]) {
+  test(`${song.id} motion plays the same asset as audition at any bar of the song`, async () => {
+    assert(song.compiled);
+    const native = engine(Array.from(encodeCompiledProgram(song.compiled)), undefined, 48000);
+    try {
+      const samples = await prepareDeclaredExternalAssets(song.compiled.externalSamples);
+      const expected = song.id === 'tribulations' ? [0, 1, 2, 3, 32, 33, 34, 35] : [0, 1, 2];
+      assert.deepEqual(samples.map(sample => sample.slot), expected);
+      for (const { slot, bytes } of samples) native.prepareExternalWav(slot, bytes);
+      assert.throws(() => native.auditionTambourine(127, 0));
       native.auditionTambourine(0);
-    }
-
-    native.start({ runId: 'outside-window', bpm: 120, countInBars: 0, startBar: 1, endBar: 1 });
-    until(native, 1);
-    native.control({ id: 'external', slot: 0 });
-    assert(render(native, 2048, 0).every(value => value === 0), 'chart input outside the window is silent');
-    native.auditionTambourine(0);
-    native.auditionTambourine(127, 0);
-    assert.deepEqual(render(native, 2048, 0), auditions[0], 'running audition bypasses only the chart window');
-    native.stop();
-    assert.throws(() => native.auditionTambourine(127, 0), 'Stop disarms audition');
-
-    for (const { slot } of samples) {
-      native.start({ runId: `chart-sample-${slot}`, bpm: 120, countInBars: 0, startBar: 160, endBar: 160 });
-      until(native, 160);
-      native.control({ id: 'external', slot });
-      assert.deepEqual(render(native, 2048, 0), auditions[slot]);
-      native.stop();
-    }
-  } finally { native.dispose(); }
-});
+      assert(render(native, 2048, 0).every(value => value === 0));
+      const auditions = new Map<number, Float32Array>();
+      for (const { slot } of samples) {
+        native.auditionTambourine(127, slot);
+        const pcm = render(native, 2048, 0);
+        assert(pcm.some(value => Math.abs(value) > .001), `audible sample in slot ${slot}`);
+        auditions.set(slot, pcm);
+        native.auditionTambourine(-1);
+        assert(render(native, 2048, 0).every(value => value === 0));
+        native.auditionTambourine(0);
+      }
+      native.auditionTambourine(-1);
+      const last = song.chart.bars.length;
+      for (const bar of [1, Math.floor(last / 2), last]) for (const { slot } of samples) {
+        native.start({ runId: `chart-sample-${bar}-${slot}`, bpm: 120, countInBars: 0, startBar: bar, endBar: bar });
+        for (let block = 0; native.state().bar === null && block < 384; block++) render(native, 128, 0);
+        assert.equal(native.state().phase, 'playing');
+        assert.equal(native.state().bar, bar);
+        native.control({ id: 'external', slot });
+        assert.deepEqual(render(native, 2048, 0), auditions.get(slot), `slot ${slot} fires immediately at bar ${bar}`);
+        native.stop();
+      }
+      assert.throws(() => native.auditionTambourine(127, 0), 'Stop disarms audition');
+    } finally { native.dispose(); }
+  });
+}
 
 test('phrase play switches between the second phrase and the full capture', async () => {
   const { source, mapping } = terseCaptureInput();

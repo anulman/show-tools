@@ -812,12 +812,18 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     phoneMotionAbort?.abort();
     armPhoneMotionOnStart = undefined;
     document.getElementById('phone-motion-controls')?.remove();
+    document.getElementById('phone-motion-live-controls')?.remove();
     const currentChart = song?.chart;
     const sources = song?.compiled?.externalSamples?.filter(sample => sample.asset) ?? [];
     if (!sources.length) return;
     const group = document.createElement('section');
     group.id = 'phone-motion-controls';
     group.className = 'voice-row';
+    const liveControls = document.createElement('section');
+    liveControls.id = 'phone-motion-live-controls';
+    liveControls.className = 'voice-row';
+    liveControls.hidden = true;
+    transport.after(liveControls);
     const seen = new Set<string>();
     const isTribulations = song?.id === 'tribulations';
     const auditionChoices = isTribulations ? ['tambourine', 'glockenspiel', 'sleigh-bells'].flatMap(id => {
@@ -1004,7 +1010,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
         if (!auditioning && (tambourine || instrument)) armPhoneMotionOnStart ??= () => enable(true);
         if (auditioning) openAudition = () => enable(false);
         button.addEventListener('click', () => { void act(() => enable(false)); });
-        group.append(button);
+        (auditioning ? group : liveControls).append(button);
         return button;
       };
       addMotionButton(false);
@@ -1194,9 +1200,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     const preview = observed ? remoteDesk?.auditionProfile() : undefined;
     const motionControls = document.getElementById('phone-motion-controls');
     motionControls?.toggleAttribute('hidden', !observed);
-    motionControls?.querySelectorAll<HTMLButtonElement>('[data-motion-mode="chart"]').forEach(button => {
-      button.hidden = !isRunning();
-    });
+    const liveMotionControls = document.getElementById('phone-motion-live-controls');
+    liveMotionControls?.toggleAttribute('hidden', !observed || !isRunning());
     for (const { button, profile } of auditionButtons) {
       button.hidden = preview === undefined;
       button.disabled = effectsLocked || effectsApplying;
