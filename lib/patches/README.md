@@ -4,7 +4,7 @@ This standalone C++17 module renders ordered, full-output effects. Slapback and 
 
 The performance engine owns routing, effect activation, capture admission and recording boundaries. This module supplies prepared racks, capture storage and evolving playback; it does not select musical controls or schedule captures. The Performance Desk is the supported browser UI. Native/WASM fixtures do not establish physical device latency.
 
-The Drunk Girls guitar uses two rock voicings on playback. The score enables them with `rockGuitar: true` on its periodic guitar sustain. The playback amp receives recorded or smoothed audio after the pitch and wah controls. The microphone route and retained capture use the original source rack.
+Guitar voices default to the rock amp for monitoring and playback. Set a score voice’s `guitarEffect` to `off` to bypass the amp. The playback amp receives recorded or smoothed audio after the pitch and wah controls. Retained capture uses the original source rack ahead of the monitor amp.
 
 The audition tool exposes both voicings. Use `drunk-girls-rock-phrase` for a complete take and `drunk-girls-rock-hold` for the smoothed note. Both use oversampled distortion and the same measured cabinet. The phrase version blends in more of the existing Legato fuzz string model. As each recorded note decays, the string model fades first and the cabinet cuts as the source goes quiet. The hold version adds a short pick attack and a midrange boost. It uses less of the string model to keep the decay even.
 

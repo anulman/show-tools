@@ -260,7 +260,9 @@ test('prepared external sample binding survives canonical XML and stays separate
   assert.deepEqual(second.song.externalSamples, song.externalSamples);
   const { encodeCompiledProgram } = await import('../compiled-native.js');
   const encoded = encodeCompiledProgram(second.song);
-  assert.deepEqual(Array.from(encoded.slice(-7)), [0x50464531, 1, 0, 8, 0, 10, 0]);
+  const section = encoded.indexOf(PF.COMPILED_EXTERNAL_MAGIC);
+  assert(section >= 0);
+  assert.deepEqual(Array.from(encoded.slice(section, section + 7)), [PF.COMPILED_EXTERNAL_MAGIC, 1, 0, 8, 0, 10, 0]);
   assert.throws(() => decodeCompiledSong({ ...song, externalSamples: [...song.externalSamples ?? [], ...song.externalSamples ?? []] }), /external sample/);
 });
 
@@ -289,7 +291,9 @@ test('explicit per-note fixture order is canonical data and encodes manual nativ
   assert.deepEqual(second.song.noteBanks, song.noteBanks);
   const { encodeCompiledProgram } = await import('../compiled-native.js');
   const encoded = encodeCompiledProgram(second.song);
-  assert.deepEqual(Array.from(encoded.slice(-17)), [0x50464e31, 3, 3, 8, 8, 0, 25, 3, 9, 8, 1.5, 25, 3, 8, 9, 2, 25]);
+  const section = encoded.indexOf(PF.COMPILED_NOTES_MAGIC);
+  assert(section >= 0);
+  assert.deepEqual(Array.from(encoded.slice(section, section + 17)), [PF.COMPILED_NOTES_MAGIC, 3, 3, 8, 8, 0, 25, 3, 9, 8, 1.5, 25, 3, 8, 9, 2, 25]);
   assert.throws(() => decodeCompiledSong({ ...song, noteBanks: [{ ...song.noteBanks?.[0], notes: [{ slot: 8, at: { bar: 9, beat: 0 } }, { slot: 9, at: { bar: 8, beat: 0 } }] }] }), /note order/);
 });
 

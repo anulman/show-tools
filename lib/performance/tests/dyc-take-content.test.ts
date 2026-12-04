@@ -155,7 +155,10 @@ test('stored pickup take keeps its ending while playback skips it and wraps at a
   assert.equal(loop.takes[0].phrase, '/1/-|/2/-|/3/-|/4/-');
   assert.deepEqual(loop.selections[0].window, { kind: 'intro-loop', repeatBeginCount: 4, endCount: 12 });
   const rate = 16000;
-  const engine = createEngine(rate, loop);
+  const engine = createEngine(rate, {
+    ...loop,
+    voices: loop.voices.map(voice => voice.id === 'guitar' ? { ...voice, guitarEffect: 'off' } : voice),
+  });
   const inputAt = (count: number) => count < 0 ? .05 : (Math.floor(count / 4) + 1) / 10;
   let frame = 0;
   function renderUntil(end: number, input?: (frame: number) => number) {

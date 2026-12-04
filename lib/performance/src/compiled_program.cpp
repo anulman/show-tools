@@ -1,4 +1,5 @@
 #include "compiled_program.h"
+#include "drunk_girls_rock_guitar.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -152,6 +153,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   uint64_t rotation_offset = 0, window_offset = 0, external_offset = 0, note_offset = 0, profile_offset = 0, sustain_offset = 0, intro_offset = 0, overlap_offset = 0, cursor = needed;
   uint64_t wah_bend_offset = 0, rock_guitar_offset = 0;
   int wah_bend_count = 0, rock_guitar_count = 0;
+  bool guitar_take_rows = false;
   uint64_t edge_offset = 0, knob_offset = 0, note_press_offset = 0;
   int note_press_count = 0;
   int knob_count = 0, tail_bar = 0, preflight_count = 0, preflight_midi = -1;
@@ -219,7 +221,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       wah_bend_offset = cursor;
       wah_bend_count = int(data[cursor + 1]);
       cursor += 2 + wah_bend_count;
-    } else if (data[cursor] == PF_COMPILED_ROCK_GUITAR_MAGIC) {
+    } else if (data[cursor] == PF_COMPILED_ROCK_GUITAR_MAGIC || data[cursor] == PF_COMPILED_GUITAR_TAKES_MAGIC) {
+      guitar_take_rows = data[cursor] == PF_COMPILED_GUITAR_TAKES_MAGIC;
       if (rock_guitar_offset || fields - cursor < 2 || !whole(data[cursor + 1], PF_COMPILED_MAX_TAKES)
         || data[cursor + 1] < 1) return nullptr;
       rock_guitar_offset = cursor;
@@ -652,6 +655,11 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   }
   for (int id = 0; id < rock_guitar_count; ++id) {
     const double selection = data[rock_guitar_offset + 2 + id];
+    if (guitar_take_rows) {
+      if (!index(selection, program->take_count_) || program->takes_[int(selection)].rock_guitar) return nullptr;
+      program->takes_[int(selection)].rock_guitar = true;
+      continue;
+    }
     if (!whole(selection, PF_MAX_EVENTS - 1)) return nullptr;
     const auto* end = program->selection_windows_.get() + program->window_count_;
     const auto* view = std::find_if(program->selection_windows_.get() + next_window,
@@ -830,6 +838,18 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (take >= 0 && program->takes_[take].edge_capture)
       cue.word_window = held ? edge_playback_tolerance : individual_word_playback_tolerance;
   }
+  if (guitar_take_rows) {
+    bool guitar[PF_VOICE_PROFILES]{}, other[PF_VOICE_PROFILES]{};
+    for (int id = 0; id < program->take_count_; ++id) {
+      const auto& take = program->takes_[id];
+      (take.rock_guitar ? guitar : other)[take.profile] = true;
+    }
+    for (int profile = 0; profile < PF_VOICE_PROFILES; ++profile) {
+      if (!guitar[profile] || other[profile]) continue;
+      program->guitar_monitor_[profile] = patches::make_drunk_girls_rock_guitar(rate, patches::RockGuitarArticulation::phrase);
+      if (!program->guitar_monitor_[profile]) return nullptr;
+    }
+  }
   if (!definitions || !revisions || !program->prepare_effects(definitions, revisions)) return nullptr;
   return program;
 }
@@ -867,6 +887,7 @@ bool Program::prepare_effects(const patches::Rack* const* definitions, const uin
   for (int voice = 0; voice < PF_VOICE_PROFILES; ++voice) {
     if (voices_[voice]) estimated += voices_[voice]->memory_bytes();
     if (tails_[voice]) estimated += tails_[voice]->memory_bytes();
+    if (guitar_monitor_[voice]) estimated += guitar_monitor_[voice]->memory_bytes();
     if (!stale[voice]) continue;
     voices[voice] = definitions[voice]->snapshot(); tails[voice] = definitions[voice]->snapshot();
     if (!voices[voice] || !tails[voice]) return false;
@@ -1014,6 +1035,7 @@ void Program::stop(bool finish_printed) noexcept {
   for (int button = 0; button < PF_CHANNELS; ++button) { gated_[button] = held_[button] = -1; button_down_[button] = false; input_owner_[button] = 0; } error_ = PF_OK;
   for (int id = 0; id < cue_count_; ++id) pending_[id] = {};
   for (int voice = 0; voice < PF_VOICE_PROFILES; ++voice) { if (voices_[voice]) voices_[voice]->reset(); if (tails_[voice]) tails_[voice]->reset(); drain_[voice] = 0; detached_tail_[voice] = false; tail_generation_[voice] = 0; }
+  for (auto& effect : guitar_monitor_) if (effect) effect->reset();
   drain_[default_route] = 0; drain_[backup_route] = 0;
   std::fill(handed_off_, handed_off_ + PF_VOICE_PROFILES, false);
   for (int id = 0; id < take_count_; ++id) for (auto& playback : takes_[id].playback)
@@ -1024,6 +1046,7 @@ void Program::microphone_lost() noexcept {
   cancel_edge_capture();
   if (active_capture_.take >= 0) takes_[active_capture_.take].cache[active_capture_.bank]->reset_for_capture();
   active_capture_ = {}; live_route_ = -1; monitor_route_ = default_route; rotation_deadline_frame_ = -1; clear_gesture();
+  for (auto& effect : guitar_monitor_) if (effect) effect->reset();
   for (int id = 0; id < cue_count_; ++id) pending_[id] = {};
   for (int voice = 0; voice < PF_VOICE_PROFILES; ++voice) { voices_[voice]->reset(); tails_[voice]->reset(); drain_[voice] = 0; detached_tail_[voice] = false; tail_generation_[voice] = 0; }
   drain_[default_route] = 0; drain_[backup_route] = 0;
@@ -2521,6 +2544,11 @@ void Program::shift_beat(int bar, int count, double frame, double bpm, bool live
   beat(PF_PLAYING, bar, count, 0, frame, bpm, live);
   if (bar > previous_bar && count != 1) apply_bar_actions(bar);
 }
+patches::Stereo Program::voice_monitor(int profile, patches::Stereo input) noexcept {
+  if (profile < 0 || profile >= PF_VOICE_PROFILES || !guitar_monitor_[profile]) return input;
+  const auto output = guitar_monitor_[profile]->process(input);
+  return {output.left * patches::rock_guitar_phrase_gain, output.right * patches::rock_guitar_phrase_gain};
+}
 void Program::render(const float* input, float* left, float* right, float* live_left, float* live_right,
   uint32_t frames, double frame, double bpm, bool live, patches::Rack& default_rack, patches::Rack& backup_rack) noexcept {
   bpm_ = bpm;
@@ -2545,14 +2573,17 @@ void Program::render(const float* input, float* left, float* right, float* live_
         }
         if (outgoing < PF_VOICE_PROFILES) handed_off_[outgoing] = false;
         monitor_route_ = desired; drain_[desired] = 0;
-        if (desired < PF_VOICE_PROFILES) { detached_tail_[desired] = false; tail_generation_[desired] = 0; handed_off_[desired] = false; }
+        if (desired < PF_VOICE_PROFILES) {
+          detached_tail_[desired] = false; tail_generation_[desired] = 0; handed_off_[desired] = false;
+          if (guitar_monitor_[desired]) guitar_monitor_[desired]->reset();
+        }
       }
-      current = rack_for(desired).process({source, source}); monitor = current;
+      current = rack_for(desired).process({source, source}); monitor = voice_monitor(desired, current);
       patches::Stereo captured = current;
       if (recording_voice >= 0 && recording_voice != desired) captured = voices_[recording_voice]->process({source, source});
       for (int profile = 0; profile < route_count; ++profile) if (profile != desired && drain_[profile]) {
         patches::Rack& rack = profile < PF_VOICE_PROFILES && detached_tail_[profile] ? *tails_[profile] : rack_for(profile);
-        patches::Stereo tail = rack.process({}); --drain_[profile]; monitor.left += tail.left; monitor.right += tail.right;
+        patches::Stereo tail = voice_monitor(profile, rack.process({})); --drain_[profile]; monitor.left += tail.left; monitor.right += tail.right;
       }
       if (active_capture_.take >= 0) {
         auto& cache = takes_[active_capture_.take].cache[active_capture_.bank];

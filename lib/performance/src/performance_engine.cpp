@@ -483,7 +483,8 @@ void render_voice(pf_engine* engine, uint32_t profile, const float* input, float
   auto& rack = *engine->profiles[profile].rack;
   for (uint32_t index = 0; index < frames; ++index) {
     float value = input && std::isfinite(input[index]) ? input[index] : 0;
-    const auto output = rack.process({value, value});
+    const auto processed = rack.process({value, value});
+    const auto output = engine->compiled ? engine->compiled->voice_monitor(profile, processed) : processed;
     if (left) left[index] += output.left;
     if (right) right[index] += output.right;
   }
