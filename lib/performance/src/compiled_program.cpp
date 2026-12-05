@@ -191,6 +191,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   uint64_t edge_offset = 0, knob_offset = 0, note_press_offset = 0;
   int note_press_count = 0;
   int knob_count = 0, tail_bar = 0, preflight_count = 0, preflight_midi = -1;
+  bool tail_stops_backing = false;
   uint64_t preflight_offset = 0;
   TuningSetup tuning_setup;
   int ready_layers_count = 0;
@@ -312,7 +313,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       cursor += 2 + uint64_t(knob_count) * PF_COMPILED_KNOB_FIELDS;
     } else if (data[cursor] == PF_COMPILED_TAIL_MAGIC) {
       if (data[1] != PF_COMPILED_VERSION || tail_bar || fields - cursor < 3
-        || data[cursor + 1] != 1 || data[cursor + 2] != data[3]) return nullptr;
+        || !whole(data[cursor + 1], 1) || data[cursor + 2] != data[3]) return nullptr;
+      tail_stops_backing = data[cursor + 1] == 1;
       tail_bar = int(data[cursor + 2]);
       cursor += 3;
     } else if (data[cursor] == PF_COMPILED_READY_LAYERS_MAGIC) {
@@ -352,6 +354,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   program->member_count_ = int(data[10]); program->playback_count_ = int(data[11]);
   for (int button = 0; button < PF_CHANNELS; ++button) program->binding_[button] = int(data[12 + button]);
   program->tail_bar_ = tail_bar;
+  program->tail_stops_backing_ = tail_stops_backing;
   program->tuning_setup_ = tuning_setup;
   program->knob_count_ = knob_count;
   if (knob_count) {
@@ -2608,7 +2611,7 @@ void Program::apply_bar_actions(int bar) noexcept {
     if (cue.bar + 1 == bar && (cue.state == KnobCue::State::scheduled
       || (cue.state == KnobCue::State::waiting && cue.execution == KnobCue::Execution::guaranteed_next_bar))) apply_knob_cue(cue);
   }
-  if (bar == tail_bar_) for (int voice = 0; voice < PF_CHANNELS; ++voice) stop_voice(voice, true);
+  if (tail_stops_backing_ && in_tail(bar)) for (int voice = 0; voice < PF_CHANNELS; ++voice) stop_voice(voice, true);
 }
 void Program::relocate(int bar, double frame, double bpm, bool live, int count) noexcept {
   const double destination = (bar - 1) * beats_ + count - 1;

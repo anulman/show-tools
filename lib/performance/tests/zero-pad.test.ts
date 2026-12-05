@@ -85,7 +85,7 @@ test('zero-pad motion playback preserves one WAV and multiple disjoint windows t
   assert.equal(prepared.length, 1);
   assert.deepEqual(Buffer.from(prepared[0].bytes), bytes);
   assert.deepEqual(Array.from(encodeCompiledProgram(restored).subarray(PF.COMPILED_HEADER_FIELDS)),
-    [PF.COMPILED_EXTERNAL_MAGIC, 3, 5, 1, 0, 2, 0, 5, 3, 0, 4, 0, 5, 5, 0, 6, 0]);
+    [PF.COMPILED_EXTERNAL_MAGIC, 3, 5, 1, 0, 2, 0, 5, 3, 0, 4, 0, 5, 5, 0, 6, 0, PF.COMPILED_TAIL_MAGIC, 0, 5]);
   assert.throws(() => decodeCompiledSong({ ...song, externalSamples: [{
     ...externalSamples[0], additionalWindows: [{ begin: { bar: 1, beat: 1 }, end: { bar: 2, beat: 0 } }],
   }] }), /Invalid external sample chart window/);
