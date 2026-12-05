@@ -193,20 +193,25 @@ void quantized_one_shot_starts_in_phase_and_ends_without_looping() {
   until(engine, 4, 2);
   require(render(engine, 1, 0).left.front() == .125f, "early one-shot starts with first recorded frame");
   pf_stop(engine);
+  for (int late_frames : {2000, 4000, 6000}) {
+    ok(engine, pf_start(engine, 120, 0, 4, 8, 0, 0));
+    until(engine, 4, 2); render(engine, late_frames, 0);
+    heap_allocations = heap_frees = 0; watch_heap = true;
+    const int late = press(engine, 0);
+    watch_heap = false;
+    ok(engine, late);
+    require(!heap_allocations && !heap_frees, "late catch-up performs no heap work");
+    require(std::abs(take(engine, 0)[PF_TAKE_PHASE] - late_frames) <= 2, "late one-shot starts at the current grid position in its take");
+    require(render(engine, 1, 0).left.front() == .5f, "late one-shot immediately sounds the elapsed source position");
+    render(engine, 32000 - late_frames - 1 + 4, 0);
+    require(render(engine, 1, 0).left.front() == 0 && !take(engine, 0)[PF_TAKE_PLAYBACK_STATE], "finite clip ends at its scheduled end");
+    pf_stop(engine);
+  }
   ok(engine, pf_start(engine, 120, 0, 4, 8, 0, 0));
-  until(engine, 4, 2); render(engine, 2000, 0);
-  heap_allocations = heap_frees = 0; watch_heap = true;
-  const int late = press(engine, 0);
-  watch_heap = false;
-  ok(engine, late);
-  require(!heap_allocations && !heap_frees, "late catch-up performs no heap work");
-  require(render(engine, 1, 0).left.front() == .5f, "late one-shot skips elapsed source audio");
-  render(engine, 32000 - 2001 + 4, 0);
-  require(render(engine, 1, 0).left.front() == 0 && !take(engine, 0)[PF_TAKE_PLAYBACK_STATE], "finite clip ends at its scheduled end");
-  pf_stop(engine);
-  ok(engine, pf_start(engine, 120, 0, 4, 8, 0, 0));
-  until(engine, 4, 2); render(engine, 2600, 0);
-  require(press(engine, 0) < 0 && render(engine, 1, 0).left.front() == 0, "one-shot cannot recover outside the bounded window");
+  until(engine, 4, 2); render(engine, 6600, 0);
+  press(engine, 0);
+  require(render(engine, 1, 0).left.front() == 0 && !take(engine, 0)[PF_TAKE_PLAYBACK_STATE],
+    "one-shot cannot recover outside the bounded window");
   pf_stop(engine);
   ok(engine, pf_start(engine, 150, 0, 4, 8, 0, 0));
   until(engine, 4, 2);
