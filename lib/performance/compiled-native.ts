@@ -1,5 +1,5 @@
 import { CONTROL_IDS, INPUT_PACKET_MAGIC, inputBindingRows } from './model.js';
-import { decodeCompiledSong } from './compiled-song.js';
+import { decodeCompiledSong, samplePitchPlayback } from './compiled-song.js';
 import type { CompiledSong } from './compiled-song.js';
 import { PF } from './wasm-abi.js';
 
@@ -105,6 +105,13 @@ function encodeProgram(song: CompiledSong): Float64Array {
     ...(song.releaseCapturePairs ?? []).flatMap(pair => [indexOf(takes, pair.firstTakeId), pair.secondTakeId === undefined ? -1 : indexOf(takes, pair.secondTakeId)]),
     ...(song.playbackPairs ?? []).flatMap(pair => [CONTROL_IDS.indexOf(pair.buttonId), pair.first.bar, pair.first.beat, indexOf(selections, pair.firstSelectionId), indexOf(selections, pair.secondSelectionId)]),
   ] : [];
+  const pitches = song.samplePitches?.length ? [PF.COMPILED_SAMPLE_PITCH_MAGIC, song.samplePitches.length,
+    ...song.samplePitches.flatMap(pitch => {
+      const target = samplePitchPlayback(song, pitch);
+      if (!target) throw new Error('Pitched sample must address one playback.');
+      return [target.kind === 'cue' ? -1 : target.step, target.index, pitch.midi];
+    }),
+  ] : [];
   const knob = song.knobCues?.length ? [PF.COMPILED_KNOB_MAGIC, song.knobCues.length,
     ...song.knobCues.flatMap(cue => [
       cue.at.bar, cue.at.beat, cue.direction === 'cw' ? 1 : -1,
@@ -127,7 +134,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
       ...(followModes ? [event.mode] : [])])] : [];
   const readyLayers = song.readyLayerAnchorIds?.length ? [PF.COMPILED_READY_LAYERS_MAGIC, song.readyLayerAnchorIds.length,
     ...song.readyLayerAnchorIds.map(id => indexOf(takes, id))] : [];
-  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...notePress, ...profiles, ...autoSustains, ...knobExpression, ...rockGuitar, ...edges, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
+  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...notePress, ...profiles, ...autoSustains, ...knobExpression, ...rockGuitar, ...edges, ...pitches, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
   if (header.length !== PF.COMPILED_HEADER_FIELDS || takeRows.length !== song.takes.length * PF.COMPILED_TAKE_FIELDS
     || cueRows.length !== song.cues.length * cueFields || fields.some(value => !Number.isFinite(value))) throw new Error('Invalid compiled native program layout.');
   if (song.meter.denominator !== (song.meter.numerator === 6 ? 8 : 4)) throw new Error('This native build supports 4/4 and 6/8 compiled programs.');

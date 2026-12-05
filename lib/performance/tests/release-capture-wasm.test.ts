@@ -360,3 +360,52 @@ test('two separate pads store one clip each from their own release and press', a
     assert.deepEqual(faults, []);
   } finally { native.dispose(); }
 });
+
+test('marked pitches transpose each clip on its press and preserve its captured duration', async () => {
+  const pitchedSource = structuredClone(source);
+  pitchedSource.values[4] = ['AF - Girls', '', '', '', '', "4(E3)'", "1(E4)'", "3(C4)'"];
+  const song = await compiledFixture(pitchedSource);
+  assert.deepEqual(song.samplePitches?.map(pitch => [pitch.source.a1, pitch.midi]), [['F5', 52], ['G5', 64], ['H5', 60]]);
+  const rate = 8000, native = engine(encodeCompiledProgram(song), rate);
+  const { edge } = physical(native, 1);
+  const { faults, render, until } = runAudio(native, rate);
+  const tone = (hz: number) => (frame: number) => .3 * Math.sin(2 * Math.PI * frame * hz / rate);
+  const tap = () => { edge(1); edge(0); };
+  const hear = (hz: number, take: number, capturedFrames: number) => {
+    assert.equal(native.compiledTake(take).phase, 0, 'the accepted press launches the full word');
+    const pcm = render(capturedFrames);
+    let cycles = 0;
+    for (let i = 200; i < pcm.length - 200; ++i) if (pcm[i - 1] <= 0 && pcm[i] > 0) cycles++;
+    const actual = cycles * rate / (pcm.length - 400);
+    assert(Math.abs(actual - hz) <= 8, `expected ${hz} Hz, heard ${actual} Hz`);
+    assert.equal(native.compiledTake(take).phase, capturedFrames, 'pitch shifting preserves the take duration');
+    assert(render(64).every(sample => sample === 0), 'the clip ends without looping');
+  };
+  try {
+    native.setMicrophone(true);
+    native.start({ runId: 'pitched-words', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    until(2, 4);
+    tap();
+    render(3600, tone(130.8128));
+    tap();
+    render(3600, tone(195.9977));
+    tap();
+    const first = native.compiledTake(0).frames, second = native.compiledTake(1).frames;
+    assert.equal(first, 3600);
+    assert.equal(second, 3600);
+    native.setMicrophone(false);
+
+    until(4, 4);
+    tap();
+    hear(164.8138, 0, first);
+    tap();
+    hear(329.6276, 1, second);
+    until(5, 2);
+    tap();
+    hear(130.8128, 0, first);
+    until(6, 3);
+    tap();
+    hear(261.6256, 0, first);
+    assert.deepEqual(faults, []);
+  } finally { native.dispose(); }
+});

@@ -1,4 +1,5 @@
 #include "compiled_program.h"
+#include "tuner.h"
 #include "drunk_girls_rock_guitar.h"
 #include <algorithm>
 #include <cmath>
@@ -113,7 +114,8 @@ struct Program::Take {
   PlaybackLowPass filter[2];
   uint32_t capacity = 0, immediate_onset[2]{};
   bool edge_capture = false, preflight = false, gesture_preflight = false, ready_layers = false, rock_guitar = false;
-  double playback_gain[2]{1, 1};
+  bool measure_pitch = false;
+  double captured_midi[2]{-1, -1}, playback_gain[2]{1, 1};
   std::unique_ptr<patches::ProcessedTake> cache[2];
   std::unique_ptr<patches::Playback> playback[2];
 };
@@ -123,6 +125,7 @@ struct Program::Cue {
   int tempo_hint = 0, launch = PF_AUTOPLAY, mode = PF_LOOP_MODE, bar_offset = 0, group = -1;
   bool used = false, replacement_capture = false, announced = false, edge_capture = false, guaranteed_stop = false, immediate_preflight = false;
   double word_window = 0;
+  int target_midi = -1;
   bool playback_intent() const noexcept { return kind == PF_STOP || kind == PF_PLAY; }
   bool recoverable() const noexcept {
     return kind == PF_STOP || (kind == PF_PLAY && (mode == PF_LOOP_MODE || mode == PF_GATED_MODE));
@@ -132,6 +135,31 @@ struct Program::Member { int selection = 0, take = 0; double gain = 1; };
 struct Program::PlaybackCue { int bar = 1, voice = 0, selection = 0; };
 struct Program::Due { int cue = -1, result = PF_OK, bank = -1; uint64_t owner = 0; CommitPlan commit; };
 struct Program::Pending { int cue = -1, reserved_take = -1; double position = 0; uint64_t owner = 0; bool automatic = false; };
+
+struct Program::CapturePitch {
+  explicit CapturePitch(double rate) : tracker(rate), hop(uint32_t(rate * .02)) {}
+  void reset() noexcept {
+    tracker.setListening(true);
+    sum = weight = 0;
+    frames = 0;
+  }
+  void observe(float sample) noexcept {
+    tracker.process(&sample, nullptr, nullptr, 1, true);
+    if (++frames != hop) return;
+    frames = 0;
+    const auto pitch = tracker.snapshot().detector;
+    if (pitch.status != tuner::PitchStatus::Pitched || pitch.confidence < .85) return;
+    const double gain = pitch.rms * pitch.confidence;
+    if (weight && std::abs(pitch.midi - sum / weight) > 2) return;
+    sum += pitch.midi * gain;
+    weight += gain;
+  }
+  double midi() const noexcept { return weight ? sum / weight : -1; }
+  tuner::Engine tracker;
+  const uint32_t hop;
+  uint32_t frames = 0;
+  double sum = 0, weight = 0;
+};
 
 Program::~Program() = default;
 std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, double rate, const patches::Rack& definition, uint32_t revision) noexcept {
@@ -163,7 +191,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   uint64_t ready_layers_offset = 0;
   int follow_count = 0, follow_fields = PF_COMPILED_FOLLOW_FIELDS;
   uint64_t follow_offset = 0;
-  int edge_captures = 0, edge_playbacks = 0;
+  int edge_captures = 0, edge_playbacks = 0, sample_pitch_count = 0;
+  uint64_t sample_pitch_offset = 0;
   bool input_extension = false;
   performance_input::Binding input_bindings[PF_INPUT_SWITCHES];
   uint32_t input_rows = 0;
@@ -256,6 +285,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       edge_offset = cursor;
       edge_captures = int(data[cursor + 1]); edge_playbacks = int(data[cursor + 2]);
       cursor += 3 + uint64_t(edge_captures) * PF_COMPILED_EDGE_CAPTURE_FIELDS + uint64_t(edge_playbacks) * PF_COMPILED_EDGE_PLAYBACK_FIELDS;
+    } else if (data[cursor] == PF_COMPILED_SAMPLE_PITCH_MAGIC) {
+      if (sample_pitch_offset || data[1] != PF_COMPILED_VERSION || fields - cursor < 2
+        || !whole(data[cursor + 1], 3 * PF_MAX_EVENTS) || data[cursor + 1] < 1) return nullptr;
+      sample_pitch_offset = cursor;
+      sample_pitch_count = int(data[cursor + 1]);
+      cursor += 2 + uint64_t(sample_pitch_count) * PF_COMPILED_SAMPLE_PITCH_FIELDS;
     } else if (data[cursor] == PF_COMPILED_KNOB_MAGIC) {
       if (data[1] != PF_COMPILED_VERSION || knob_offset || fields - cursor < 2
         || !whole(data[cursor + 1], PF_MAX_EVENTS) || data[cursor + 1] < 1) return nullptr;
@@ -863,6 +898,31 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       const auto& other = program->edge_playback_pairs_[previous];
       if (pair.button == other.button && std::abs(pair.at - other.at) < 1 + 2 * paired_playback_grace) return nullptr;
     }
+  }
+  if (sample_pitch_count) {
+    program->capture_pitch_.reset(new (std::nothrow) CapturePitch(rate));
+    if (!program->capture_pitch_) return nullptr;
+  }
+  for (int id = 0; id < sample_pitch_count; ++id) {
+    const double* row = data + sample_pitch_offset + 2 + id * PF_COMPILED_SAMPLE_PITCH_FIELDS;
+    if (!whole(row[2], 127)) return nullptr;
+    int take = -1;
+    if (row[0] == -1) {
+      if (!index(row[1], program->cue_count_)) return nullptr;
+      auto& cue = program->cues_[int(row[1])];
+      if (cue.kind != PF_PLAY || cue.mode != PF_ONESHOT_MODE || cue.cue < 0 || cue.group >= 0 || cue.target_midi >= 0) return nullptr;
+      take = full_take(cue.selection, cue.voice);
+      cue.target_midi = int(row[2]);
+    } else {
+      if (!index(row[0], 2) || !index(row[1], edge_playbacks)) return nullptr;
+      auto& pair = program->edge_playback_pairs_[int(row[1])];
+      int& target = pair.target_midi[int(row[0])];
+      if (target >= 0) return nullptr;
+      target = int(row[2]);
+      take = pair.takes[int(row[0])];
+    }
+    if (take < 0 || program->takes_[take].preflight) return nullptr;
+    program->takes_[take].measure_pitch = true;
   }
   if (edge_captures) for (int id = 0; id < program->cue_count_; ++id) {
     auto& cue = program->cues_[id];
@@ -1507,8 +1567,9 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
     if (pair.button != button || pair.at < (cue_floor_ - 1) * beats_ || pair.at + 1 >= run_end_ * beats_) continue;
     if (!in_paired_playback_window(query_position_ - pair.at)) continue;
     if (pair.presses == 2) return PF_OK;
-    const int selection = pair.selections[pair.presses++];
-    return select(binding_[button], selection, false, PF_ONESHOT_MODE, true, true) ? PF_OK : PF_NO_SAMPLE;
+    const int step = pair.presses++;
+    return select(binding_[button], pair.selections[step], false, PF_ONESHOT_MODE, true, true, false, false, nullptr, pair.target_midi[step])
+      ? PF_OK : PF_NO_SAMPLE;
   }
   for (int id = 0; id < edge_capture_count_; ++id) {
     const auto& pair = edge_capture_pairs_[id];
@@ -1817,7 +1878,7 @@ bool Program::start_intro_loop(Take& take, const SelectionWindow& window, bool c
   const uint32_t pickup_end = window.overlap_final_eighth ? uint32_t(window.finish[bank]) : 0;
   return take.playback[bank]->start_intro_loop(uint32_t(window.repeat_frame[bank]), uint32_t(window.cut[bank]), capture_handoff, pickup_end);
 }
-bool Program::select(int voice, int selection, bool automatic, int mode, bool retrigger, bool additive, bool resume_intro, bool layer_window_handoff, const Cue* launch) noexcept {
+bool Program::select(int voice, int selection, bool automatic, int mode, bool retrigger, bool additive, bool resume_intro, bool layer_window_handoff, const Cue* launch, int target_midi) noexcept {
   if (!selection_ready(selection, voice)) return false;
   if (automatic) for (int profile = 0; profile < PF_VOICE_PROFILES; ++profile) if (selection_profile(selection, profile) && suppressed_[profile]) return false;
   bool playing = false;
@@ -1868,6 +1929,10 @@ bool Program::select(int voice, int selection, bool automatic, int mode, bool re
             uint32_t(std::ceil(rate_ * .003)), *view->initial[bank],
             cues_[take.commit_cue].mode == PF_LOOP_MODE ? view->coherent_cycle[bank] : 0)) return false;
       } else if (!player->start_window(mode != PF_ONESHOT_MODE, uint32_t(view->start[bank]), uint32_t(view->cut[bank]), period, *view->initial[bank])) return false;
+    } else if (target_midi >= 0 && take.captured_midi[take.latest] >= 0
+      && std::abs(target_midi - take.captured_midi[take.latest]) <= 24) {
+      const double ratio = std::exp2((target_midi - take.captured_midi[take.latest]) / 12.);
+      if (!player->start_printed_once(0, 1, uint32_t(std::ceil(rate_ * .024)), ratio)) return false;
     } else {
       if (!continuing && !player->start(mode != PF_ONESHOT_MODE)) return false;
       player->set_window(0, take.cache[take.latest]->length(), take.cache[take.latest]->period());
@@ -2016,6 +2081,7 @@ int Program::finish_capture(const Cue& cue, const CommitPlan& plan, bool starts_
   if (cue.launch == PF_AUTOPLAY && take.latest >= 0) take.playback[take.latest]->stop();
   uint64_t completed_generation = active_capture_.generation;
   take.latest = active_capture_.bank;
+  if (take.measure_pitch) take.captured_midi[take.latest] = capture_pitch_->midi();
   if (take.preflight && immediate_preflight_play_[cue.button] >= 0)
     take.immediate_onset[take.latest] = immediate_vocal_onset(*take.cache[take.latest], rate_);
   take.clock[take.latest] = {};
@@ -2066,6 +2132,7 @@ int Program::begin_capture(const Cue& cue, int bank, double frame) noexcept {
     if (takes_[previous].profile == take.profile && previous != cue.commit) for (auto& playback : takes_[previous].playback) playback->stop();
   if (!take.cache[bank]->reset_for_capture() || !take.cache[bank]->begin(*voices_[take.profile])) return error_ = PF_ACTION_FAILED;
   take.grid[bank].begin(position(frame, bpm_), bpm_);
+  if (take.measure_pitch) capture_pitch_->reset();
   const Take& anchor = takes_[take.anchor];
   take.capture_start_phase = !take.ready_layers && take.anchor != cue.take && anchor.latest >= 0 ? anchor.playback[anchor.latest]->phase() % anchor.cache[anchor.latest]->period() : 0;
   uint64_t generation = ++capture_generation_;
@@ -2153,7 +2220,7 @@ int Program::execute(int id, double frame) noexcept {
       gated_[cue.button] = -1;
 
       if (cue.selection >= 0) {
-        if (!select(cue.voice, cue.selection, false, cue.mode, true, false, false, false, &cue)) return error_ = PF_NO_SAMPLE;
+        if (!select(cue.voice, cue.selection, false, cue.mode, true, false, false, false, &cue, cue.target_midi)) return error_ = PF_NO_SAMPLE;
       } else return error_ = PF_NO_SAMPLE;
       if (cue.mode == PF_HELD_MODE) { for (int other = 0; other < PF_CHANNELS; ++other) if (other != cue.button && held_[other] >= 0) release(other); held_[cue.button] = id; }
     }
@@ -2632,7 +2699,9 @@ void Program::render(const float* input, float* left, float* right, float* live_
         patches::Stereo tail = voice_monitor(profile, rack.process({})); --drain_[profile]; monitor.left += tail.left; monitor.right += tail.right;
       }
       if (active_capture_.take >= 0) {
-        auto& cache = takes_[active_capture_.take].cache[active_capture_.bank];
+        auto& take = takes_[active_capture_.take];
+        if (take.measure_pitch) capture_pitch_->observe(source);
+        auto& cache = take.cache[active_capture_.bank];
         if (!cache->append_processed(*voices_[recording_voice], &source, &source, &captured.left, &captured.right, 1)) { stop(); error_ = PF_ACTION_FAILED; }
       }
     }
