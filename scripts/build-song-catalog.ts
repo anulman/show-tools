@@ -31,6 +31,7 @@ export async function readSongCatalog(directory: string) {
   const bytes = await readFile(join(directory, 'catalog.json'));
   const catalog = decode(catalogSchema, JSON.parse(bytes.toString('utf8')));
   const ids = new Set<string>();
+  const sources = new Map<string, Awaited<ReturnType<typeof readMusicXmlSong>>['song']>();
   const files = new Map<string, Buffer>([['catalog.json', bytes]]);
   for (const entry of catalog.entries) {
     if (ids.has(entry.id) || entry.path !== `songs/${entry.id}`) throw new Error('Duplicate song ID or unsafe catalog path');
@@ -50,9 +51,10 @@ export async function readSongCatalog(directory: string) {
     const source = await readMusicXmlSong(get('source.musicxml').toString('utf8'));
     if (installed.song.id !== entry.id || source.song.id !== entry.id || installed.song.chart.title !== entry.title
       || JSON.stringify(source.song) !== JSON.stringify(installed.song.compiled) || entry.packageDigest !== packageDigest(entry.files)) throw new Error('Catalog source/package identity mismatch');
+    sources.set(entry.id, source.song);
   }
   if (!ids.has(catalog.initialSongId)) throw new Error('Initial song is absent from catalog');
-  return { catalog, files };
+  return { catalog, files, sources };
 }
 
 export async function buildSongCatalog(input: unknown, output: string, base = process.cwd()) {
