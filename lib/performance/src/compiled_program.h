@@ -13,7 +13,7 @@ struct VoiceInfo { bool ready = false, looping = false, muted = false; int statu
 struct TuningSetup {
   uint32_t profile = 0, count = 0;
   int root = 0, scale = 0;
-  double slots[13]{};
+  double slots[13]{}, playback_gain = 1;
 };
 class Program {
  public:
@@ -115,10 +115,10 @@ class Program {
   double gesture_preflight_deadline_ = 0;
   TuningSetup tuning_setup_;
   InstrumentNote* due_note(int button) noexcept;
-  int launch_external(uint32_t slot, bool audition = false) noexcept;
+  int launch_external(uint32_t slot, bool audition = false, float gain = 1) noexcept;
   struct ExternalWindow { uint32_t slot = 0; double begin = 0, end = 0; };
   struct ExternalSample { std::unique_ptr<patches::Stereo[]> pcm; uint32_t frames = 0, capacity = 0; double midi = -1; };
-  struct ExternalPlayback { int slot = -1; uint32_t frame = 0; bool audition = false; };
+  struct ExternalPlayback { int slot = -1; uint32_t frame = 0; bool audition = false; float gain = 1; };
   ExternalSample external_samples_[64];
   ExternalPlayback external_playback_[32];
   std::unique_ptr<ExternalWindow[]> external_windows_;

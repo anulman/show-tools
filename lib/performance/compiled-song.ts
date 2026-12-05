@@ -58,13 +58,15 @@ const TunerTargetSchema = Schema.Struct({
   root: Schema.Int,
   scale: Schema.Literals(['major', 'natural-minor', 'chromatic']),
 });
-const NoteCaptureFields = { profile: Schema.Int, slots: list(Schema.Int), requiredBeforeStart: Schema.optionalKey(Schema.Literal(true)) };
+const NoteCaptureFields = { profile: Schema.Int, slots: list(Schema.Int), requiredBeforeStart: Schema.optionalKey(Schema.Literal(true)),
+  playbackGain: Schema.optionalKey(Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) };
 const NoteBankCaptureSchema = Schema.Struct({ ...NoteCaptureFields, target: Schema.optionalKey(TunerTargetSchema) });
 type NoteBankCapture = typeof NoteBankCaptureSchema.Type;
-function validNoteCapture({ profile, slots, target, requiredBeforeStart }: NoteBankCapture): boolean {
+function validNoteCapture({ profile, slots, target, requiredBeforeStart, playbackGain }: NoteBankCapture): boolean {
   return profile >= 0 && profile < PF.VOICE_PROFILES && slots.length > 0 && slots.length <= 13
     && new Set(slots).size === slots.length && slots.every(slot => slot >= 0 && slot < 64)
     && (!requiredBeforeStart || target !== undefined)
+    && (playbackGain === undefined || requiredBeforeStart === true)
     && (target === undefined || target.root >= 0 && target.root <= 115 && slots.length === (target.scale === 'chromatic' ? 13 : 8));
 }
 const OverrideSchema = Schema.Struct({
