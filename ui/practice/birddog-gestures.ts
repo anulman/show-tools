@@ -1,6 +1,5 @@
 import type { BirdDogAction } from '../../lib/remote-performance/birddog-schema.js';
 
-export type BirdDogNudge = { pan: -1 | 0 | 1; tilt: -1 | 0 | 1; zoom: -1 | 0 | 1 };
 type GestureAction = Extract<BirdDogAction, { kind: 'aim' | 'zoom' }>;
 type Point = { x: number; y: number };
 type Gesture =

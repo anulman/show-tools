@@ -19,9 +19,9 @@ export const template = {
     '<select id="song-select" aria-label="Song"></select>',
     '<select id="song-select" hidden></select>',
   ),
-  transport: section('</header>', voiceSection),
-  song: voiceSection + section(voiceSection, cameraSection),
-  cameras: cameraSection + section(cameraSection, footer),
+  transport: section('</header>', cameraSection),
+  song: voiceSection + section(voiceSection, footer),
+  cameras: cameraSection + section(cameraSection, voiceSection),
   tail: (footer + section(footer, '</main>')).replace('href="./README.md"', 'href="/ui/practice/README.md"'),
   dialogs: section('</main>', '<script type="module"'),
 };

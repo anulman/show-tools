@@ -21,20 +21,11 @@ export function mountCrtCameras(elements: {
   panel: HTMLElement;
   pads: HTMLElement;
   status: HTMLElement;
-  header: HTMLElement;
 }, lifetime: AbortSignal) {
-  const { panel, pads, status, header } = elements;
+  const { panel, pads, status } = elements;
   const framingControls = document.createElement('div');
   framingControls.className = 'crt-camera-framing';
   pads.after(framingControls);
-  const desktopParent = panel.parentNode;
-  const desktopNext = panel.nextSibling;
-  const restorePanel = () => desktopParent?.insertBefore(panel, desktopNext);
-  const phone = matchMedia('(max-width: 700px)');
-  const placePanel = () => phone.matches ? header.after(panel) : restorePanel();
-  phone.addEventListener('change', placePanel, { signal: lifetime });
-  placePanel();
-
   let connection: Connection | undefined;
   let view: CameraView = { kind: 'disabled' };
   let poll: AbortController | undefined;
@@ -233,7 +224,6 @@ export function mountCrtCameras(elements: {
   lifetime.addEventListener('abort', () => {
     setDesk(undefined);
     panel.hidden = true;
-    restorePanel();
   }, { once: true });
   return setDesk;
 }
