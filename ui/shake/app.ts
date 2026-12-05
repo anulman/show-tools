@@ -130,6 +130,13 @@ copy.addEventListener('click', async () => {
     copyStatus.textContent = 'Log selected. Use your phone’s Copy command.';
   }
 });
+// Safari can dispatch native pinch gestures even with a fixed viewport.
+for (const gesture of ['gesturestart', 'gesturechange']) {
+  document.addEventListener(gesture, event => event.preventDefault(), { passive: false });
+}
+document.addEventListener('wheel', event => {
+  if (event.ctrlKey) event.preventDefault();
+}, { passive: false });
 document.addEventListener('visibilitychange', () => { if (document.hidden) motion.suspend(); });
 window.addEventListener('pagehide', () => {
   motion.suspend();
