@@ -15,7 +15,7 @@ type CameraPad = {
 const hasPreview = (camera: CrtCamera) => 'previewEnabled' in camera && camera.previewEnabled === true;
 type CameraView = CrtCameraSnapshot | { kind: 'unavailable'; cameras: readonly CrtCamera[] };
 const POLL_INTERVAL_MS = 1500;
-const CAMERA_SHORTCUTS = ['1', '2', '3'];
+const CAMERA_SHORTCUTS = ['8', '9', '0'];
 
 export function mountCrtCameras(elements: {
   panel: HTMLElement;
