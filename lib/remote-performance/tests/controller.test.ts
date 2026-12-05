@@ -131,14 +131,19 @@ test('physical mushroom advances counted vocal setup without retiring native har
   } finally { await controller.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test('physical mushroom cannot panic during All I Want gesture capture', async () => {
-  const [{ loadSong }, { DEFAULT_BUTTON_BINDINGS }] = await Promise.all([
-    import('../../../songs/index.js'), import('../../performance/input-bindings.js'),
-  ]);
-  const song = await loadSong('all-i-want');
-  assert(song.compiled);
+test('physical mushroom cannot panic during gesture capture', async () => {
+  const { DEFAULT_BUTTON_BINDINGS } = await import('../../performance/input-bindings.js');
+  const { source, mapping } = terseCaptureInput();
+  const values = source.values.map(row => [...row]);
+  for (const control of mapping.controls) values[control.cueRow - 1].fill('');
+  values[17][1] = 'ref(E4) pre(ahoh)u~2b';
+  values[18][1] = 'pre(lala)u~2b';
+  values[18][2] = '1po(lala)1';
+  values[17][3] = '1po(ahoh)1';
+  const compiled = await compileSheetsSong({ ...source, values }, mapping);
+  assert(compiled.executable, JSON.stringify(compiled.diagnostics));
   const directory = await mkdtemp(join(tmpdir(), 'desk-'));
-  const controller = new PersistentDesk(sessionProfile(directory), installedPackage({ ...song.compiled, inputBindings: DEFAULT_BUTTON_BINDINGS }).installed);
+  const controller = new PersistentDesk(sessionProfile(directory), installedPackage({ ...compiled, inputBindings: DEFAULT_BUTTON_BINDINGS }).installed);
   try {
     controller.setAudio('on');
     const audio = await until(() => {
@@ -173,22 +178,22 @@ test('physical mushroom cannot panic during All I Want gesture capture', async (
     await stage(3);
     await tap(5);
     await stage(3);
-    await tap(3);
-    await stage(4);
-    await tap(5);
-    await stage(4);
-    await edge(3, 1);
-    await stage(5);
-    await edge(3, 0);
     await tap(2);
+    await stage(4);
+    await tap(5);
+    await stage(4);
+    await edge(2, 1);
+    await stage(5);
+    await edge(2, 0);
+    await tap(3);
     await stage(6);
     await tap(5);
     await stage(6);
-    await edge(2, 1);
+    await edge(3, 1);
     const waiting = await stage(PF.PREFLIGHT_AWAITING_START);
     assert.equal(waiting.phase, 'idle');
     assert.equal(waiting.compiledTakes?.filter(take => take.ready).length, 2);
-    await edge(2, 0);
+    await edge(3, 0);
     await tap(5);
     await stage(0);
   } finally { await controller.close(); await rm(directory, { recursive: true, force: true }); }
