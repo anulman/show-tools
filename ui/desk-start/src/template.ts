@@ -10,6 +10,7 @@ function section(start: string, end: string) {
   return source.slice(begin + start.length, finish);
 }
 
+const voiceSection = '<section id="live-voices"';
 const cameraSection = '<section id="crt-cameras"';
 const footer = '<footer>';
 
@@ -18,7 +19,8 @@ export const template = {
     '<select id="song-select" aria-label="Song"></select>',
     '<select id="song-select" hidden></select>',
   ),
-  song: section('</header>', cameraSection),
+  transport: section('</header>', voiceSection),
+  song: voiceSection + section(voiceSection, cameraSection),
   cameras: cameraSection + section(cameraSection, footer),
   tail: (footer + section(footer, '</main>')).replace('href="./README.md"', 'href="/ui/practice/README.md"'),
   dialogs: section('</main>', '<script type="module"'),

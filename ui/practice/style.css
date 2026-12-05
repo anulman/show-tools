@@ -301,16 +301,27 @@
 [data-desk-mode=hardware] .topline :is(.brand,.brand-divider,#open-tuner),
 [data-desk-mode=hardware] #voice-library-root,
 [data-desk-mode=hardware] .transport :is(.position,#range-label),
-[data-desk-mode=hardware] .transport-options .field:has([data-advanced-transport]),
+[data-desk-mode=hardware] .transport-options,
+[data-desk-mode=hardware] .pad-take-plan,
+[data-desk-mode=hardware] .pad-cue code,
 [data-desk-mode=hardware] #recording-controls{display:none}
 [data-desk-mode=hardware] .topline :is(#song-select,#desk-song-select){flex:1;max-width:20rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-[data-desk-mode=hardware] .transport{align-items:center}
-[data-desk-mode=hardware] .transport-actions{grid-template-columns:1fr auto auto;min-width:0}
+[data-desk-mode=hardware] .transport{align-items:center;padding-bottom:16px}
+[data-desk-mode=hardware] .transport-actions{grid-template-columns:1fr auto;min-width:0}
 [data-desk-mode=hardware] #phone-motion-recovery{grid-column:1/-1}
-[data-desk-mode=hardware] .transport-options{grid-template-columns:auto minmax(0,1fr)}
-.take-indicator{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px}
-.take-indicator .record-dot{background:#85897f}
-.take-indicator[data-state=ready] .record-dot{background:#618044}
-.take-indicator[data-state=armed] .record-dot,.take-indicator[data-state=saving] .record-dot{background:#98641e}
-.take-indicator[data-state=recording] .record-dot,.take-indicator[data-state=error] .record-dot{background:#b93227}
+[data-desk-mode=hardware] .preflight-mushroom{grid-column:1/-1}
+[data-desk-mode=hardware] .pad{min-height:0;padding:10px 14px;gap:4px}
+[data-desk-mode=hardware] .pads{gap:9px}
+.settings-transport-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+.settings-transport-fields:empty{display:none}
+.settings-voice-effects{margin-block:12px}
+.settings-voice-effects summary{padding-block:8px;font-weight:650;cursor:pointer}
+.settings-voice-effects article{margin:8px 0;border:1px solid var(--line);border-radius:6px;padding:8px}
+.settings-voice-effects h3{margin:0 0 5px;font-size:13px}
+.take-indicator:not([hidden]){display:inline-flex;align-items:center;gap:6px;margin-inline:2px 5px;white-space:nowrap;font-size:12px;font-weight:750}
+.take-light{display:grid;place-items:center;flex:none;width:12px;height:12px;border:2px solid #70756c;border-radius:50%}
+.take-indicator[data-state=ready] .take-light{background:#2e7048;border-color:#2e7048}
+.take-indicator[data-state=ready] .take-light::after{content:'';width:6px;height:3px;border:solid #fff;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+.take-indicator[data-state=recording]{color:#a01c2b}
+.take-indicator[data-state=recording] .take-light{background:#c42335;border-color:#c42335;border-radius:2px}
 #take-manual-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
