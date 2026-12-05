@@ -72,7 +72,7 @@ Assign one owner to a shared contract change before editing it. The likely overl
 
 For native hosting, follow the [EliteDesk inventory procedure](operations/elitedesk-inventory.md) and [practice quickstart](practice-quickstart.md). Hardware - EliteDesk owns the existing native ALSA host and peripheral adapters. Performance Engine owns shared musical and clock contracts. The persistent gateway serves the desk while audio stays on the native host. Native fixtures establish PCM and lifecycle behavior; installed device readiness and physical behavior require target evidence. Follow the [handoff guide](implementation/lean-handoff.md) to keep source evidence separate from host capability and readiness.
 
-Verify Rhythm Runway against the authenticated Hardware Desk stream. Check that it accepts the current chart version and follows transport with the Desk tab closed. If you use the local Runway clock tool, coordinate access to its Chrome CDP profile.
+Verify Rhythm Runway against the authenticated Hardware Desk stream. Load a new chart revision while a Runway tab is open and check its updated cues without reloading the tab. Check that Runway follows transport with the Desk tab closed. If you use the local Runway clock tool, coordinate access to its Chrome CDP profile.
 
 ## Build a browser checkout
 

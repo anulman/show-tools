@@ -18,6 +18,7 @@ import { decodeDeskBootstrap, decodeDeskPublication, decodeSongPreview } from '.
 import { finishChartReference, installedPackage, sessionProfile, until } from './session-fixture.js';
 import dyc from '../../../songs/dance-yrself-clean.js';
 import { buildSessionBundles } from '../../../scripts/session-bundles.js';
+import { buildRunwaySong } from '../../../ui/runway/projection/build.js';
 
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), 'server-'));
@@ -203,8 +204,12 @@ test('Runway serves one public page and requires authentication for its score', 
   const { directory, profile, headers } = await fixture();
   await mkdir(join(profile.staticRoot, 'runway'));
   await writeFile(join(profile.staticRoot, 'runway/index.html'), '<title>Runway</title>');
-  const score = '{"songs":[{"id":101}]}';
-  await writeFile(join(profile.staticRoot, '../runway-score.json'), score);
+  const musicXml = await readFile(join(profile.catalog.entries[0].path, 'source.musicxml'), 'utf8');
+  const song = await buildRunwaySong('dance-yrself-clean', musicXml);
+  const browsingSong = { id: 102 };
+  const score = JSON.stringify({ songs: [song, browsingSong] });
+  const scorePath = join(profile.staticRoot, '../runway-score.json');
+  await writeFile(scorePath, score);
   const app = await serveProfile(profile);
   try {
     const response = await fetch(profile.origin + '/runway', { redirect: 'manual' });
@@ -221,6 +226,29 @@ test('Runway serves one public page and requires authentication for its score', 
     assert.equal(chart.status, 200);
     assert.equal(chart.headers.get('cache-control'), 'no-store');
     assert.equal(await chart.text(), score);
+    const bootstrap = decodeDeskBootstrap(await (await fetch(profile.origin + '/api/session', { headers })).json());
+    const revisedXml = musicXml + '\n';
+    const published = await fetch(profile.origin + '/api/charts/dance-yrself-clean', { method: 'PUT', headers,
+      body: JSON.stringify({ musicXml: revisedXml, expectedChartVersion: song.live.chartVersion }) });
+    assert.equal(published.status, 200, await published.clone().text());
+    const { chartVersion } = await published.json();
+    const loadScore = (version: string) => fetch(profile.origin + '/api/runway/score?chartVersion=' + version, { headers });
+    assert.equal((await loadScore(chartVersion)).status, 409);
+    assert.equal(await (await loadScore(song.live.chartVersion)).text(), score);
+    const selected = await fetch(profile.origin + '/api/song', { method: 'POST', headers,
+      body: JSON.stringify({ sessionId: bootstrap.sessionId, sequence: 1, expectedRevision: bootstrap.view.revision,
+        songId: 'dance-yrself-clean' }) });
+    assert.equal(selected.status, 200, await selected.clone().text());
+    assert.equal((await selected.json()).outcome, 'accepted');
+    const responses = await Promise.all([loadScore(chartVersion), loadScore(chartVersion)]);
+    for (const exact of responses) {
+      assert.equal(exact.status, 200);
+      assert.notEqual(exact.headers.get('etag'), chart.headers.get('etag'));
+      const revisedScore = await exact.json();
+      assert.deepEqual(revisedScore.songs, [{ ...song, live: { ...song.live, chartVersion } }, browsingSong]);
+    }
+    assert.equal((await loadScore(song.live.chartVersion)).status, 409);
+    assert.equal(await readFile(scorePath, 'utf8'), score);
     for (const runway of [false, true]) {
       const bootstrap = decodeDeskBootstrap(await (await fetch(profile.origin + '/api/session', { headers })).json());
       const target = profile.origin + '/api/events' + (runway ? '?runway=1' : '');
@@ -231,7 +259,7 @@ test('Runway serves one public page and requires authentication for its score', 
         while (!frame.includes('\n\n')) frame += (await reader.read()).value;
         const publication = JSON.parse(frame.slice(6));
         assert.equal(decodeDeskPublication(publication).type, 'desk');
-        if (runway) assert.match(publication.chartVersion, /^[a-f0-9]{64}$/);
+        if (runway) assert.equal(publication.chartVersion, chartVersion);
         else assert.equal(publication.chartVersion, undefined);
       } finally { await reader.cancel(); }
     }

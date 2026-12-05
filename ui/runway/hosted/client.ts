@@ -33,48 +33,74 @@ function show(message: string, showButton = false) {
   connectButton.hidden = !showButton;
 }
 
-async function openFeed(key: string, signal: AbortSignal) {
-  async function get(path: URL, headers: Record<string, string> = {}) {
-    const response = await fetch(path, {
-      redirect: 'error', cache: 'no-store', signal,
-      headers: { Authorization: 'Bearer ' + key, ...headers },
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      if (response.status === 401) throw new HardwareKeyRejectedError();
-      throw new Error('Desk connection failed (' + response.status + ')');
-    }
-    return response;
+async function get(path: URL, key: string, signal: AbortSignal, headers: Record<string, string> = {}) {
+  const response = await fetch(path, {
+    redirect: 'error', cache: 'no-store', signal,
+    headers: { Authorization: 'Bearer ' + key, ...headers },
+  });
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    if (response.status === 401) throw new HardwareKeyRejectedError();
+    throw new Error('Desk connection failed (' + response.status + ')');
   }
-  const response = await get(new URL('/api/runway/score', sessionUrl));
+  return response;
+}
+
+async function readScore(key: string, signal: AbortSignal, version?: string) {
+  const path = new URL('/api/runway/score', sessionUrl);
+  if (version !== undefined) path.searchParams.set('chartVersion', version);
+  const response = await get(path, key, signal);
   const etag = response.headers.get('etag');
-  if (!score || etag === null || etag !== scoreTag) {
-    const data: Score = await response.json();
-    if (!Array.isArray(data.songs) || !data.songs.length) throw new Error('The Runway score is empty');
-    window.mountRunway(data);
-    score = data;
-    scoreTag = etag;
-  } else void response.body?.cancel().catch(() => {});
-  const bootstrap = await get(sessionUrl);
+  if (score && etag !== null && etag === scoreTag) {
+    void response.body?.cancel().catch(() => {});
+    return { data: score, etag };
+  }
+  const data: Score = await response.json();
+  if (!Array.isArray(data.songs) || !data.songs.length) throw new Error('The Runway score is empty');
+  return { data, etag };
+}
+
+function mountScore({ data, etag }: Awaited<ReturnType<typeof readScore>>) {
+  if (data !== score) window.mountRunway(data);
+  score = data;
+  scoreTag = etag;
+}
+
+async function openFeed(key: string, signal: AbortSignal) {
+  const initial = await readScore(key, signal);
+  signal.throwIfAborted();
+  mountScore(initial);
+  const bootstrap = await get(sessionUrl, key, signal);
   const sessionId = id(record(await bootstrap.json()).sessionId);
-  const feed = await get(new URL('/api/events?runway=1', sessionUrl), { 'X-Session-Id': sessionId });
+  const feed = await get(new URL('/api/events?runway=1', sessionUrl), key, signal, { 'X-Session-Id': sessionId });
   if (!feed.body || !feed.headers.get('content-type')?.startsWith('text/event-stream')) {
     void feed.body?.cancel().catch(() => {});
     throw new Error('The Desk did not provide its event feed');
   }
-  return feed.body;
+  return { body: feed.body, key };
 }
 
-function chartMatches(chart: DeskSong, chartVersion: unknown) {
-  const candidate = score?.songs.find(song => song.id === chart.sheetId);
+function chartMatches(data: Score | undefined, chart: DeskSong, chartVersion: unknown) {
+  const candidate = data?.songs.find(song => song.id === chart.sheetId);
   const map = candidate?.live;
-  const matches = map !== undefined && candidate?.beats === chart.beatsPerBar &&
+  return map !== undefined && candidate?.beats === chart.beatsPerBar &&
     typeof chartVersion === 'string' && map.chartVersion === chartVersion &&
     map.songId === chart.id && map.spreadsheetId === chart.spreadsheetId &&
     map.leadInColumn === chart.leadInColumn && map.columns.length === chart.columns.length &&
     map.columns.every((column, index) => column === chart.columns[index]);
-  if (!matches) show('Runway chart does not match the loaded Desk chart');
-  return matches;
+}
+
+async function delay(ms: number, signal: AbortSignal) {
+  if (!ms || signal.aborted) return;
+  await new Promise<void>(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
 }
 
 async function follow(allowPrompt: boolean) {
@@ -88,23 +114,56 @@ async function follow(allowPrompt: boolean) {
       clearTimeout(watchdog);
       watchdog = setTimeout(() => attempt.abort(), 6000);
     }
-    let mapped = false;
-    const observer = deskObserver(update => {
-      if (window.runwayUpdate(update)) {
-        if (!mapped) show('');
-        mapped = true;
-      } else {
-        mapped = false;
-        show('Chart position unavailable');
-      }
-    }, chartMatches);
     try {
       show(wasConnected ? 'Reconnecting…' : 'Connecting…');
       expectData();
-      const body = await auth.connect(key => openFeed(key, connection), reason =>
+      const { body, key } = await auth.connect(key => openFeed(key, connection), reason =>
         allowPrompt ? window.prompt(reason === 'rejected' ? 'Hardware session key rejected. Enter your current key.' : 'Hardware session key') : null);
       allowPrompt = false;
       wasConnected = true;
+      let matching = false;
+      type Refresh = { chart: DeskSong; version: string; abort: AbortController };
+      let refresh: Refresh | undefined;
+      const observer = deskObserver(update => {
+        const located = window.runwayUpdate(update);
+        if (matching) show(located ? '' : 'Chart position unavailable');
+      }, (chart, version) => {
+        matching = chartMatches(score, chart, version);
+        if (refresh && (matching || refresh.version !== version || refresh.chart.id !== chart.id)) {
+          refresh?.abort.abort();
+          refresh = undefined;
+        }
+        if (matching) return true;
+        show('Runway chart does not match the loaded Desk chart');
+        if (!refresh && typeof version === 'string' && /^[a-f0-9]{64}$/.test(version)) {
+          refresh = { chart, version, abort: new AbortController() };
+          void refreshScore(refresh);
+        }
+        return false;
+      });
+      async function refreshScore(request: Refresh) {
+        const signal = AbortSignal.any([connection, request.abort.signal]);
+        for (const backoff of [0, 250, 1000]) {
+          await delay(backoff, signal);
+          if (signal.aborted) return;
+          try {
+            const next = await readScore(key, AbortSignal.any([signal, AbortSignal.timeout(2500)]), request.version);
+            if (signal.aborted || refresh !== request) return;
+            if (chartMatches(next.data, request.chart, request.version)) {
+              mountScore(next);
+              observer.refreshChart();
+              return;
+            }
+          } catch (error) {
+            if (signal.aborted) return;
+            if (error instanceof HardwareKeyRejectedError) {
+              auth.forget();
+              attempt.abort();
+              return;
+            }
+          }
+        }
+      }
       const reader = body.getReader();
       const decoder = new TextDecoder();
       try {
@@ -123,6 +182,8 @@ async function follow(allowPrompt: boolean) {
           if (buffered.length > 8 * 1024 * 1024) throw new Error('Desk event is too large');
         }
       } finally {
+        attempt.abort();
+        observer.reset();
         void reader.cancel().catch(() => {});
       }
     } catch {
@@ -133,7 +194,6 @@ async function follow(allowPrompt: boolean) {
       }
     } finally {
       clearTimeout(watchdog);
-      observer.reset();
       attempt.abort();
     }
     show('Reconnecting…');

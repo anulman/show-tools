@@ -146,17 +146,20 @@ function repositorySong(id: string) {
   return readFile(new URL(`../../../songs/${id}.musicxml`, import.meta.url), 'utf8');
 }
 
-export async function buildRunwayScore(readSong: (id: string) => Promise<string> = repositorySong) {
-  const canonical = await Promise.all(SET_SONGS.map(async entry => canonicalChart(entry.id, await readSong(entry.id))));
-  const tabs = canonical.map(entry => entry.tab);
-  if (new Set(tabs.map(tab => tab.id)).size !== tabs.length) throw new Error('Duplicate Runway chart worksheet ID');
-  const songs = canonical.map(({ view }) => view)
-    .sort((first, second) => first.id - second.id);
-  const bindings = Object.fromEntries(canonical.map(entry => [entry.tab.id, entry.binding]));
-  return { songs: projectScore({ songs }, { tabs }, { songs: bindings }).songs };
+export async function buildRunwaySong(id: string, xml: string) {
+  const { tab, view, binding } = await canonicalChart(id, xml);
+  const [song] = projectScore({ songs: [view] }, { tabs: [tab] }, { songs: { [tab.id]: binding } }).songs;
+  if (!song) throw new Error(`Runway projection did not produce a song for ${id}`);
+  return song;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+export async function buildRunwayScore(readSong: (id: string) => Promise<string> = repositorySong) {
+  const songs = await Promise.all(SET_SONGS.map(async entry => buildRunwaySong(entry.id, await readSong(entry.id))));
+  if (new Set(songs.map(song => song.id)).size !== songs.length) throw new Error('Duplicate Runway chart worksheet ID');
+  return { songs: songs.sort((first, second) => first.id - second.id) };
+}
+
+if (import.meta.url.endsWith('/projection/build.ts') && process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [output, extra] = process.argv.slice(2);
   if (!output || extra) throw new Error('Usage: node --import tsx ui/runway/projection/build.ts OUTPUT.json');
   const contents = JSON.stringify(await buildRunwayScore()) + '\n';

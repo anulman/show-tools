@@ -134,7 +134,7 @@ export function projectScore<T extends Song>(score: { songs: T[] }, snapshot: { 
   return { songs, evidence };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.url.endsWith('/projection/project.mts') && process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [scoreFile, snapshotFile, bindingsFile, outputFile, evidenceFile] = process.argv.slice(2);
   assert(scoreFile && snapshotFile && bindingsFile && outputFile && evidenceFile,
     'Pass score.json, snapshot.json, bindings.json, output score path and evidence path.');

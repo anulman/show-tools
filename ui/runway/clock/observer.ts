@@ -143,6 +143,7 @@ function timelyBeat(seq: number, anchor: BeatAnchor, previous: RunCursor['beat']
 export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches: (song: DeskSong, chartVersion: unknown) => boolean) {
   let view: ReturnType<typeof viewFrom> | undefined;
   let last: Position | undefined;
+  let chartVersion: unknown;
   let cursor: RunCursor | undefined;
   let canFollow = false;
   let activityKey = 'null';
@@ -194,8 +195,22 @@ export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches:
     emit({ ...position, playing: true, ...(bpm === undefined ? {} : { bpm }),
       ...(anchor?.durationMs === undefined ? {} : { beatDurationMs: anchor.durationMs }) });
   }
+  function refreshChart(switched = false) {
+    if (!view) return;
+    const followsChart = chartMatches(view.song, chartVersion);
+    if (!followsChart && canFollow) {
+      reset();
+      cursor = undefined;
+    }
+    if (followsChart && (switched || !canFollow)) {
+      emit({ sheetId: view.song.sheetId, column: view.song.initialColumn, select: true, playing: false });
+    }
+    canFollow = followsChart;
+    if (view.ready) observe(view.ready.state);
+  }
   return {
     reset,
+    refreshChart,
     receive(input: unknown) {
       const publication = record(input);
       if (publication.type === 'gap') throw new Error('The Desk reported a gap in the event stream');
@@ -209,13 +224,8 @@ export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches:
           cursor = undefined;
         }
         view = next;
-        const followsChart = chartMatches(next.song, publication.chartVersion);
-        if (!followsChart && canFollow) reset();
-        if (followsChart && (switched || !canFollow)) {
-          emit({ sheetId: next.song.sheetId, column: next.song.initialColumn, select: true, playing: false });
-        }
-        canFollow = followsChart;
-        if (next.ready) observe(next.ready.state);
+        chartVersion = publication.chartVersion;
+        refreshChart(switched);
         return;
       }
       if (publication.type === 'native') {
@@ -224,7 +234,8 @@ export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches:
         const nextRevision = revision(publication.revision);
         if (performance.hostEpoch !== view.ready.host || nextRevision < view.revision) return;
         view.revision = nextRevision;
-        observe(record(performance.state));
+        view.ready.state = record(performance.state);
+        observe(view.ready.state);
         return;
       }
       if (publication.type === 'event') {

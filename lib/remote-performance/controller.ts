@@ -65,7 +65,7 @@ export class PersistentDesk implements DeskController {
     if (profile.recordingArchiveRoot) this.recordingArchive = new RecordingArchive(profile.recordingArchiveRoot, profile.recordingArchiveReserveBytes);
     this.loadedChart = songs?.initialChart;
   }
-  loadedChartVersion() { return this.loadedChart?.chartVersion; }
+  loadedChartSource() { return this.loadedChart; }
   songChoices() {
     if (!this.songs) throw new Error('No installed song catalog is configured');
     return this.songs.catalog.choices.map(choice => {

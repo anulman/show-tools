@@ -1,6 +1,7 @@
 import { PeripheralMaintenanceBusy, withPeripheralMaintenance } from '../peripherals/maintenance.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { MAX_CHART_BYTES, type PublishedChart } from './chart-overrides.js';
+import { RunwayScores } from './runway-score.js';
 import { DESK_HEARTBEAT_MS } from './event-liveness.js';
 import { BROWSER_DESK_PATH, HARDWARE_DESK_PATH, PRACTICE_ASSET_PATH, TANSTACK_ASSET_PATH, TANSTACK_STATIC_PATH, isDeskEntry, isTanstackDeskDocument } from './desk-paths.js';
 import type { TunerState } from '../tuner/model.js';
@@ -365,6 +366,7 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 	if ((config.tls ? 'https:' : 'http:') !== origin.protocol) throw new Error('Origin protocol does not match listener');
 	const sessions = new Map<string, Session>();
 	const inputs = new InputProducerRegistry(controller);
+  const runwayScores = new RunwayScores(config.staticRoot);
   let receivingChart = false;
   const inputOwners = new Map<string, { owner: Session; reads: number }>();
   let audition: { owner: Session; target: NativeTarget } | undefined;
@@ -426,7 +428,7 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 		client.write(data);
 	};
   const deskFrame = (view: DeskView, runway: boolean) => Buffer.from(`data: ${JSON.stringify({
-    type: 'desk', view: deskWireView(view), ...(runway ? { chartVersion: controller.loadedChartVersion?.() } : {}),
+    type: 'desk', view: deskWireView(view), ...(runway ? { chartVersion: controller.loadedChartSource?.()?.chartVersion } : {}),
   })}\n\n`);
 	const unsubscribe = controller.subscribe((observation) => {
     if (observation.type === 'desk') {
@@ -566,14 +568,19 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 				return json(response, 200, { view: deskWireView(snapshot), sessionId, inputOwnerToken });
 			}
       if (request.method === 'GET' && path === '/api/runway/score') {
+        const chart = controller.loadedChartSource?.();
+        if (!chart) return json(response, 404, { error: 'Runway chart is not loaded' });
+        const expected = url.searchParams.get('chartVersion');
+        const changed = () => json(response, 409, { error: 'The loaded Runway chart changed' });
+        if (expected !== null && expected !== chart.chartVersion) return changed();
         try {
-          const root = await realpath(config.staticRoot);
-          const score = await readFile(resolve(root, '..', 'runway-score.json'));
+          const score = await runwayScores.read(chart);
+          if (chart !== controller.loadedChartSource?.()) return changed();
+          if (!score) return json(response, 404, { error: 'Runway score is not installed' });
           response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store',
-            'x-content-type-options': 'nosniff', 'content-length': score.byteLength,
-            etag: '"' + createHash('sha256').update(score).digest('hex') + '"' });
-          return response.end(score);
-        } catch { return json(response, 404, { error: 'Runway score is not installed' }); }
+            'x-content-type-options': 'nosniff', 'content-length': score.bytes.byteLength, etag: score.etag });
+          return response.end(score.bytes);
+        } catch { return json(response, 503, { error: 'Runway score is unavailable for the loaded chart' }); }
       }
       if (request.method === 'POST' && path === '/api/input-intent-status') {
         if (request.headers.origin !== config.origin) return json(response, 403, { error: 'Origin required' });

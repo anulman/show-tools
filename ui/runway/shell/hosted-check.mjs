@@ -95,7 +95,13 @@ try {
   const page = await connected.newPage({ viewport: { width: 1440, height: 840 } });
   const errors = [];
   const requests = [];
-  let served = oldScore;
+  const delayedScore = structuredClone(oldScore);
+  const delayedSong = delayedScore.songs.find(song => song.id === current.id);
+  delayedSong.live.chartVersion = '2'.repeat(64);
+  let seeDelayedRead;
+  const requestedDelay = new Promise(resolve => { seeDelayedRead = resolve; });
+  let replyToDelayedRead;
+  const delayedReply = new Promise(resolve => { replyToDelayedRead = resolve; });
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(({ origin, key, initial }) => {
     localStorage.setItem('show-tools-hardware-key:' + origin + '/api/session', key);
@@ -123,8 +129,15 @@ try {
     assert.equal(request.method(), 'GET');
     assert.equal(request.headers().authorization, 'Bearer ' + key);
     if (url.pathname === '/api/runway/score') {
-      requests.push(url.searchParams.get('chartVersion'));
-      return route.fulfill({ json: served });
+      const version = url.searchParams.get('chartVersion');
+      requests.push(version);
+      if (version === delayedSong.live.chartVersion) {
+        seeDelayedRead();
+        await delayedReply;
+        await route.fulfill({ json: delayedScore }).catch(() => {});
+        return;
+      }
+      return route.fulfill({ json: requests.length <= 2 ? oldScore : score });
     }
     if (url.pathname === '/api/session') return route.fulfill({ json: { sessionId: 'test-session' } });
     throw new Error('Unexpected request ' + request.url());
@@ -138,17 +151,24 @@ try {
     for (let repetition = 0; repetition < 8; repetition++) window.fixtureDeskFrame(frame);
   }, newer);
   await page.waitForFunction(() => document.querySelector('#runway-status').textContent.includes('does not match'));
-  served = score;
   await arm.and(page.locator('[data-written-cue="r(low)4a"]')).waitFor({ state: 'visible', timeout: 4000 });
-  const glockHit = page.locator(`.rs-control[data-lane="${glockenspiel.id}"][data-control="Phone"] .rs-button-hit[data-count="4&"]`);
-  await glockHit.first().waitFor({ state: 'visible' });
-  assert(await page.evaluate(column => window.runwayUpdate({ sheetId: 108, column, beat: 0, playing: false }), 6));
+  const navigateTo = column => page.evaluate(column => window.runwayUpdate({ sheetId: 108, column, beat: 0, playing: false }), column);
+  assert(await navigateTo(50));
+  await page.locator(`.rs-voice[data-lane="${glockenspiel.id}"] .rs-voice-hit[data-source-cell="AX17"][data-count="4&"]`).waitFor({ state: 'visible', timeout: 4000 });
+  await page.locator(`.rs-control[data-lane="${glockenspiel.id}"][data-control="Phone"] .rs-button-hit[data-source-cell="AX26"][data-count="4&"]`).waitFor({ state: 'visible', timeout: 4000 });
+  assert(await navigateTo(6));
   await page.locator(`.rs-control[data-lane="${sweep.id}"][data-control="R2"] .rs-execution[data-source-cell="F23"][data-count="4a"][data-written-cue="c(low)4a"]`).waitFor({ state: 'visible' });
-  await page.evaluate(frame => window.fixtureDeskFrame(frame), deskFrame(old, 1));
+  const publish = (song, revision) => page.evaluate(frame => window.fixtureDeskFrame(frame), deskFrame(song, revision));
+  await publish(old, 1);
   assert.equal(await page.locator('#runway-status').textContent(), '');
+  await publish(delayedSong, 3);
+  await Promise.race([requestedDelay, page.waitForTimeout(3000).then(() => assert.fail('Runway did not request the delayed score'))]);
+  await publish(current, 4);
+  await page.waitForFunction(() => document.querySelector('#runway-status').textContent === '');
+  replyToDelayedRead();
+  await arm.and(page.locator('[data-written-cue="r(low)4a"]')).waitFor({ state: 'visible', timeout: 4000 });
   assert.equal(await page.evaluate(() => window.fixtureFeedCount), 1);
-  assert(requests.length >= 2 && requests.length <= 4, String(requests));
-  assert(requests.slice(1).every(version => version === current.live.chartVersion));
+  assert.deepEqual(requests, [null, current.live.chartVersion, current.live.chartVersion, delayedSong.live.chartVersion]);
   assert.deepEqual(errors, []);
   console.log('Open Runway updated Someone Great, retained one event stream, and rendered Glockenspiel and the new R2 Sweep cues.');
 } finally {
