@@ -4,7 +4,7 @@ import { isTanstackDeskDocument } from '../../lib/remote-performance/desk-paths.
 import { SONGS } from '../../songs/index.js';
 import { nextSetSong, SET_SONGS, songForRoute, songRoute } from '../../songs/routes.js';
 
-test('numbered routes use the existing song registry and preserve absent slots', () => {
+test('numbered routes use the registered set list', () => {
   assert.deepEqual(SONGS.map(song => song.id), SET_SONGS.map(song => song.id));
   assert.equal(songRoute('i-can-change'), '03-i-can-change');
   assert.equal(songRoute('tribulations'), '04-tribulations');
@@ -13,7 +13,7 @@ test('numbered routes use the existing song registry and preserve absent slots',
   assert.equal(songRoute('all-my-friends'), '09-all-my-friends');
   assert.equal(songForRoute('07-you-wanted-a-hit')?.rehearsal, false);
   assert.equal(songForRoute('09-all-my-friends')?.rehearsal, false);
-  assert.equal(songForRoute('08-someone-great'), undefined);
+  assert.equal(songForRoute('08-someone-great')?.id, 'someone-great');
   assert.equal(songForRoute('03-tribulations'), undefined);
   assert.equal(songForRoute('4-tribulations'), undefined);
   for (const song of SET_SONGS) {

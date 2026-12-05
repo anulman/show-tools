@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import christmas from '../../../songs/christmas.js';
+import someoneGreat from '../../../songs/someone-great.js';
 import tribulations from '../../../songs/tribulations.js';
 import { readPhoneShakeCalibration, savePhoneShakeCalibration } from '../../practice/phone-calibration.js';
 import { TAMBOURINE_DEFAULTS, type MotionReading, type MotionSurface } from '../../practice/phone-motion.js';
@@ -48,9 +49,10 @@ function fixture(t: TestContext, permission: MotionSurface['permission'] = async
   };
 }
 
-test('loads only the chart instruments for Tribulations and Christmas and validates their recordings', () => {
+test('loads only the installed chart instruments and validates their bindings', () => {
   assert.deepEqual(tambourine.slots, [0, 1, 2, 3]);
   assert.deepEqual(bells.slots, [0, 1, 2, 2]);
+  assert.deepEqual(shakeInstrument(someoneGreat)?.slots, [63, 63, undefined, undefined]);
   assert.equal(shakeInstrument({ ...christmas, id: 'other-song' }), undefined);
   assert(christmas.compiled);
   assert.equal(shakeInstrument({ ...christmas, compiled: { ...christmas.compiled, externalSamples: [] } }), undefined);

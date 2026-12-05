@@ -1,0 +1,168 @@
+{
+  "mappingVersion": 6,
+  "notationVersion": "terse-v2",
+  "songId": "someone-great",
+  "spreadsheetId": "1HZ6FipBtjaqPWAisDmjFY-Vvn_UtUfaH2gsNsY41USg",
+  "sheetId": 108,
+  "sheetName": "08 Someone Great",
+  "titleCell": "B1",
+  "bpmCell": "F3",
+  "sectionRow": 6,
+  "barRow": 7,
+  "leadInColumn": 2,
+  "startBar": 1,
+  "endBar": 174,
+  "prelude": [
+    {
+      "label": "0.1",
+      "counts": 4
+    },
+    {
+      "label": "0.2",
+      "counts": 4
+    },
+    {
+      "label": "0.3",
+      "counts": 4
+    },
+    {
+      "label": "0.4",
+      "counts": 4
+    }
+  ],
+  "meter": {
+    "numerator": 4,
+    "denominator": 4
+  },
+  "controls": [
+    {
+      "buttonId": "L2",
+      "voiceId": "drum-bass",
+      "cueRow": 20,
+      "arrangementRow": 12,
+      "nameNoteCell": "A20",
+      "playbackMode": "loop"
+    },
+    {
+      "buttonId": "L1",
+      "voiceId": "scratch",
+      "cueRow": 21,
+      "arrangementRow": 14,
+      "nameNoteCell": "A21",
+      "playbackMode": "loop"
+    },
+    {
+      "buttonId": "R1",
+      "voiceId": "bass-melody",
+      "cueRow": 22,
+      "arrangementRow": 15,
+      "nameNoteCell": "A22",
+      "playbackMode": "loop"
+    },
+    {
+      "buttonId": "R2",
+      "voiceId": "sweep-synth",
+      "cueRow": 23,
+      "arrangementRow": 11,
+      "nameNoteCell": "A23",
+      "playbackMode": "loop"
+    }
+  ],
+  "sourceBindings": [
+    {
+      "buttonId": "L2",
+      "sourceName": "kick",
+      "voiceId": "drum-bass",
+      "profile": 0,
+      "sourceCell": "A12",
+      "playbackMode": "loop"
+    },
+    {
+      "buttonId": "L2",
+      "sourceName": "rim",
+      "voiceId": "drum-rim",
+      "profile": 4,
+      "sourceCell": "A13",
+      "playbackMode": "loop"
+    },
+    {
+      "buttonId": "R1",
+      "sourceName": "bass",
+      "voiceId": "bass-melody",
+      "profile": 2,
+      "sourceCell": "A15",
+      "playbackMode": "loop"
+    },
+    {
+      "buttonId": "R1",
+      "sourceName": "beep",
+      "voiceId": "beep-synth",
+      "profile": 5,
+      "sourceCell": "A16",
+      "playbackMode": "loop"
+    },
+    {
+      "buttonId": "R2",
+      "sourceName": "low",
+      "voiceId": "sweep-synth",
+      "profile": 3,
+      "sourceCell": "A11",
+      "playbackMode": "loop"
+    },
+    {
+      "buttonId": "R2",
+      "sourceName": "high",
+      "voiceId": "sweep-synth",
+      "profile": 3,
+      "sourceCell": "A11",
+      "playbackMode": "loop"
+    }
+  ],
+  "liveParts": [],
+  "cueWindow": {
+    "earlyMs": 25,
+    "lateMs": 25,
+    "ties": "reject"
+  },
+  "capturePolicies": [
+    {
+      "voiceId": "drum-bass",
+      "retention": "variant",
+      "gain": 1
+    },
+    {
+      "voiceId": "scratch",
+      "retention": "variant",
+      "gain": 1
+    },
+    {
+      "voiceId": "bass-melody",
+      "retention": "variant",
+      "gain": 1
+    },
+    {
+      "voiceId": "sweep-synth",
+      "retention": "variant",
+      "gain": 1
+    }
+  ],
+  "layerGroups": [],
+  "variantRules": [],
+  "variantReuses": [],
+  "overrides": [],
+  "deferredRows": [],
+  "guaranteedStops": [
+    "FV20",
+    "V21",
+    "AD21",
+    "AH21",
+    "AX21",
+    "AX22",
+    "BV22",
+    "CT22",
+    "FW22"
+  ],
+  "tail": {
+    "stopAllCell": "FY24"
+  }
+}

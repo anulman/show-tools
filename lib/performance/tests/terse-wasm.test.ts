@@ -12,6 +12,7 @@ import { NativePerformance } from '../wasm-performance.js';
 import { PF } from '../wasm-abi.js';
 import { TunerStateSchema } from '../../tuner/schema.js';
 import christmas from '../../../songs/christmas.js';
+import someoneGreat from '../../../songs/someone-great.js';
 import tribulations from '../../../songs/tribulations.js';
 
 const module = await WebAssembly.compile(await readFile(new URL('../../../ui/practice/wasm/manual-clock.wasm', import.meta.url)));
@@ -101,6 +102,31 @@ test('external sample triggers overlap inside the canonical window and stop on t
     native.stop(); assert(render(native, 100).every(value => value === 0));
     assert.throws(() => native.prepareExternalSample(0, new Float32Array([NaN])));
   } finally { native.dispose(); }
+});
+
+test('Someone Great shaker selects the pitched pickup sample and ignores strikes in a rest', async () => {
+  const song = someoneGreat.compiled;
+  assert(song);
+  const bar = song.chart.bars.find(measure => measure.label === '44')?.bar;
+  const sample = song.externalSamples?.find(entry => entry.asset?.license.preparation?.startsWith('MIDI 96;'));
+  assert(bar && sample);
+  const assets = await prepareDeclaredExternalAssets(song.externalSamples);
+  const audition = (slot: number) => {
+    const native = engine(Array.from(encodeCompiledProgram(song)));
+    try {
+      for (const asset of assets) native.prepareExternalWav(asset.slot, asset.bytes);
+      native.start({ runId: 'glockenspiel', bpm: 120, countInBars: 1, startBar: bar, endBar: bar + 1 });
+      until(native, bar);
+      native.control({ id: 'external', slot: 63 });
+      assert(render(native, 128, 0).every(value => value === 0), 'pickup bar starts with a rest');
+      for (let frame = 128; frame < 14000; frame += 128) render(native, 128, 0);
+      native.control({ id: 'external', slot });
+      return render(native, 256, 0);
+    } finally { native.dispose(); }
+  };
+  const fromPhone = audition(63);
+  assert(fromPhone.some(value => Math.abs(value) > .01));
+  assert.deepEqual(fromPhone, audition(sample.slot));
 });
 
 test('the two live phone instruments sound in previously excluded bars', async () => {

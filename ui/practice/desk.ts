@@ -832,7 +832,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     const recovery = document.getElementById('phone-motion-recovery');
     recovery?.replaceChildren();
     const currentChart = song?.chart;
-    const sources = song?.compiled?.externalSamples?.filter(sample => sample.asset) ?? [];
+    const externalSamples = song?.compiled?.externalSamples ?? [];
+    const sources = externalSamples.filter(sample => sample.asset);
     if (!sources.length) return;
     const group = document.createElement('section');
     group.id = 'phone-motion-controls';
@@ -847,7 +848,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     const recordedTambourine = [0, 1, 2, 3].every(slot => tambourineSlots.includes(slot));
     for (const source of sources) {
       const tambourine = isTribulations && source.voiceId === 'tambourine' && (recordedTambourine || source.slot === 0);
-      const instrument = chartMotionInstrument(sources, source.voiceId);
+      const instrument = chartMotionInstrument(externalSamples, source.voiceId);
       if (isTribulations && instrument && source.voiceId !== 'tambourine') continue;
       const motionSource = tambourine || instrument ? source.voiceId : String(source.slot);
       if (seen.has(motionSource)) continue;
