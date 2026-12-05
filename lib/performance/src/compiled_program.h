@@ -109,6 +109,9 @@ class Program {
   struct NotePress { int slot = -1, after_button = -1, alternate_slot = -1; };
   NotePress note_press_[PF_CHANNELS];
   double note_press_begin_ = 0, note_press_end_ = 0;
+  struct NoteMix { double gain = 1, begin = 0, end = 0; bool muted = false, has_takes = false; };
+  NoteMix note_mix_[PF_CHANNELS];
+  bool uses_note_mix(int button) const noexcept;
   int previous_note_button_ = -1;
   int preflight_takes_[PF_COMPILED_MAX_TAKES]{}, preflight_count_ = 0;
   int immediate_preflight_play_[PF_CHANNELS]{-1, -1, -1, -1};
@@ -116,10 +119,10 @@ class Program {
   double gesture_preflight_deadline_ = 0;
   TuningSetup tuning_setup_;
   InstrumentNote* due_note(int button) noexcept;
-  int launch_external(uint32_t slot, bool audition = false, float gain = 1) noexcept;
+  int launch_external(uint32_t slot, bool audition = false, int note_button = -1) noexcept;
   struct ExternalWindow { uint32_t slot = 0; double begin = 0, end = 0; };
   struct ExternalSample { std::unique_ptr<patches::Stereo[]> pcm; uint32_t frames = 0, capacity = 0; double midi = -1; };
-  struct ExternalPlayback { int slot = -1; uint32_t frame = 0; bool audition = false; float gain = 1; };
+  struct ExternalPlayback { int slot = -1; uint32_t frame = 0; bool audition = false; int note_button = -1; };
   ExternalSample external_samples_[64];
   ExternalPlayback external_playback_[32];
   std::unique_ptr<ExternalWindow[]> external_windows_;

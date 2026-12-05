@@ -697,16 +697,20 @@ test('press-driven tuned pads sound off-grid and use only the preceding pad for 
   const native = engine(Array.from(encodeCompiledProgram(song)));
   const request = { bpm: song.chart.bpm, countInBars: 0, startBar: 12, endBar: 16 };
   const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
-  const hear = (id: 'L1' | 'L2' | 'R1' | 'R2', midi: number) => {
+  const capturedRms = Math.hypot(.2, .07, .04) / Math.sqrt(2);
+  const assertGain = (pcm: Float32Array, gain: number) => {
+    const rms = Math.sqrt(pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length);
+    assert(Math.abs(rms / capturedRms - gain) < .015, `expected audible gain ${gain}, got ${rms / capturedRms}`);
+  };
+  const hear = (id: 'L1' | 'L2' | 'R1' | 'R2', midi: number, gain = .8) => {
     native.control({ id });
     const pcm = render(native, 2000, 0);
     const crossings = pcm.reduce((count, sample, frame) => count + Number(frame > 0 && pcm[frame - 1] < 0 && sample >= 0), 0);
     assert(Math.abs(crossings - frequency(midi) / 4) < 1.25, `${id} should play MIDI ${midi}, heard ${crossings} cycles`);
-    const rms = Math.sqrt(pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length);
-    const capturedRms = Math.hypot(.2, .07, .04) / Math.sqrt(2);
-    assert(Math.abs(rms / capturedRms - .8) < .015, `${id} playback gain was ${rms / capturedRms}`);
+    assertGain(pcm, gain);
   };
   try {
+    assert.deepEqual(native.state().channels.map(channel => channel.gain), [1, .8, 1, .8]);
     native.prepareLiveEffects([]);
     native.setMicrophone(true);
     native.call('pf_set_tuner_output', native.handle, 0);
@@ -726,9 +730,12 @@ test('press-driven tuned pads sound off-grid and use only the preceding pad for 
     native.inputAttach({ producer: 0, session: 1, bindingGeneration, kind: 'physical', releasedMask: 63, heldMask: 0 });
     native.inputEvent({ producer: 0, session: 1, bindingGeneration, sequence: 1, input: 5, value: 1 });
     until(native, 12, 2);
+    native.setChannel('R1', { gain: .6 });
+    assert.equal(native.state().channels[2].gain, .6, 'the drum slider is independent before the tuned section');
     native.control({ id: 'L2' });
     assert(render(native, 2000, 0).every(value => value === 0), 'early sections do not trigger tuned samples');
     until(native, 13, 2);
+    assert.deepEqual(native.state().channels.map(channel => channel.gain), [.8, .8, .8, .8]);
     render(native, 1234, 0);
     hear('L2', 52);
     hear('L1', 54);
@@ -739,10 +746,21 @@ test('press-driven tuned pads sound off-grid and use only the preceding pad for 
     hear('L2', 52);
     hear('R2', 59);
     hear('L1', 54);
+    native.control({ id: 'L2' });
+    assertGain(render(native, 800, 0), .8);
+    native.setChannel('L2', { gain: .25 });
+    assertGain(render(native, 800, 0), .25);
+    native.setChannel('L2', { muted: true });
+    assertGain(render(native, 400, 0), 0);
+    native.setChannel('L2', { muted: false });
+    hear('L2', 52, .25);
+    hear('R2', 59);
+    assert.deepEqual(native.state().channels.map(channel => channel.gain), [.8, .25, .8, .8]);
     native.stop();
+    assert.equal(native.state().channels[2].gain, .6, 'the tuned section leaves the drum setting intact');
     native.start({ ...request, runId: 'press-driven-restart', startBar: 13 });
     until(native, 13, 2);
-    hear('L2', 52);
+    hear('L2', 52, .25);
   } finally { native.dispose(); }
 });
 
