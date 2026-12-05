@@ -63,6 +63,15 @@ function projectCell(text: string, lane: Lane, beats: number): Omit<Cell, 'addre
       return result('lyric');
     }
   }
+  if (lane.kind === 'voice' && lane.label === 'Glockenspiel') {
+    const pitch = /\(([A-G]#?[0-8])\)/g;
+    const written = [...value.matchAll(pitch)].map(match => match[1]);
+    const rhythm = readArrangementRhythm(value.replace(pitch, ''), beats);
+    if (rhythm.kind === 'hits' && rhythm.offsets.length === written.length) {
+      for (const [index, at] of rhythm.offsets.entries()) add(at, written[index], 'hit');
+      return result('hits');
+    }
+  }
   const exact = readArrangementRhythm(value, beats);
   if (exact.kind === 'hits') {
     for (const at of exact.offsets) add(at, 'Hit', 'hit');

@@ -29,6 +29,7 @@ test('hosted score preserves the browsing set and maps all registered Desk chart
   assert.deepEqual(dyc?.live?.takes[2], { lane: drums.id, button: 'R1' });
   assert.equal(dyc?.lanes.find(lane => lane.id === dyc.live?.profiles.find(voice => voice.profile === 4)?.lane)?.label, 'Vocals');
   const someoneGreat = score.songs.find(song => song.id === 108);
+  assert.ok(someoneGreat);
   assert.equal(someoneGreat?.title, 'Someone Great');
   assert.equal(someoneGreat?.live?.columns.length, 179);
   assert.equal(someoneGreat?.live?.songId, 'someone-great');
@@ -39,6 +40,10 @@ test('hosted score preserves the browsing set and maps all registered Desk chart
     .flatMap(control => control.marks.filter(mark => mark.kind === 'hit'));
   assert.equal(phoneHits?.length, 437);
   assert.equal(phoneHits?.[0].at, 3.5);
+  const glockenspielIndex = someoneGreat.lanes.indexOf(glockenspiel);
+  const voiceHits = someoneGreat.bars.flatMap(bar => bar.cells[glockenspielIndex]?.marks ?? []);
+  assert.deepEqual(voiceHits.map(mark => mark.at), phoneHits.map(mark => mark.at));
+  assert.deepEqual(voiceHits[0], { at: 3.5, label: 'C4', kind: 'hit', barOffset: 0 });
   for (const id of [111, 112]) {
     assert.equal(score.songs.find(song => song.id === id)?.meter, '6/8');
   }
