@@ -111,8 +111,9 @@ export function createShakeMotion({ changed, surface }: {
               else if (!heardDownstroke) return;
             }
             const expectedRunId = playing.runId;
-            void playing.send(slot, { commandId: `phone-motion/${sessionId}/${++sequence}`, expectedRunId }).catch(error => {
-              if (current() && status.kind === 'enabled' && target?.runId === expectedRunId) {
+            const sentSequence = ++sequence;
+            void playing.send(slot, { commandId: `phone-motion/${sessionId}/${sentSequence}`, expectedRunId }).catch(error => {
+              if (current() && status.kind === 'enabled' && target?.runId === expectedRunId && sentSequence === sequence) {
                 publish({ kind: 'enabled', message: error instanceof Error ? error.message : 'The Desk could not play the shake.' });
               }
             });

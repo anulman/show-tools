@@ -64,6 +64,14 @@ const Commands = Schema.Union([
 const decode = Schema.decodeUnknownSync(Commands, { onExcessProperty: 'error' });
 const parse = Schema.decodeUnknownOption(Commands, { onExcessProperty: 'error' });
 
+export function isRunScopedExternalControl(input: unknown): boolean {
+	const result = parse(input);
+	if (result._tag === 'None') return false;
+	const command = result.value;
+	return command.command === 'control' && command.args.control.id === 'external'
+		&& 'expectedRunId' in command.args && command.args.expectedRunId !== undefined;
+}
+
 export function isPriorityCommand(input: unknown, state?: PracticeState): boolean {
 	const result = parse(input);
 	if (result._tag === 'None') return false;
