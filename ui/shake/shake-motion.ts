@@ -7,7 +7,8 @@ import { savedShakeRunLog, ShakeRunLog } from './run-log.js';
 import { DEFAULT_WRIST_ACCENT, readSavedWristAccent } from '../practice/wrist-accent.js';
 
 export function shakeInstrument(song: DeskView['song']) {
-  const id = song.id === 'tribulations' ? 'tambourine' : song.id === 'christmas' ? 'sleigh-bells' : undefined;
+  const id = song.id === 'tribulations' ? 'tambourine' : song.id === 'christmas' ? 'sleigh-bells'
+    : song.id === 'someone-great' ? 'glockenspiel' : undefined;
   if (!id || !song.compiled) return;
   const instrument = chartMotionInstrument(song.compiled.externalSamples ?? [], id);
   if (!instrument) return;

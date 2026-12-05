@@ -10,6 +10,7 @@ namespace compiled {
 namespace {
 constexpr int default_route = PF_VOICE_PROFILES, backup_route = PF_VOICE_PROFILES + 1, route_count = PF_VOICE_PROFILES + 2;
 constexpr double epsilon = 1e-8;
+constexpr uint32_t external_note_selector = 63;
 constexpr double minimum_bpm = 40, maximum_bpm = 240;
 constexpr uint64_t mib = 1024 * 1024;
 constexpr uint64_t capture_pcm_budget = 320 * mib;
@@ -1161,6 +1162,7 @@ void Program::stop(bool finish_printed) noexcept {
     } else take.cache[active_capture_.bank]->reset_for_capture();
   }
   for (auto& voice : external_playback_) voice = {};
+  last_external_note_ = -1;
   active_capture_ = {}; live_route_ = -1; monitor_route_ = default_route; rotation_deadline_frame_ = -1; clear_gesture(); phase_ = PF_IDLE;
   std::fill(std::begin(follow_active_), std::end(follow_active_), -1);
 
@@ -2591,6 +2593,7 @@ void Program::beat(int phase, int bar, int beat, int count_remaining, double fra
   double next_position = (bar - 1) * beats_ + beat - 1;
   bool wrap = phase == PF_PLAYING && phase_ == PF_PLAYING && next_position + epsilon < anchor_position_;
   if (wrap) {
+    last_external_note_ = -1;
     previous_note_button_ = -1;
     for (int id = 0; id < note_count_; ++id) notes_[id].played = false;
     for (int id = 0; id < knob_count_; ++id) knob_cues_[id].state = KnobCue::State::waiting;
@@ -2629,6 +2632,7 @@ void Program::apply_bar_actions(int bar) noexcept {
   if (tail_stops_backing_ && in_tail(bar)) for (int voice = 0; voice < PF_CHANNELS; ++voice) stop_voice(voice, true);
 }
 void Program::relocate(int bar, double frame, double bpm, bool live, int count) noexcept {
+  last_external_note_ = -1;
   const double destination = (bar - 1) * beats_ + count - 1;
   cue_floor_ = bar;
   for (int id = 0; id < cue_count_; ++id) {
@@ -2680,6 +2684,7 @@ void Program::relocate(int bar, double frame, double bpm, bool live, int count) 
   if (count != 1) apply_bar_actions(bar);
 }
 void Program::shift_beat(int bar, int count, double frame, double bpm, bool live) noexcept {
+  last_external_note_ = -1;
   const double destination = (bar - 1) * beats_ + count - 1;
   const double previous = position(frame, bpm);
   const int previous_bar = bar_;
@@ -2930,13 +2935,25 @@ bool Program::prepare_external_sample(uint32_t slot, const float* left, const fl
 }
 int Program::trigger_external(uint32_t slot) noexcept {
   if (slot >= 64 || phase_ != PF_PLAYING) return PF_CUE_LATE;
+  // An unprepared selector window lets the same physical hit follow the chart's pitched notes.
+  const bool select_note = slot == external_note_selector && !external_samples_[slot].pcm;
   bool eligible = false;
+  int note = -1;
   for (int id = 0; id < external_count_; ++id) {
     const auto& window = external_windows_[id];
-    if (window.slot == slot && query_position_ >= window.begin && query_position_ < window.end) eligible = true;
+    if (query_position_ < window.begin || query_position_ >= window.end) continue;
+    if (window.slot == slot) {
+      if (!select_note) return launch_external(slot);
+      eligible = true;
+    } else if (select_note) {
+      if (note >= 0) return PF_CUE_LATE;
+      note = id;
+    }
   }
-  if (!eligible) return PF_CUE_LATE;
-  return launch_external(slot);
+  if (!eligible || note < 0 || note == last_external_note_) return PF_CUE_LATE;
+  const int result = launch_external(external_windows_[note].slot);
+  if (result == PF_OK) last_external_note_ = note;
+  return result;
 }
 int Program::audition_external(uint32_t slot) noexcept {
   for (int id = 0; id < external_count_; ++id)

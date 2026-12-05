@@ -14,3 +14,6 @@ type MotionInstrument = {
 };
 
 export const MOTION_INSTRUMENTS: readonly MotionInstrument[] = manifest;
+
+// The native external sample dispatch uses this unprepared slot as the pitched lane input.
+export const PITCHED_MOTION_SLOT = 63;

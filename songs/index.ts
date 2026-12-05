@@ -9,6 +9,7 @@ const loaders = {
   'daft-punk': () => import('./daft-punk.js'),
   'all-i-want': () => import('./all-i-want.js'),
   'you-wanted-a-hit': () => import('./you-wanted-a-hit.js'),
+  'someone-great': () => import('./someone-great.js'),
   'all-my-friends': () => import('./all-my-friends.js'),
   home: () => import('./home.js'),
   christmas: () => import('./christmas.js'),

@@ -362,6 +362,61 @@ void written_backing_follows_sample_boundaries_and_resume() {
     require(!heap_allocations && !heap_frees, "backing dispatch and resume perform no heap work");
   }
 }
+void pitched_external_hit_uses_the_current_note_window_once() {
+  const std::vector<double> song{
+    PF_COMPILED_MAGIC, PF_COMPILED_VERSION, 4, 4, 120, 4, 25, 25, 0, 0, 0, 0, 0, 1, 2, 3,
+    PF_COMPILED_EXTERNAL_MAGIC, 4,
+    63, 1, 0, 3, 0,
+    4, 1, 1, 1, 1.5,
+    8, 1, 2, 1, 2.5,
+    4, 2, 0, 2, .5,
+  };
+  Engine engine;
+  ok(engine, pf_configure_compiled(engine, song.data(), song.size()));
+  ok(engine, pf_set_click_gain(engine, 0));
+  const std::array<float, 4> first{.125f, .125f, .125f, .125f};
+  const std::array<float, 4> second{.5f, .5f, .5f, .5f};
+  ok(engine, pf_prepare_external_sample(engine, 4, first.data(), nullptr, first.size()));
+  ok(engine, pf_prepare_external_sample(engine, 8, second.data(), nullptr, second.size()));
+  constexpr int external_offset = 16;
+  auto hit = [&](int slot) { ok(engine, press(engine, external_offset + slot)); };
+  auto pcm = [&]() { return render(engine, first.size(), 0).left.front(); };
+
+  ok(engine, pf_start(engine, 120, 1, 1, 4, 0, 0));
+  hit(63);
+  require(pcm() == 0, "selector is silent during count-in");
+  until(engine, 1);
+  hit(63);
+  require(pcm() == 0, "selector is silent in a rest");
+  until(engine, 1, 2);
+  hit(63);
+  hit(63);
+  require(pcm() == .125f, "multiple hits inside a single note window play it once");
+  hit(63);
+  require(pcm() == 0, "an expired sample tail does not rearm the current note window");
+  until(engine, 1, 3);
+  require(pcm() == 0, "the chart does not play without a physical hit");
+  hit(63);
+  require(pcm() == .5f, "the same control plays a different pitch on its own charted beat");
+  until(engine, 2);
+  hit(63);
+  require(pcm() == .125f, "a new note window can play the same pitch again");
+
+  pf_stop(engine);
+  ok(engine, pf_start(engine, 120, 0, 2, 4, 0, 0));
+  until(engine, 2);
+  hit(63);
+  require(pcm() == .125f, "a restart rearms a selector note already played in a preceding run");
+  pf_stop(engine);
+
+  ok(engine, pf_prepare_external_sample(engine, 63, second.data(), nullptr, second.size()));
+  ok(engine, pf_start(engine, 120, 0, 1, 4, 0, 0));
+  until(engine, 1, 2);
+  hit(63);
+  hit(63);
+  require(pcm() == 1.f, "prepared slot 63 keeps direct percussion playback and overlap");
+}
+
 void tambourine_audition_uses_sample_output() {
   Engine engine(48000);
   require(pf_audition_tambourine(engine, 0, -1) < 0, "audition needs a compiled song");
@@ -1964,4 +2019,4 @@ void chart_knob_cues_and_tail() {
 }
 
 }
-int main() { bar_relocation_cancels_old_actions_and_rephases_retained_loop(); beat_shift_keeps_the_repeating_part_of_a_retained_intro_loop(); final_printed_one_shot_drains_into_the_song_capture(); written_backing_follows_sample_boundaries_and_resume(); quantized_one_shot_starts_in_phase_and_ends_without_looping(); chart_knob_cues_and_tail(); tambourine_audition_uses_sample_output(); committed_sample_exports_are_bounded_and_owned(); jiggle_reconnect_preserves_partial_gesture_and_clock(); cue_warning_reads_preserve_state_without_heap_work(); song_lead_in_cue_belongs_to_bar_one(); jiggle_filters_small_motion_in_bounded_musical_buckets(); unified_button_reports_independent_failures(); unified_button_and_light_priority(); prefix_late_arm_zero_cut(); prefix_effected_source_oracle(); prefix_capture_maps_and_selection(); authored_capture_end_finishes_without_finish_press(); automatic_finish_matches_manual_pcm(); missing_play_and_stop_remain_manual(); guaranteed_stop_uses_one_authored_boundary(); early_capture_admission_has_bounded_source_capacity(); loop_wrap_discards_unfinished_capture_and_preserves_latest(); rotation_releases_after_inactivity(); rotation_refresh_at_boundary_has_continuous_pcm(); rotation_metadata_rejects_invalid_programs_atomically(); independent_profiles_and_reload_have_real_graphs(); rotation_graph_order_and_tail_pcm(); rotation_uses_musical_time_and_preserves_capture(); capture_layers_and_boundaries(); load_atomicity_and_six_counts(); malformed_capture_graphs_preserve_loaded_take(); stale_bank_rejection_preserves_looping_transport(); joined_capture_suffix_and_phase(); full_capture_plays_on_the_commit_frame(); actual_rate_quantization_join(); tempo_intent_proximity_and_ties(); pedal_bar_boundary_preserves_capture_at_device_rate(); tempo_change_preserves_layered_capture(); layer_can_join_after_returning_to_capture_tempo(); joined_path_and_tempo_have_no_heap_work(); tempo_provenance_retry_and_blank_cell(); tempo_hits_require_active_practice(); stopped_partial_capture_preserves_latest(); disjoint_reservation_handoff_both_orders(); missed_commit_finishes_before_reserved_start(); detached_tail_three_impulse_oracle(); crb_history_has_one_audible_owner(); commit_preflights_entire_selection_before_publication(); tempo_change_preserves_same_boundary_start(); crb_unavailable_start_preserves_old_capture(); independent_unavailable_arm_does_not_rollback_commit(); prepared_capture_reuses_banks_without_heap_work(); automatic_finish_preserves_same_voice_armed_route(); std::puts("Compiled native program tests passed."); return 0; }
+int main() { bar_relocation_cancels_old_actions_and_rephases_retained_loop(); beat_shift_keeps_the_repeating_part_of_a_retained_intro_loop(); final_printed_one_shot_drains_into_the_song_capture(); written_backing_follows_sample_boundaries_and_resume(); quantized_one_shot_starts_in_phase_and_ends_without_looping(); chart_knob_cues_and_tail(); pitched_external_hit_uses_the_current_note_window_once(); tambourine_audition_uses_sample_output(); committed_sample_exports_are_bounded_and_owned(); jiggle_reconnect_preserves_partial_gesture_and_clock(); cue_warning_reads_preserve_state_without_heap_work(); song_lead_in_cue_belongs_to_bar_one(); jiggle_filters_small_motion_in_bounded_musical_buckets(); unified_button_reports_independent_failures(); unified_button_and_light_priority(); prefix_late_arm_zero_cut(); prefix_effected_source_oracle(); prefix_capture_maps_and_selection(); authored_capture_end_finishes_without_finish_press(); automatic_finish_matches_manual_pcm(); missing_play_and_stop_remain_manual(); guaranteed_stop_uses_one_authored_boundary(); early_capture_admission_has_bounded_source_capacity(); loop_wrap_discards_unfinished_capture_and_preserves_latest(); rotation_releases_after_inactivity(); rotation_refresh_at_boundary_has_continuous_pcm(); rotation_metadata_rejects_invalid_programs_atomically(); independent_profiles_and_reload_have_real_graphs(); rotation_graph_order_and_tail_pcm(); rotation_uses_musical_time_and_preserves_capture(); capture_layers_and_boundaries(); load_atomicity_and_six_counts(); malformed_capture_graphs_preserve_loaded_take(); stale_bank_rejection_preserves_looping_transport(); joined_capture_suffix_and_phase(); full_capture_plays_on_the_commit_frame(); actual_rate_quantization_join(); tempo_intent_proximity_and_ties(); pedal_bar_boundary_preserves_capture_at_device_rate(); tempo_change_preserves_layered_capture(); layer_can_join_after_returning_to_capture_tempo(); joined_path_and_tempo_have_no_heap_work(); tempo_provenance_retry_and_blank_cell(); tempo_hits_require_active_practice(); stopped_partial_capture_preserves_latest(); disjoint_reservation_handoff_both_orders(); missed_commit_finishes_before_reserved_start(); detached_tail_three_impulse_oracle(); crb_history_has_one_audible_owner(); commit_preflights_entire_selection_before_publication(); tempo_change_preserves_same_boundary_start(); crb_unavailable_start_preserves_old_capture(); independent_unavailable_arm_does_not_rollback_commit(); prepared_capture_reuses_banks_without_heap_work(); automatic_finish_preserves_same_voice_armed_route(); std::puts("Compiled native program tests passed."); return 0; }

@@ -127,7 +127,7 @@ class Program {
   ExternalSample external_samples_[64];
   ExternalPlayback external_playback_[32];
   std::unique_ptr<ExternalWindow[]> external_windows_;
-  int external_count_ = 0;
+  int external_count_ = 0, last_external_note_ = -1;
   uint32_t note_capture_slots_[13]{}, note_capture_count_ = 0, note_capture_step_ = 0;
   uint32_t note_capture_profile_ = 0, note_capture_frames_ = 0, note_capture_filled_ = 0, note_capture_write_ = 0;
   uint32_t note_capture_stable_ = 0, note_capture_minimum_ = 0;
