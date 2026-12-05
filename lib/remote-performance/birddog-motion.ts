@@ -28,6 +28,7 @@ const OFF_AIR_REQUIRED = 'Confirm BirdDog is off air before changing its framing
 const UNCONFIRMED_CHANGE = 'BirdDog could not confirm the last change. Verify the camera locally before restarting the Desk';
 
 export class BirdDogMotionError extends Error {}
+export class BirdDogReadTimeoutError extends Error {}
 
 function samePosition(a: BirdDogPosition, b: BirdDogPosition) {
   return a.pan === b.pan && a.tilt === b.tilt && a.zoom === b.zoom;
@@ -91,7 +92,7 @@ export class BirdDogMotion {
         }
         const expected = change.kind === 'moveAbsolute' ? change.position
           : change.kind === 'save' ? before.position : undefined;
-        await this.stablePosition(operation, expected);
+        await this.stablePosition(operation, expected, true);
         operation.checkDeadline();
         this.uncertain = false;
       });
@@ -133,21 +134,32 @@ export class BirdDogMotion {
     if (!offAir) throw new BirdDogMotionError(OFF_AIR_REQUIRED);
   }
 
-  private async stablePosition(operation: Operation, expected?: BirdDogPosition) {
+  private async stablePosition(operation: Operation, expected?: BirdDogPosition, afterWrite = false) {
     let previous: BirdDogPosition | undefined;
     let matches = 0;
     for (;;) {
       operation.checkDeadline();
-      const { pan, tilt, zoom } = await this.port.readPosition(operation.signal);
+      let position: BirdDogPosition;
+      try {
+        position = await this.port.readPosition(operation.signal);
+      } catch (error) {
+        if (!afterWrite || !(error instanceof BirdDogReadTimeoutError)) throw error;
+        operation.checkDeadline();
+        previous = undefined;
+        matches = 0;
+        await delay(POSITION_SAMPLE_INTERVAL_MS, undefined, { signal: operation.signal });
+        continue;
+      }
       operation.checkDeadline();
       const observedAt = performance.now();
+      const { pan, tilt, zoom } = position;
       if (![pan, tilt, zoom].every(Number.isSafeInteger))
         throw new BirdDogMotionError('BirdDog returned an invalid camera position');
-      const position = { pan, tilt, zoom };
-      matches = previous && samePosition(previous, position) ? matches + 1 : 1;
+      const sample = { pan, tilt, zoom };
+      matches = previous && samePosition(previous, sample) ? matches + 1 : 1;
       if (matches >= STABLE_POSITION_SAMPLES && (!expected || samePosition(position, expected)))
-        return { position, observedAt };
-      previous = position;
+        return { position: sample, observedAt };
+      previous = sample;
       await delay(POSITION_SAMPLE_INTERVAL_MS, undefined, { signal: operation.signal });
     }
   }

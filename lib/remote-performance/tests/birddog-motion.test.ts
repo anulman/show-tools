@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BirdDogMotion, BirdDogMotionError, type BirdDogPort, type BirdDogPosition } from '../birddog-motion.js';
+import { BirdDogMotion, BirdDogMotionError, BirdDogReadTimeoutError, type BirdDogPort, type BirdDogPosition } from '../birddog-motion.js';
 
 const framing = { pan: 98, tilt: -3, zoom: 11 };
 const presetFraming = { pan: -10, tilt: 5, zoom: 17 };
@@ -82,6 +82,24 @@ test('only explicitly named, allowlisted slots can be saved', async t => {
   assert.deepEqual(port.saves, [4]);
   assert.deepEqual(port.recalls, []);
   assert.deepEqual(port.moves, []);
+});
+
+test('a missed position reply after save requires fresh settling samples without resending save', { timeout: 3000 }, async t => {
+  const port = new SimulatedBirdDog();
+  const motion = new BirdDogMotion({ port, presets, trim });
+  t.after(() => motion.close());
+  const firstNewSample = gate();
+  port.afterRead = () => {
+    if (port.reads === 5) throw new BirdDogReadTimeoutError('fixture position reply lost');
+    if (port.reads === 6) firstNewSample.open();
+  };
+  const saving = motion.run(saveWide, confirmedOffAir);
+  await firstNewSample.wait;
+  assert.equal(await motion.confirmSettled(), false);
+  assert.deepEqual(port.saves, [4]);
+  await saving;
+  assert.equal(port.reads, 8);
+  assert.deepEqual(port.saves, [4]);
 });
 
 test('a write requires stable samples and a fresh off-air check', async t => {

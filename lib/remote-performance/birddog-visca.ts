@@ -1,6 +1,6 @@
 import { createSocket, type RemoteInfo, type Socket as DatagramSocket } from 'node:dgram';
 import { createConnection, isIPv4 } from 'node:net';
-import type { BirdDogPort, BirdDogPosition } from './birddog-motion.js';
+import { BirdDogReadTimeoutError, type BirdDogPort, type BirdDogPosition } from './birddog-motion.js';
 import type { BirdDogProtocol } from './birddog-schema.js';
 
 // X-Series framed commands: https://birddog.tv/x1-series-visca-over-ip-commands/
@@ -252,7 +252,9 @@ export class BirdDogVisca implements BirdDogPort {
       };
       const fail = (error: unknown) => { if (finish()) reject(error); };
       const onAbort = () => fail(signal.reason);
-      const onTimeout = () => fail(new Error('BirdDog VISCA reply timed out'));
+      const onTimeout = () => fail(request.kind === 'inquiry'
+        ? new BirdDogReadTimeoutError('BirdDog VISCA inquiry timed out')
+        : new Error('BirdDog VISCA reply timed out'));
       const timer = setTimeout(onTimeout, timeoutMs);
       signal.addEventListener('abort', onAbort, { once: true });
       socket.once('error', fail);

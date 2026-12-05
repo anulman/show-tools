@@ -29,4 +29,4 @@ Qualify the physical camera before adding `crtCameras.birdDog` to the installed 
 
 Set `cameraId` to the corresponding camera ID with a working WHEP preview. Set `host` to the camera's private IPv4 address, `presets` to the verified names and slots, and `trim` to the measured movement bounds and steps. Include only OBS Program scene UUIDs you verified leave BirdDog off air in `offAirSceneUuids`. Recheck those scenes after changing their composition.
 
-If the Desk cannot confirm a write, cut to another camera and verify BirdDog framing locally before restarting the Desk. The interlock applies to Desk controls. Coordinate with anyone using an external OBS or camera controller.
+After a command completes, the Desk can retry a timed-out TCP position inquiry within the same operation deadline. It sends the camera command once. If the Desk still cannot confirm the change, cut to another camera and verify BirdDog framing locally before restarting the Desk. Coordinate with anyone using an external OBS or camera controller. Those tools have their own switching paths.
