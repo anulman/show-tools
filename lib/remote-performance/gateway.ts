@@ -697,14 +697,21 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 				if (!("goal" in body && body.goal === 'off') && session.inFlight >= MAX_RESULTS + (priority ? 1 : 0)) return json(response, 503, { error: 'Command capacity reached' });
 				session.highWater = sequence;
 				session.inFlight++;
-				const run = (): Promise<Outcome | AudioDecision | NativeOutcome> => 'goal' in body
-					? Promise.resolve(controller.setAudio(body.goal))
-          : 'musicXml' in body ? songs?.publishChart?.(body.expectedRevision, body.musicXml) ?? Promise.resolve({ outcome: 'rejected' as const, error: 'Chart updates are unavailable on this desk', view: controller.snapshot() })
+				const cameras = config.crtCameras;
+        const run = async (): Promise<Outcome | AudioDecision | NativeOutcome> => {
+          if ('goal' in body) {
+            const decision = controller.setAudio(body.goal);
+            if (body.goal === 'on' && decision.outcome === 'accepted') await cameras?.ensureRecording();
+            return decision;
+          }
+          return 'musicXml' in body ? songs?.publishChart?.(body.expectedRevision, body.musicXml) ?? Promise.resolve({ outcome: 'rejected' as const, error: 'Chart updates are unavailable on this desk', view: controller.snapshot() })
           : 'expectedRevision' in body ? songs ? 'bindings' in body ? songs.bindings(body.expectedRevision, decodeInputBindings(body.bindings)) : songs.select(body.songId, body.expectedRevision) : Promise.resolve({ outcome: 'rejected' as const, error: 'Song configuration is unavailable', view: controller.snapshot() })
 					: body.command === 'auditionTambourine' ? commandAudition(session, body.target, body.args)
 					: body.command.startsWith('input') ? inputs.command(session, body.target, { command: body.command, args: body.args })
-						: controller.command(body.target, { command: body.command, args: body.args });
-				const exclusive = 'goal' in body ? body.goal === 'on' : 'expectedRevision' in body;
+						: controller.command(body.target, { command: body.command, args: body.args },
+                cameras && body.command === 'start' ? () => cameras.ensureRecording() : undefined);
+        };
+        const exclusive = 'goal' in body ? body.goal === 'on' : 'expectedRevision' in body;
 				const result = (exclusive && config.peripheralProfile
 					? withPeripheralMaintenance(config.peripheralProfile, run)
 					: run()).catch(

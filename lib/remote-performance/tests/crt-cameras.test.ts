@@ -12,7 +12,11 @@ import { BirdDogMotion, type BirdDogPosition } from '../birddog-motion.js';
 import { CrtCameraPreviews, MAX_CAMERA_SDP_BYTES } from '../crt-camera-previews.js';
 import { createGateway } from '../gateway.js';
 import { decodeDeskBootstrap } from '../session-schema.js';
-import { deskFixture } from './session-fixture.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PersistentDesk } from '../controller.js';
+import { deskFixture, installedPackage, sessionProfile, until } from './session-fixture.js';
 
 const token = '0123456789abcdef0123456789abcdef';
 const origin = 'http://127.0.0.1:9999';
@@ -52,7 +56,7 @@ const decodeSetProgram = Schema.decodeUnknownSync(Schema.Struct({ sceneUuid: Sch
 type ProgramScene = { sceneName: string; sceneUuid: string };
 type ProgramCut = { scene: ProgramScene; respond(accepted?: boolean): void };
 
-async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true, mode = 'group' } = {}) {
+async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true, mode = 'group', records = false } = {}) {
   const server = new NodeWS.WebSocketServer({ port: 0, host: '127.0.0.1' });
   t.after(async () => {
     for (const socket of server.clients) socket.terminate();
@@ -68,6 +72,7 @@ async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true
     sceneName, sceneUuid: 'b1c5a938-4572-4a84-9bac-00000000000' + (index + 1),
   }));
   const obs = {
+    recording: false,
     collection: 'Performance', connections: 0, requests: new Array<string>(), writes: new Array<[number, boolean]>(), items,
     scenes, program: scenes[0], preview: scenes[1], programWrites: new Array<string>(),
     onToggle: ({ item, enabled, respond }: Toggle) => { item.sceneItemEnabled = enabled; respond(); },
@@ -108,6 +113,13 @@ async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true
       const respond = (responseData?: object, accepted = true) =>
         send(7, { requestType, requestId, requestStatus: { result: accepted, code: accepted ? 100 : 600 }, responseData });
       switch (requestType) {
+        case 'GetRecordStatus':
+          respond(records ? { outputActive: obs.recording } : undefined, records);
+          break;
+        case 'StartRecord':
+          if (!records || obs.recording) respond(undefined, false);
+          else { obs.recording = true; respond(); }
+          break;
         case 'GetSceneCollectionList':
           respond({ currentSceneCollectionName: obs.collection, sceneCollections: ['Performance', 'Other'] });
           break;
@@ -313,6 +325,44 @@ test('rejects out-of-scope WHEP locations, redirects and oversized answers', asy
   assert.equal((await offer()).status, 502);
   await t.waitFor(() => assert.equal(requests.at(-1)?.method, 'DELETE'));
   assert.equal(requests.at(-1)?.path, '/phone/whep/' + upstreamId);
+});
+
+test('Enable Audio starts OBS recording, and Start restores recording before native transport', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'obs-desk-'));
+  const controller = new PersistentDesk(sessionProfile(directory), installedPackage().installed);
+  t.after(async () => { await controller.close(); await rm(directory, { recursive: true, force: true }); });
+  const { obs, url } = await fakeObs(t, { records: true });
+  const api = await desk(t, new CrtCameras(readProfile({ ...settings, url }), password), controller);
+  const { sessionId } = decodeDeskBootstrap(await (await api.send('/api/session')).json());
+  const post = async (path: string, body: object) => {
+    const response = await api.send(path, { method: 'POST', body: JSON.stringify({ sessionId, ...body }) });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await post('/api/audio', { sequence: 1, goal: 'on' })).outcome, 'accepted');
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: 'wide', recording: true });
+  const live = await until(() => {
+    const audio = controller.snapshot().audio;
+    return audio.kind === 'ready' ? audio : undefined;
+  });
+  const target = { attempt: live.attempt, hostEpoch: live.performance.hostEpoch };
+  const args = { bpm: 134, countInBars: 1, startBar: 1, endBar: 10 };
+  const starts = () => obs.requests.filter(request => request === 'StartRecord').length;
+  assert.equal((await post('/api/audio', { sequence: 2, goal: 'on' })).outcome, 'accepted');
+  assert.equal(starts(), 1, 'Enable Audio keeps an existing OBS recording');
+  obs.recording = false;
+  const phases: boolean[] = [];
+  const unsubscribe = controller.subscribe(value => {
+    if (value.type === 'native' && value.performance.state.phase === 'count-in') phases.push(obs.recording);
+  });
+  try {
+    assert.equal((await post('/api/command', { sequence: 3, target, command: 'start', args })).outcome, 'applied');
+    await until(() => phases.length > 0 ? true : undefined);
+    assert.deepEqual([...new Set(phases)], [true]);
+    assert.equal(starts(), 2);
+    assert.equal((await post('/api/command', { sequence: 4, target, command: 'stop', args: {} })).outcome, 'applied');
+    assert.equal(obs.recording, true, 'Stopping the song leaves OBS recording');
+  } finally { unsubscribe(); }
 });
 
 test('only authenticated Desk clients can read or submit a same-origin camera selection', async t => {

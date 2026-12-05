@@ -428,7 +428,18 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   tunerDialog.addEventListener('cancel', event => { event.preventDefault(); dismissTuner(); }, { signal: mountSignal });
 
   const settingsDialog = requiredElement('#settings-dialog', HTMLDialogElement);
+  const takeIndicator = requiredElement('#take-indicator', HTMLButtonElement);
+  const takeIndicatorLabel = requiredElement('#take-indicator span:last-child', HTMLSpanElement);
+  let takeArchiveReady = false;
   if (remote) {
+    elements['practice-desk'].dataset.deskMode = 'hardware';
+    takeIndicator.hidden = false;
+    takeIndicator.addEventListener('click', () => settingsDialog.showModal(), { signal: mountSignal });
+    requiredElement('#take-manual-controls', HTMLElement).append(elements['record-demo'], elements['download-demo'], elements['recording-hint'], requiredElement('#take-archive-progress', HTMLElement));
+    requiredElement('.transport-actions', HTMLElement).append(elements.mushroom);
+    for (const field of transport.querySelectorAll('label:has([data-advanced-transport])')) {
+      requiredElement('.settings-options', HTMLElement).append(field);
+    }
     requiredElement('#take-archive', HTMLElement).hidden = false;
     enableTakeArchive({
       choose: requiredElement('#take-archive-choose', HTMLButtonElement),
@@ -438,6 +449,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       progress: requiredElement('#take-archive-progress', HTMLElement),
       desk: () => remoteDesk,
       signal: mountSignal,
+      onReady(ready) { takeArchiveReady = ready; renderTakeIndicator(); },
     });
   }
   requiredElement('#open-settings', HTMLButtonElement).addEventListener('click', () => settingsDialog.showModal(), { signal: mountSignal });
@@ -1334,7 +1346,20 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     recorder.stop();
   }
 
+  function renderTakeIndicator() {
+    const demo = remoteDesk?.connection.kind === 'connected' ? remoteDesk.demoState() : undefined;
+    const state = demo === 'recording' ? 'recording' : demo === 'armed' ? 'armed'
+      : demo === 'finishing' ? 'saving' : demo === 'failed' || demo === 'archive-full' ? 'error'
+      : takeArchiveReady ? 'ready' : 'off';
+    const labels = { recording: 'Recording take', armed: 'Take armed', saving: 'Saving take',
+      error: 'Take needs attention', ready: 'Take ready', off: 'Take not configured' };
+    takeIndicator.dataset.state = state;
+    if (takeIndicatorLabel.textContent !== labels[state]) takeIndicatorLabel.textContent = labels[state];
+    takeIndicator.title = state === 'off' ? 'Open Settings to set up automatic recording' : 'Open recording settings';
+  }
+
   function renderRemoteDemo() {
+    renderTakeIndicator();
     const desk = remoteDesk;
     const connected = desk?.connection.kind === 'connected';
     const demo = desk?.demoState();

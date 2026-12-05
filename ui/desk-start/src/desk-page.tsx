@@ -143,7 +143,7 @@ function MountedDesk({ mode }: { mode: AudioMode }) {
   return (
     <DeskState.Provider value={{ active, runtime }}>
       {mode === 'browser' && <link rel="manifest" href={TANSTACK_DESK_PATH + 'browser/manifest.webmanifest'} />}
-      <main id="practice-desk" className="desk">
+      <main id="practice-desk" className="desk" data-desk-mode={mode}>
         <header className="topline">
           <select id="desk-song-select" aria-label="Song" value={requestedId ?? active?.id ?? SET_SONGS[0].id}
             disabled={selecting} onChange={event => void chooseSong(event.target.value)}>
@@ -154,6 +154,7 @@ function MountedDesk({ mode }: { mode: AudioMode }) {
           <div className="desk-header-tools" dangerouslySetInnerHTML={{ __html: header }} />
         </header>
         {error && <p role="alert">{error}</p>}
+        <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.cameras }} />
         <Outlet />
         <div hidden={previewing} inert={previewing} style={{ display: previewing ? 'none' : 'contents' }} dangerouslySetInnerHTML={{ __html: template.song }} />
         <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.tail }} />

@@ -297,3 +297,20 @@
 .pending-bar strong{display:inline-block;font-variant-numeric:tabular-nums;animation:bar-jump-preview 1s ease-in-out infinite alternate}
 @keyframes bar-jump-preview{from{opacity:1}to{opacity:.5}}
 @media(prefers-reduced-motion:reduce){.pending-bar strong{animation:none}}
+
+[data-desk-mode=hardware] .topline :is(.brand,.brand-divider,#open-tuner),
+[data-desk-mode=hardware] #voice-library-root,
+[data-desk-mode=hardware] .transport :is(.position,#range-label),
+[data-desk-mode=hardware] .transport-options .field:has([data-advanced-transport]),
+[data-desk-mode=hardware] #recording-controls{display:none}
+[data-desk-mode=hardware] .topline :is(#song-select,#desk-song-select){flex:1;max-width:20rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-desk-mode=hardware] .transport{align-items:center}
+[data-desk-mode=hardware] .transport-actions{grid-template-columns:1fr auto auto;min-width:0}
+[data-desk-mode=hardware] #phone-motion-recovery{grid-column:1/-1}
+[data-desk-mode=hardware] .transport-options{grid-template-columns:auto minmax(0,1fr)}
+.take-indicator{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px}
+.take-indicator .record-dot{background:#85897f}
+.take-indicator[data-state=ready] .record-dot{background:#618044}
+.take-indicator[data-state=armed] .record-dot,.take-indicator[data-state=saving] .record-dot{background:#98641e}
+.take-indicator[data-state=recording] .record-dot,.take-indicator[data-state=error] .record-dot{background:#b93227}
+#take-manual-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px}

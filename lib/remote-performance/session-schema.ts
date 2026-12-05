@@ -119,7 +119,7 @@ export interface DeskController {
   loadedChartVersion?(): string | undefined;
   subscribe(listener: (publication: DeskPublication) => void): () => void;
   setAudio(goal: AudioGoal): AudioDecision;
-  command(target: NativeTarget, input: unknown): Promise<NativeOutcome>;
+  command(target: NativeTarget, input: unknown, beforeStart?: () => Promise<void>): Promise<NativeOutcome>;
   takeAudio?(target: NativeTarget, request: import('../performance/take-audio.js').TakeAudioRequest): Promise<Uint8Array>;
   openDemo?(): Promise<{ file: import('node:fs/promises').FileHandle; bytes: number } | null>;
   recordingArchive?: Pick<import('./recording-archive.js').RecordingArchive, 'pending' | 'open' | 'acknowledge'>;
