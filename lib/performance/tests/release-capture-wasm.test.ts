@@ -314,3 +314,49 @@ test('a release arm with a missing second store cannot compile into a runnable c
   assert.equal(compiled.executable, false);
   assert(compiled.diagnostics.some(problem => problem.severity === 'error' && problem.source.a1 === 'E6'));
 });
+
+test('two separate pads store one clip each from their own release and press', async () => {
+  const singleSource = structuredClone(source);
+  singleSource.range = 'A1:H8';
+  singleSource.values[5] = ['R2', '', '', 'ru(drunk)', 'cx(drunk)', 'p(drunk)', '', ''];
+  singleSource.values.push(['AF - Second'], ['R1', '', '', '', 'ru(other)', 'cx(other)', 'p(other)', '']);
+  const singleMapping: SongMapping = {
+    ...mapping,
+    controls: [...mapping.controls, { buttonId: 'R1', voiceId: 'other', cueRow: 8, arrangementRow: 7, nameNoteCell: 'A7', playbackMode: 'one-shot' }],
+    capturePolicies: [...mapping.capturePolicies, { voiceId: 'other', retention: 'variant', gain: 1 }],
+  };
+  const song = await compiledFixture(singleSource, singleMapping);
+  assert.equal(song.releaseCapturePairs?.length, 2);
+  assert(song.releaseCapturePairs.every(capture => capture.secondTakeId === undefined));
+  const native = engine(encodeCompiledProgram(song), 8000);
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'standalone-ru', bpm: 120, countInBars: 0, startBar: 1, endBar: 6 });
+    const input = { producer: 0, session: 1, bindingGeneration: native.inputRouting().bindingGeneration };
+    native.inputAttach({ ...input, kind: 'pointer', releasedMask: 15, heldMask: 0 });
+    let sequence = 0;
+    const edge = (pad: number, value: 0 | 1) => native.inputEvent({ ...input, input: pad, value, sequence: ++sequence });
+    const { until, render, faults } = runAudio(native, 8000);
+    until(2, 3);
+    edge(3, 1);
+    render(256);
+    assert.equal(native.compiledTake(0).frames, 0);
+    edge(3, 0);
+    until(3, 2, .1);
+    edge(3, 1);
+    edge(3, 0);
+    assert(native.compiledTake(0).ready);
+    assert.equal(native.compiledTake(1).ready, false);
+    edge(2, 1);
+    render(256);
+    edge(2, 0);
+    until(4, 2, .2);
+    edge(2, 1);
+    edge(2, 0);
+    assert(native.compiledTake(1).ready);
+    assert(native.compiledTake(0).frames > 1000 && native.compiledTake(1).frames > 1000);
+    assert.equal(native.state().recording, null);
+    assert.deepEqual(faults, []);
+  } finally { native.dispose(); }
+});

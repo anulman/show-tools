@@ -251,7 +251,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       cursor += 2 + uint64_t(external_count) * PF_COMPILED_EXTERNAL_FIELDS;
     } else if (data[cursor] == PF_COMPILED_EDGE_MAGIC) {
       if (data[1] != PF_COMPILED_VERSION || edge_offset || fields - cursor < 3
-        || !whole(data[cursor + 1], int(data[8]) / 2) || !whole(data[cursor + 2], PF_MAX_EVENTS)
+        || !whole(data[cursor + 1], int(data[8])) || !whole(data[cursor + 2], PF_MAX_EVENTS)
         || (data[cursor + 1] == 0 && data[cursor + 2] == 0)) return nullptr;
       edge_offset = cursor;
       edge_captures = int(data[cursor + 1]); edge_playbacks = int(data[cursor + 2]);
@@ -524,8 +524,42 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   program->edge_capture_count_ = edge_captures;
   for (int id = 0; id < edge_captures; ++id) {
     const double* row = data + edge_offset + 3 + id * PF_COMPILED_EDGE_CAPTURE_FIELDS;
-    if (!index(row[0], program->take_count_) || !index(row[1], program->take_count_) || row[0] == row[1]) return nullptr;
+    if (!index(row[0], program->take_count_) || (row[1] != -1 && !index(row[1], program->take_count_))
+      || row[0] == row[1]) return nullptr;
     const int first = int(row[0]), second = int(row[1]);
+    if (second < 0) {
+      Take& take = program->takes_[first];
+      Cue& arm = program->cues_[arm_cues[first]];
+      Cue& cut = program->cues_[take.commit_cue];
+      if (take.edge_capture || take.preflight || take.anchor != first || take.end != take.loop_end
+        || arm.bar <= 0 || cut.bar <= 0 || arm.kind != PF_ARM || cut.kind != PF_COMMIT || arm.button != cut.button
+        || arm.timing != 0 || cut.timing != 0 || cut.group >= 0 || cut.launch != PF_STORE_ONLY
+        || arm.mode != PF_ONESHOT_MODE || cut.mode != PF_ONESHOT_MODE || arm.replacement_capture || cut.replacement_capture
+        || take.begin != (arm.bar - 1) * program->beats_ + std::max(0., arm.cue)
+        || take.end != (cut.bar - 1) * program->beats_ + std::max(0., cut.cue)) return nullptr;
+      auto& capture = program->edge_capture_pairs_[id];
+      capture.button = arm.button;
+      capture.takes[0] = first;
+      capture.arms[0] = arm_cues[first];
+      if (arm.group >= 0) {
+        for (int i = 0; i < program->cue_count_; ++i) {
+          const Cue& cue = program->cues_[i];
+          if (cue.group != arm.group || i == capture.arms[0]) continue;
+          if (capture.opening_play >= 0 || cue.kind != PF_PLAY || cue.button != arm.button
+            || cue.bar != arm.bar || cue.mode != PF_ONESHOT_MODE) return nullptr;
+          capture.opening_play = i;
+        }
+        if (capture.opening_play < 0) return nullptr;
+      }
+      const double end = take.end + edge_capture_grace + (cut.cue < 0 ? program->beats_ : 0);
+      const double capacity = std::ceil((end - edge_arm_start(take.begin, program->beats_)) * rate * 60 / minimum_bpm);
+      if (capacity > std::numeric_limits<uint32_t>::max()) return nullptr;
+      const uint32_t resized = std::max(take.capacity, uint32_t(capacity));
+      pcm_bytes += uint64_t(resized - take.capacity) * (sizeof(patches::Stereo) + sizeof(float)) * 2;
+      take.capacity = resized;
+      take.edge_capture = arm.edge_capture = cut.edge_capture = true;
+      continue;
+    }
     Take& a = program->takes_[first]; Take& b = program->takes_[second];
     Cue& arm_a = program->cues_[arm_cues[first]]; Cue& arm_b = program->cues_[arm_cues[second]];
     Cue& cut_a = program->cues_[a.commit_cue]; Cue& cut_b = program->cues_[b.commit_cue];
@@ -545,7 +579,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (grouped_cues != 2) return nullptr;
     for (int previous = 0; previous < id; ++previous) {
       const auto& pair = program->edge_capture_pairs_[previous];
-      if (edge_arm_start(a.begin, program->beats_) < program->takes_[pair.takes[1]].end + edge_capture_grace
+      if (pair.paired() && edge_arm_start(a.begin, program->beats_) < program->takes_[pair.takes[1]].end + edge_capture_grace
         && edge_arm_start(program->takes_[pair.takes[0]].begin, program->beats_) < b.end + edge_capture_grace) return nullptr;
     }
     auto& capture = program->edge_capture_pairs_[id];
@@ -784,6 +818,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   for (int id = 0; id < edge_captures; ++id) {
     const auto& pair = program->edge_capture_pairs_[id];
     for (int take : pair.takes) {
+      if (take < 0) continue;
       const Take& captured = program->takes_[take];
       if (captured.ready_layers || full_take(program->cues_[captured.commit_cue].selection, captured.voice) != take) return nullptr;
       for (int window = 0; window < program->window_count_; ++window)
@@ -1001,8 +1036,8 @@ void Program::reset_reachable_takes(bool count_in) noexcept {
       for (int pair_id = 0; pair_id < edge_capture_count_; ++pair_id) {
         const auto& pair = edge_capture_pairs_[pair_id];
         if (pair.takes[0] != arm.take && pair.takes[1] != arm.take) continue;
-        pair_reachable = takes_[pair.takes[0]].begin >= seam && takes_[pair.takes[1]].end <= end
-          && available_bank(pair.takes[0]) >= 0 && available_bank(pair.takes[1]) >= 0;
+        pair_reachable = takes_[pair.takes[0]].begin >= seam && takes_[pair.last_take()].end <= end
+          && available_bank(pair.takes[0]) >= 0 && (!pair.paired() || available_bank(pair.takes[1]) >= 0);
         break;
       }
       if (!pair_reachable) continue;
@@ -1411,7 +1446,9 @@ int Program::press_rows(uint32_t rows, uint64_t owner, double frame, double bpm,
   return press_buttons(rows, owner, frame, bpm, microphone, true, source);
 }
 double Program::edge_deadline(const EdgeCapturePair& pair) const noexcept {
-  return std::min(takes_[pair.takes[1]].end + edge_capture_grace, double(run_end_ * beats_));
+  const auto& take = takes_[pair.last_take()];
+  const bool untimed_cut = !pair.paired() && cues_[take.commit_cue].cue < 0;
+  return std::min(take.end + edge_capture_grace + (untimed_cut ? beats_ : 0), double(run_end_ * beats_));
 }
 void Program::reset_edge_pairs() noexcept {
   for (int id = 0; id < edge_capture_count_; ++id) edge_capture_pairs_[id].used = false;
@@ -1458,7 +1495,7 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
       if (source != edge_capture_.source || edge_capture_.hold) return PF_OK;
       if (edge_capture_.step == 0 && query_position_ >= edge_deadline(pair)) { cancel_edge_capture(); return PF_OK; }
       if (active_capture_.take != pair.takes[edge_capture_.step]) return PF_NO_RECORDING;
-      if (edge_capture_.step == 0) {
+      if (pair.paired() && edge_capture_.step == 0) {
         edge_capture_.hold = owner;
         return PF_OK;
       }
@@ -1476,14 +1513,23 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
   for (int id = 0; id < edge_capture_count_; ++id) {
     const auto& pair = edge_capture_pairs_[id];
     const double guide = takes_[pair.takes[0]].begin;
-    const auto& second = takes_[pair.takes[1]];
-    if (pair.button != button || guide < (cue_floor_ - 1) * beats_ || second.end > run_end_ * beats_
-      || query_position_ < edge_arm_start(guide, beats_) || query_position_ > second.begin + edge_arm_late) continue;
-    if ((query_position_ < guide - edge_arm_early || query_position_ > guide + edge_arm_late)
+    const auto& arm = cues_[pair.arms[0]];
+    const auto& final = takes_[pair.last_take()];
+    const double latest = pair.paired() ? final.begin + edge_arm_late
+      : arm.cue < 0 ? guide + beats_ : guide + edge_arm_late;
+    const bool past_latest = !pair.paired() && arm.cue < 0 ? query_position_ >= latest : query_position_ > latest;
+    if (pair.button != button || guide < (cue_floor_ - 1) * beats_ || final.end > run_end_ * beats_
+      || query_position_ < edge_arm_start(guide, beats_) || past_latest) continue;
+    if ((pair.paired() || arm.cue >= 0) && (query_position_ < guide - edge_arm_early || query_position_ > guide + edge_arm_late)
       && resolve(button, frame, bpm_) != -PF_CUE_LATE) continue;
     if (pair.used || captures_cancelled_) return PF_OK;
     if (edge_capture_.pair >= 0) return PF_CAPTURE_BUSY;
-    return arm_edge_capture(id, 0, owner, source, microphone);
+    const int armed = arm_edge_capture(id, 0, owner, source, microphone);
+    if (armed != PF_OK || pair.opening_play < 0) return armed;
+    Cue& play = cues_[pair.opening_play];
+    if (!selection_ready(play.selection, play.voice)) return PF_OK;
+    const int playback = press_selected(pair.opening_play, frame, bpm_, microphone, false);
+    return playback == PF_CUE_LATE ? execute(pair.opening_play, frame) : playback;
   }
   return -1;
 }
@@ -1493,7 +1539,7 @@ int Program::release_input(uint64_t owner, uint64_t source, double frame, double
   bpm_ = bpm; query_position_ = position(frame, bpm); query_frame_ = frame;
   const auto& pair = edge_capture_pairs_[edge_capture_.pair];
   if (!microphone || phase_ != PF_PLAYING || query_position_ >= edge_deadline(pair)) { cancel_edge_capture(); return PF_OK; }
-  if (edge_capture_.step == 0 && active_capture_.take == pair.takes[0]) {
+  if (pair.paired() && edge_capture_.step == 0 && active_capture_.take == pair.takes[0]) {
     const int pair_id = edge_capture_.pair;
     const int stored = store_edge_capture(frame);
     if (stored != PF_OK) return stored;
@@ -2211,7 +2257,7 @@ void Program::apply_pending(double frame, double bpm, bool live) noexcept {
     const int take = pair.takes[edge_capture_.step];
     if (!live && phase_ != PF_ENDED) cancel_edge_capture();
     else if (frame >= boundary_frame(frame_at(edge_deadline(pair)))) {
-      if (edge_capture_.step == 1 && active_capture_.take == take) {
+      if ((!pair.paired() || edge_capture_.step == 1) && active_capture_.take == take) {
         const int cue = takes_[take].commit_cue;
         const int result = store_edge_capture(frame);
         if (result != PF_OK && outcome_) outcome_(outcome_context_, frame, pair.button, cue, result);

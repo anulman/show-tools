@@ -102,7 +102,7 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const inputs = song.inputBindings === undefined ? [] : [INPUT_PACKET_MAGIC, inputRows.length, ...inputRows.flat()];
   const edges = song.releaseCapturePairs?.length || song.playbackPairs?.length ? [PF.COMPILED_EDGE_MAGIC,
     song.releaseCapturePairs?.length ?? 0, song.playbackPairs?.length ?? 0,
-    ...(song.releaseCapturePairs ?? []).flatMap(pair => [indexOf(takes, pair.firstTakeId), indexOf(takes, pair.secondTakeId)]),
+    ...(song.releaseCapturePairs ?? []).flatMap(pair => [indexOf(takes, pair.firstTakeId), pair.secondTakeId === undefined ? -1 : indexOf(takes, pair.secondTakeId)]),
     ...(song.playbackPairs ?? []).flatMap(pair => [CONTROL_IDS.indexOf(pair.buttonId), pair.first.bar, pair.first.beat, indexOf(selections, pair.firstSelectionId), indexOf(selections, pair.secondSelectionId)]),
   ] : [];
   const knob = song.knobCues?.length ? [PF.COMPILED_KNOB_MAGIC, song.knobCues.length,

@@ -155,7 +155,7 @@ const SelectionWindowSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('slice'), beginCount: Finite, endCount: Finite, loopCounts: Finite }),
   Schema.Struct({ kind: Schema.Literal('intro-loop'), repeatBeginCount: Finite, endCount: Finite, overlapFinalEighth: Schema.optionalKey(Schema.Literal(true)) }),
 ]);
-const ReleaseCapturePairSchema = Schema.Struct({ firstTakeId: Schema.String, secondTakeId: Schema.String });
+const ReleaseCapturePairSchema = Schema.Struct({ firstTakeId: Schema.String, secondTakeId: Schema.optionalKey(Schema.String) });
 const PlaybackPairSchema = Schema.Struct({
   buttonId: ButtonSchema, first: PointSchema, firstSelectionId: Schema.String, secondSelectionId: Schema.String,
 });
@@ -299,16 +299,15 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
     const releases = releaseCells.filter(cell => cell.buttonId === buttonId).flatMap(cell => cell.actions
       .filter(action => action.operation === 'ru').map(action => ({ cell, action })))
       .sort((a, b) => a.cell.bar - b.cell.bar || (a.action.pressBeat ?? 0) - (b.action.pressBeat ?? 0));
-    for (let index = 0; index < releases.length; index += 2) {
-      const first = releases[index], second = releases[index + 1];
-      if (!second) {
-        issue('A release capture needs a second named release capture in the same button row.', first.cell.source);
-        continue;
-      }
+    for (let index = 0; index < releases.length; index++) {
+      const first = releases[index];
+      const next = releases[index + 1];
+      const second = next?.action.group !== undefined && next.cell.actions.some(action =>
+        action.group === next.action.group && action.operation === 'cx' && action.sourceName === first.action.sourceName) ? next : undefined;
       const armFor = ({ cell, action }: typeof first) => song.cues.find(cue => cue.source.a1 === cell.source.a1
         && cue.buttonId === buttonId && cue.bar === cell.bar && cue.kind === 'arm' && cue.cueBeat === action.pressBeat
         && cue.sourceName === action.sourceName && cue.groupId === groupId(cell, action));
-      const firstArm = armFor(first), secondArm = armFor(second);
+      const firstArm = armFor(first), secondArm = second && armFor(second);
       const firstTake = firstArm?.takeId ? takes.get(firstArm.takeId) : undefined;
       const secondTake = secondArm?.takeId ? takes.get(secondArm.takeId) : undefined;
       const firstCommit = firstTake?.commitCueId ? cues.get(firstTake.commitCueId) : undefined;
@@ -321,10 +320,27 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
         && take.captureEnd !== null && take.loopEnd !== null && samePoint(take.captureEnd, take.loopEnd)
         && take.periodCounts === undefined && !song.selections.some(selection => selection.takeIds.includes(take.id)
           && selection.window.kind !== 'full' && selection.window.kind !== 'sustain');
+      if (!second) {
+        const group = first.cell.actions.filter(action => first.action.group !== undefined && action.group === first.action.group);
+        const playAlongside = !group.length || group.length === 2 && group.some(action =>
+          action.operation === 'p' && action.sourceName !== null && action.sourceName !== first.action.sourceName);
+        const validCut = firstCommit?.kind === 'commit' && firstCommit.buttonId === buttonId
+          && firstCommit.sourceName === first.action.sourceName && firstCommit.bar > 0
+          && firstCommit.launchPolicy === 'store' && firstCommit.playbackMode === 'one-shot'
+          && firstCommit.groupId === null && !firstCommit.captureReplacement
+          && firstCommit.execution.kind === 'now';
+        if (first.cell.bar <= 0 || !firstArm || !firstTake?.captureEnd || !firstCommit || !validCut || !playAlongside
+          || firstArm.captureReplacement || firstArm.playbackMode !== 'one-shot'
+          || !fullTake(firstTake) || !fullSelection(firstCommit, firstTake)) {
+          issue('A standalone release capture needs a named one-shot ru and matching cx on the same button. Only one named play may accompany the ru.', first.cell.source);
+        } else releaseCapturePairs.push({ firstTakeId: firstTake.id });
+        continue;
+      }
+      index++;
       if (!firstTake || !secondTake || !firstArm || !secondArm || !firstCommit || !secondCommit
         || first.cell.bar <= 0 || second.cell.bar <= 0 || firstArm.playbackMode !== 'one-shot' || secondArm.playbackMode !== 'one-shot'
         || firstArm.captureReplacement || secondArm.captureReplacement || firstCommit.captureReplacement || secondCommit.captureReplacement
-        || firstArm.groupId !== null || secondCommit.groupId !== null || firstCommit.groupId === null || firstCommit.groupId !== secondArm.groupId
+        || firstArm.cueBeat === null || secondArm.cueBeat === null || firstArm.groupId !== null || secondCommit.groupId !== null || firstCommit.groupId === null || firstCommit.groupId !== secondArm.groupId
         || firstCommit.source.a1 !== second.cell.source.a1 || firstCommit.cueBeat !== secondArm.cueBeat
         || second.cell.actions.filter(action => action.group === second.action.group).length !== 2
         || firstTake.id === secondTake.id || firstTake.voiceId !== secondTake.voiceId
@@ -1867,7 +1883,7 @@ export function inspectCompiledSong(input: unknown): string {
     const execution = action.execution.kind === 'beat' ? `bar ${cell.bar + action.execution.barOffset} count ${action.execution.beat + 1}` : action.execution.kind;
     lines.push(`AUTHORED\t${cell.source.a1}\t${cell.buttonId} -> ${cell.voiceId}\t${input} ${action.pressBeat === null ? 'column' : action.pressBeat + 1}\t${action.operation}(${action.sourceName ?? 'default'})\t${execution}`);
   }
-  for (const pair of song.releaseCapturePairs ?? []) lines.push(`RELEASE CAPTURE\t${pair.firstTakeId}\t${pair.secondTakeId}`);
+  for (const pair of song.releaseCapturePairs ?? []) lines.push(`RELEASE CAPTURE\t${pair.firstTakeId}${pair.secondTakeId ? `\t${pair.secondTakeId}` : ''}`);
   for (const pair of song.playbackPairs ?? []) lines.push(`PAIRED PLAYBACK\t${pair.buttonId}\t${pair.first.bar}:${pair.first.beat + 1}\t${pair.firstSelectionId}\t${pair.secondSelectionId}`);
   for (const bank of song.noteBanks ?? []) {
     const counts = new Map<number, number>();

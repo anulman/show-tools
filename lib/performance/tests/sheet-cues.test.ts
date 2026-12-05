@@ -355,7 +355,11 @@ test('release capture and ordered paired playback have separate auditable source
   assert.deepEqual(parseSheetCues('4pp(drunk+girls)'), { kind: 'parsed', actions: [
     { operation: 'pp', pressBeat: 3, sourceName: 'drunk+girls', execution: { kind: 'now' } },
   ] });
-  for (const cell of ['4ru', 'ru(drunk)', '4ru(drunk)b', '4ru(drunk+girls)', 'pp(drunk+girls)', '4pp(drunk)',
+  assert.deepEqual(parseSheetCues('p(lead)3&+ru(ahoh)'), { kind: 'parsed', actions: [
+    { operation: 'p', pressBeat: null, sourceName: 'lead', execution: { kind: 'beat', beat: 2.5, barOffset: 0 }, group: 1 },
+    { operation: 'ru', pressBeat: null, sourceName: 'ahoh', execution: { kind: 'now' }, group: 1 },
+  ] });
+  for (const cell of ['4ru', '4ru(drunk)b', '4ru(drunk+girls)', 'pp(drunk+girls)', '4pp(drunk)',
     '4pp(drunk+drunk)', '4pp(drunk+girls+boys)', '4pp(drunk+girls)b', '4pp(drunk+girls)+4x'])
     assert.equal(parseSheetCues(cell).kind, 'invalid', cell);
 });
