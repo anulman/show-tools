@@ -353,8 +353,13 @@ bool Playback::start_printed_once(uint32_t start_frame, double speed, uint32_t g
   printed_speed_ = speed;
   rate_ = pitch_ratio;
   printed_grain_frames_ = grain_frames;
+  printed_fade_frames_ = printed_fade_remaining_ = 0;
   printed_once_ = true;
   return true;
+}
+void Playback::fade_printed_once(uint32_t frames) noexcept {
+  if (printed_once_ && state_ == PlaybackState::playing && !printed_fade_remaining_)
+    printed_fade_frames_ = printed_fade_remaining_ = frames;
 }
 bool Playback::start_at_capture_end(bool loop) noexcept {
   if (take_.state_ != TakeState::committed || !take_.length_ || !shadow_->copy_state(*take_.end_)) return false;
@@ -490,7 +495,9 @@ void Playback::stop() noexcept {
 uint64_t Playback::printed_once_remaining_frames() const noexcept {
   if (!printed_once_) return 0;
   if (state_ == PlaybackState::releasing) return release_remaining_;
-  return uint64_t(std::ceil(std::max(0., window_period_ - phase_) / printed_speed_)) + shadow_->maximum_tail_frames();
+  const auto remaining = uint64_t(std::ceil(std::max(0., window_period_ - phase_) / printed_speed_));
+  if (printed_fade_remaining_) return std::min(remaining, uint64_t(printed_fade_remaining_));
+  return remaining + shadow_->maximum_tail_frames();
 }
 void Playback::reset() noexcept { rate_ = 1; shadow_->reset(); finish(); phase_ = 0; iteration_ = 0; clear_source_end(); printed_history_valid_ = true; }
 Stereo Playback::repeat_tail(double phase) const noexcept {
@@ -514,10 +521,15 @@ Stereo Playback::next() noexcept {
   if (state_ == PlaybackState::playing) {
     if (printed_once_) {
       const double at = phase_;
-      const auto output = printed_speed_ == 1 && rate_ == 1
+      auto output = printed_speed_ == 1 && rate_ == 1
         ? take_.printed_[source_begin_ + uint32_t(at)] : next_warped(at, printed_grain_frames_);
       phase_ = at + printed_speed_;
-      if (phase_ >= window_period_) stop();
+      if (printed_fade_remaining_) {
+        const float gain = printed_fade_frames_ > 1 ? float(printed_fade_remaining_ - 1) / (printed_fade_frames_ - 1) : 0;
+        output.left *= gain;
+        output.right *= gain;
+        if (!--printed_fade_remaining_ || phase_ >= window_period_) finish();
+      } else if (phase_ >= window_period_) stop();
       return output;
     }
     if (gate_.sample_rate && gate_.position != gate_.target) {
