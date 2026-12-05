@@ -23,7 +23,7 @@ To stop the preview service, run `launchctl bootout "gui/$(id -u)/com.show-tools
 
 ## Frame a BirdDog from the Desk
 
-Click any of the three camera pictures or press its displayed shortcut to cut to it on the CRT. Drag a point in the Close-Up picture toward where you want it framed. Scroll or pinch inside that picture to zoom. The view moves as you aim, and the camera applies the move when you finish the gesture. You can frame Close-Up while it is live. Select a preset below the camera row to recall a shot. To save the current framing, open **Save framing…**, choose a named preset, and select **Overwrite preset**.
+Click any of the three camera pictures or press its displayed shortcut to cut to it on the CRT. Drag a point in the Close-Up picture toward where you want it framed. Scroll or pinch inside that picture to zoom. The view moves as you aim, and the camera applies the move when you finish the gesture. You can frame Close-Up while it is live. Select a preset below the camera row to recall a shot. To save the current framing, select **Save framing…**, then click the preset you want to overwrite. Select **Cancel** to exit without saving.
 
 Right-click a preset to edit its name. Click away or press Enter to save the name, or press Escape to cancel. With a preset focused, F2 opens the same editor. The Desk keeps names in a private SQLite file alongside its authoring database (`.ptz-presets.sqlite` appended to the database filename). Each name belongs to a camera, preset ID and slot. Keep that file with the Desk’s operator data when moving installations.
 

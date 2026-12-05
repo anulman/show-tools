@@ -22,32 +22,18 @@ export function mountBirdDogPanel(options: {
   presetRow.setAttribute('role', 'group');
   presetRow.setAttribute('aria-label', 'Framing presets');
 
-  const save = button(presetRow, 'Save framing…', () => {
-    if (!canMove() || !presets.length || choosingDestination) return;
-    select.value = '';
-    choosingDestination = true;
+  const save = button(presetRow, '', event => {
+    if (!canMove() || !presets.length) return;
+    choosingDestination = !choosingDestination;
     render();
-    select.focus();
+    if (choosingDestination && event.detail === 0) rows.get(presets[0].id)?.button.focus();
   });
   save.className = 'birddog-save-framing';
-  const confirmation = document.createElement('div');
-  confirmation.className = 'birddog-confirmation';
-  const select = document.createElement('select');
-  select.setAttribute('aria-label', 'Preset to overwrite');
-  select.addEventListener('change', render, { signal });
-  const confirmLabel = document.createElement('span');
-  confirmation.append(select, confirmLabel);
-  const confirm = button(confirmation, 'Overwrite preset', () => {
-    const selected = selectedPreset();
-    if (!choosingDestination || !selected || !canMove()) return;
-    save.focus();
-    void run({ kind: 'save', preset: selected.id });
-  });
-  button(confirmation, 'Cancel', () => {
-    choosingDestination = false;
-    render();
-    save.focus();
-  });
+  const saveLabel = document.createElement('span');
+  saveLabel.textContent = 'Save framing…';
+  const cancelLabel = document.createElement('span');
+  cancelLabel.textContent = 'Cancel';
+  save.append(saveLabel, cancelLabel);
 
   const nameStatus = document.createElement('p');
   nameStatus.className = 'birddog-status';
@@ -58,10 +44,10 @@ export function mountBirdDogPanel(options: {
   status.className = 'birddog-status';
   status.setAttribute('role', 'status');
   status.hidden = true;
-  controls.append(presetRow, confirmation, nameStatus, status);
+  controls.append(presetRow, nameStatus, status);
 
   let presets: readonly Preset[] = [];
-  const rows = new Map<string, { recall: HTMLButtonElement; editor: HTMLSpanElement }>();
+  const rows = new Map<string, { button: HTMLButtonElement; editor: HTMLSpanElement }>();
   let editing: { id: string; expected: string } | undefined;
   let naming = false;
   let choosingDestination = false;
@@ -72,7 +58,7 @@ export function mountBirdDogPanel(options: {
   let playing = false;
   const queuedGestures: GestureAction[] = [];
 
-  function button(parent: HTMLElement, label: string, click: () => void) {
+  function button(parent: HTMLElement, label: string, click: (event: MouseEvent) => void) {
     const element = document.createElement('button');
     element.type = 'button';
     element.textContent = label;
@@ -84,10 +70,6 @@ export function mountBirdDogPanel(options: {
   function canAim() {
     return !signal.aborted && !document.hidden && available && playing
       && !video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
-  }
-
-  function selectedPreset() {
-    return presets.find(option => option.id === select.value);
   }
 
   function canMove() {
@@ -142,17 +124,17 @@ export function mountBirdDogPanel(options: {
   function render() {
     const enabled = canMove();
     if (!enabled || !presets.length) choosingDestination = false;
-    const selected = selectedPreset();
-    confirmation.hidden = !choosingDestination;
-    confirmLabel.hidden = !selected;
-    confirmLabel.textContent = selected ? `Replace the framing saved in ${selected.label}?` : '';
-    save.setAttribute('aria-expanded', String(choosingDestination));
-    save.setAttribute('aria-disabled', String(!enabled || !presets.length || choosingDestination));
-    confirm.setAttribute('aria-disabled', String(!choosingDestination || !selected));
-    for (const { recall } of rows.values()) recall.setAttribute('aria-disabled', String(!enabled));
-    status.classList.toggle('birddog-status-error', failed);
+    save.toggleAttribute('data-choosing', choosingDestination);
+    save.setAttribute('aria-disabled', String(!enabled || !presets.length));
+    for (const { button } of rows.values()) {
+      button.setAttribute('aria-disabled', String(!enabled));
+      button.setAttribute('aria-label', `${choosingDestination ? 'Save to' : 'Recall'} ${button.textContent}`);
+      button.title = choosingDestination ? '' : 'Right-click or press F2 to rename';
+    }
+    status.classList.toggle('birddog-status-error', failed && !choosingDestination);
     const message = pending === 'save' ? 'Saving preset…'
       : pending === 'recall' ? 'Recalling preset…'
+      : choosingDestination ? 'Select a preset to save.'
       : failed ? result
       : !playing ? 'Waiting for camera preview.'
       : !available ? 'Camera controls unavailable.'
@@ -171,56 +153,54 @@ export function mountBirdDogPanel(options: {
     if (configured.length === presets.length && configured.every((option, index) =>
       option.id === presets[index].id && option.label === presets[index].label)) return;
     presets = configured;
-    const previous = select.value;
-    select.replaceChildren(new Option('Choose preset', ''), ...presets.map(({ id, label }) => new Option(label, id)));
-    select.value = presets.some(option => option.id === previous) ? previous : '';
     for (const [id, row] of rows) {
       if (presets.some(option => option.id === id)) continue;
       if (editing?.id === id) editing = undefined;
-      row.recall.remove();
+      row.button.remove();
       row.editor.remove();
       rows.delete(id);
     }
     for (const { id, label } of presets) {
       const row = rows.get(id) ?? addPreset(id);
-      row.recall.textContent = label;
-      row.recall.setAttribute('aria-label', `Recall ${label}`);
+      row.button.textContent = label;
     }
   }
 
   function addPreset(id: string) {
-    const recall = button(presetRow, '', () => void run({ kind: 'recall', preset: id }));
-    save.before(recall);
-    recall.title = 'Right-click or press F2 to rename';
-    recall.setAttribute('aria-keyshortcuts', 'F2');
+    const presetButton = button(presetRow, '', event => {
+      if (event.detail > 1) return;
+      void run({ kind: choosingDestination ? 'save' : 'recall', preset: id });
+    });
+    save.before(presetButton);
+    presetButton.setAttribute('aria-keyshortcuts', 'F2');
     const editor = document.createElement('span');
     editor.className = 'birddog-name-editor';
     editor.setAttribute('role', 'textbox');
     editor.setAttribute('aria-label', 'Preset name');
     editor.setAttribute('tabindex', '-1');
     editor.hidden = true;
-    recall.after(editor);
-    const row = { recall, editor };
+    presetButton.after(editor);
+    const row = { button: presetButton, editor };
     rows.set(id, row);
 
     function startEditing() {
       const option = presets.find(preset => preset.id === id);
-      if (!option || editing || naming || signal.aborted) return;
+      if (!option || choosingDestination || editing || naming || signal.aborted) return;
       editing = { id, expected: option.label };
       reportName('');
       editor.contentEditable = 'plaintext-only';
       editor.textContent = option.label;
-      recall.hidden = true;
+      presetButton.hidden = true;
       editor.hidden = false;
       editor.focus();
       window.getSelection()?.selectAllChildren(editor);
     }
 
-    recall.addEventListener('contextmenu', event => {
+    presetButton.addEventListener('contextmenu', event => {
       event.preventDefault();
       startEditing();
     }, { signal });
-    recall.addEventListener('keydown', event => {
+    presetButton.addEventListener('keydown', event => {
       if (event.key !== 'F2') return;
       event.preventDefault();
       startEditing();
@@ -231,7 +211,7 @@ export function mountBirdDogPanel(options: {
       event.stopPropagation();
       if (event.key === 'Escape') editing = undefined;
       editor.blur();
-      recall.focus();
+      presetButton.focus();
     }, { signal });
     editor.addEventListener('blur', async () => {
       const draft = editing;
@@ -239,7 +219,7 @@ export function mountBirdDogPanel(options: {
       editing = undefined;
       editor.contentEditable = 'false';
       editor.hidden = true;
-      recall.hidden = false;
+      presetButton.hidden = false;
       if (draft?.id !== id || draft.expected === label || signal.aborted) return;
       if (!label || label.length > 64 || /[\x00-\x1f\x7f]/.test(label)) {
         reportName('Use a single-line preset name of 1–64 characters.', true);
@@ -262,6 +242,14 @@ export function mountBirdDogPanel(options: {
     return row;
   }
 
+  presetRow.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !choosingDestination) return;
+    event.preventDefault();
+    event.stopPropagation();
+    choosingDestination = false;
+    render();
+    save.focus();
+  }, { signal });
   document.addEventListener('visibilitychange', render, { signal });
   mountBirdDogGestures(video, { enabled: canAim, move: frame, signal });
 
