@@ -65,3 +65,92 @@ try {
 } finally {
   await browser.close();
 }
+
+const oldScoreFile = process.argv[4];
+const current = score.songs.find(song => song.live?.songId === 'someone-great');
+assert(current);
+const sweep = current.lanes.find(lane => lane.label === 'Sweep Synth');
+const glockenspiel = current.lanes.find(lane => lane.label === 'Glockenspiel');
+assert(sweep && glockenspiel);
+const oldScore = oldScoreFile ? JSON.parse(await readFile(oldScoreFile, 'utf8')) : structuredClone(score);
+const old = oldScore.songs.find(song => song.id === current.id);
+if (!oldScoreFile) {
+  old.live.chartVersion = '1'.repeat(64);
+  const first = old.bars.find(bar => bar.column === 'B');
+  first.controls[sweep.id] = [{ id: 'R2', address: 'B23', text: 'follow', marks: [] }];
+}
+assert.notEqual(old.live.chartVersion, current.live.chartVersion);
+
+function deskFrame(song, revision) {
+  const { songId, spreadsheetId, leadInColumn, columns, chartVersion } = song.live;
+  const chart = { sheetId: song.id, spreadsheetId, leadInColumn, beatsPerBar: song.beats,
+    bars: columns.map(column => ({ column })) };
+  return 'data: ' + JSON.stringify({ type: 'desk', chartVersion, view: {
+    serverEpoch: 'fixture-gateway', revision: String(revision), song: { id: songId, chart, practice: { startBar: 1 } }, audio: { kind: 'off' },
+  } }) + '\n\n';
+}
+
+const connected = await chromium.launch({ executablePath: process.env.RUNWAY_CHROME, headless: true });
+try {
+  const page = await connected.newPage({ viewport: { width: 1440, height: 840 } });
+  const errors = [];
+  const requests = [];
+  let served = oldScore;
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(({ origin, key, initial }) => {
+    localStorage.setItem('show-tools-hardware-key:' + origin + '/api/session', key);
+    const browserFetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (!String(input).startsWith(origin + '/api/events?')) return browserFetch(input, init);
+      if (init.headers.Authorization !== 'Bearer ' + key || init.headers['X-Session-Id'] !== 'test-session')
+        throw new Error('Unauthenticated fixture event request');
+      window.fixtureFeedCount = (window.fixtureFeedCount ?? 0) + 1;
+      const body = new ReadableStream({
+        start(stream) {
+          const encoder = new TextEncoder();
+          window.fixtureDeskFrame = frame => stream.enqueue(encoder.encode(frame));
+          window.fixtureDeskFrame(initial);
+        },
+      });
+      return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+    };
+  }, { origin, key, initial: deskFrame(old, 1) });
+  await page.route(origin + '/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === '/runway/') return route.fulfill({ contentType: 'text/html', body: pageHtml });
+    if (url.pathname === '/runway/client.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+    assert.equal(request.method(), 'GET');
+    assert.equal(request.headers().authorization, 'Bearer ' + key);
+    if (url.pathname === '/api/runway/score') {
+      requests.push(url.searchParams.get('chartVersion'));
+      return route.fulfill({ json: served });
+    }
+    if (url.pathname === '/api/session') return route.fulfill({ json: { sessionId: 'test-session' } });
+    throw new Error('Unexpected request ' + request.url());
+  });
+  await page.goto(origin + '/runway/');
+  await page.waitForFunction(id => document.querySelector('#song').value === String(id), old.id);
+  const arm = page.locator(`.rs-control[data-lane="${sweep.id}"][data-control="R2"] [data-source-cell="B23"]`);
+  assert.equal(await arm.first().getAttribute('data-written-cue'), 'follow');
+  const newer = deskFrame(current, 2);
+  await page.evaluate(frame => {
+    for (let repetition = 0; repetition < 8; repetition++) window.fixtureDeskFrame(frame);
+  }, newer);
+  await page.waitForFunction(() => document.querySelector('#runway-status').textContent.includes('does not match'));
+  served = score;
+  await arm.and(page.locator('[data-written-cue="r(low)4a"]')).waitFor({ state: 'visible', timeout: 4000 });
+  const glockHit = page.locator(`.rs-control[data-lane="${glockenspiel.id}"][data-control="Phone"] .rs-button-hit[data-count="4&"]`);
+  await glockHit.first().waitFor({ state: 'visible' });
+  assert(await page.evaluate(column => window.runwayUpdate({ sheetId: 108, column, beat: 0, playing: false }), 6));
+  await page.locator(`.rs-control[data-lane="${sweep.id}"][data-control="R2"] .rs-execution[data-source-cell="F23"][data-count="4a"][data-written-cue="c(low)4a"]`).waitFor({ state: 'visible' });
+  await page.evaluate(frame => window.fixtureDeskFrame(frame), deskFrame(old, 1));
+  assert.equal(await page.locator('#runway-status').textContent(), '');
+  assert.equal(await page.evaluate(() => window.fixtureFeedCount), 1);
+  assert(requests.length >= 2 && requests.length <= 4, String(requests));
+  assert(requests.slice(1).every(version => version === current.live.chartVersion));
+  assert.deepEqual(errors, []);
+  console.log('Open Runway updated Someone Great, retained one event stream, and rendered Glockenspiel and the new R2 Sweep cues.');
+} finally {
+  await connected.close();
+}
