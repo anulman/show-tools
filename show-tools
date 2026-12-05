@@ -8,5 +8,4 @@ while [[ -L "$entry" ]]; do
   [[ "$entry" = /* ]] || entry="$directory/$entry"
 done
 cd "$(dirname "$entry")"
-source scripts/chart-env.sh
 exec node --import tsx scripts/show-tools.ts "$@"

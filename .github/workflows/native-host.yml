@@ -22,8 +22,6 @@ on:
       - 'scripts/require-release-main.ts'
       - 'scripts/tests/require-release-main.test.ts'
       - 'scripts/session-bundles.ts'
-      - 'scripts/desk-chart-follower.ts'
-      - 'scripts/tests/desk-chart-follower.test.ts'
       - 'scripts/check-focused.ts'
       - 'scripts/tests/check-focused.test.ts'
       - '.github/workflows/native-host.yml'
@@ -112,5 +110,3 @@ jobs:
         run: node --import tsx --test --test-concurrency=4 lib/remote-performance/tests/*.test.ts ui/practice/tests/remote-session.test.ts
       - name: Test physical input attachment and reconnects
         run: node --import tsx --test lib/peripherals/tests/bridge-integration.test.ts lib/peripherals/tests/managed-runtime.test.ts
-      - name: Test Sheets following during Desk events
-        run: node --import tsx --test scripts/tests/desk-chart-follower.test.ts

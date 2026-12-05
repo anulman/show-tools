@@ -18,7 +18,7 @@ clears the owned LED and returns the input interfaces to the operating system.
 Config names the gateway origin, private token file, optional TLS certificate,
 native helper executable, explicit installation input map and binding revision.
 Serve waits for a missing configuration without opening USB, then reconnects with fresh sessions.
-This command starts no audio, Sheets helper or browser.
+This command starts no audio or browser.
 `;
 
 export async function runPeripheralCli(args: readonly string[]) {

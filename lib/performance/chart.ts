@@ -65,10 +65,3 @@ export function playableBars(chart: Chart): number {
 export function chartMetadata({ spreadsheetId, sheetId, bars, leadInColumn }: Chart): ChartMetadata {
   return { spreadsheetId, sheetId, columns: bars.map(bar => bar.column), leadInColumn };
 }
-
-export function rangeForBar(chart: Chart, bar: number | null, phase = 'playing'): string {
-  const column = phase === 'count-in' ? chart.leadInColumn : bar === null ? null : chart.bars[bar - 1]?.column;
-  if (!column) throw new Error('Bar is outside the chart');
-  const name = columnName(column);
-  return `${name}:${name}`;
-}

@@ -5,7 +5,6 @@
   "scripts": {
     "start": "./show-tools ui preview",
     "start:relay": "node --import tsx lib/relay/server.ts",
-    "start:sheets": "./show-tools sheets",
     "start:cdp": "bash scripts/start-cdp.sh",
     "build": "npm run build:wasm && npm run build:ui",
     "build:ui": "node --import tsx scripts/build-ui.ts",
@@ -41,7 +40,6 @@
     "wasm-media-encoders": "0.7.0"
   },
   "devDependencies": {
-    "@types/chrome": "0.3.6",
     "@types/node": "26.6.5",
     "@types/sql.js": "1.4.11",
     "esbuild": "0.28.2",

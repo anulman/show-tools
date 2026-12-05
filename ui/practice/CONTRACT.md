@@ -66,15 +66,13 @@ The offline build hashes JavaScript, WASM, and entry assets as one cache. A new 
 
 Completed native WebM or MP4 recordings convert locally to stereo 192 kb/s MP3 in a separate worker. The browser capture state remains `stopping` through conversion, blocking another take and song switching. A successful export replaces the previous download. A failed export preserves the previous completed download. The lead-in is excluded by delayed recorder startup, while any enabled song click remains in the recording. Exported files and captured samples are memory-only.
 
-## Events and desktop chart control
+## Performance events
 
 The native engine queues up to 512 immutable events containing sequence numbers, transport state, and four channel states. `NativePerformance` formats them as `PracticeEvent` with `v: 1`, a host run ID, increasing `seq`, `type`, and complete practice state. Start resets the native event sequence for the new run. Native control deduplication retains command IDs as UTF-16 code units, including Unicode and embedded NUL identity. Types are `state`, `beat`, `control`, and `fault`. Beat events retain their source `frame` and `sampleRate`. The adapter adds spreadsheet ID, sheet ID, numbered-bar columns, and lead-in column metadata.
 
 Effect status is queried into current snapshots and command receipts. Historical immutable events omit `liveEffects`; they do not claim a replayable effect revision at that earlier frame.
 
-The main thread posts `{ kind: 'show-tools-performance', event }` to its own window origin. A same-window `show-tools-state-request` message returns the current snapshot envelope when audio exists.
-
-The local CDP helper follows changed bar columns automatically for localhost practice pages. The hardware Sheets process subscribes to the EliteDesk event stream without involving the desk page. Following keeps only the latest pending column and does not activate Chrome. The Chrome extension provides a separate direct-tab option. Both implementations verify the visible song sheet and Name box. Neither integration owns the musical clock or serves as a dependency of mobile practice.
+Rhythm Runway reads the Hardware Desk chart and transport observations from the authenticated gateway.
 
 The standalone relay under `lib/relay/` retains a future hardware event contract. It is not connected to this WASM practice UI.
 

@@ -8,7 +8,6 @@ import { chartMetadata } from '../../../lib/performance/chart.js';
 import { loadSong } from '../../../songs/index.js';
 import { createMusicalInputProducer } from '../peripheral-input.js';
 import { RemoteDesk, RemoteSession } from '../remote-session.js';
-import { createChartFollower } from '../open-chart.js';
 import vm from 'node:vm';
 import { sourceForVM } from '../../../scripts/source-for-vm.js';
 import type { TunerCommand, TunerState } from '../../../lib/tuner/model.js';
@@ -244,24 +243,18 @@ test('native patches retain song, reject old revisions and filter stale attempt 
   });
 });
 
-test('hardware clock events and snapshots select the installed sheet during count-in and playing', async () => {
+test('hardware clock events and snapshots retain the installed chart metadata', async () => {
   await fixture(async ({ desk, publish }) => {
     await publish({ type: 'desk', view: ready });
     const session = desk.performance();
-    const requests: unknown[] = [];
-    const follower = createChartFollower({ fetch: async (_url, init) => {
-      const input = JSON.parse(String(init?.body));
-      requests.push(input);
-      return Response.json({ ok: true, selectedRange: input.range, url: 'https://docs.google.com/' });
-    } });
-    session.onEvent(follower.receive);
+    const expected = chartMetadata(song.chart);
+    const observations: { phase: string; chart: typeof expected | undefined }[] = [];
+    session.onEvent(({ state: { phase, chart } }) => observations.push({ phase, chart }));
     for (const [seq, phase, bar] of [[1, 'count-in', null], [2, 'playing', 2]] as const) {
       await publish({ type: 'event', attempt: 'attempt', event: { v: 1, type: 'beat', runId: 'run', seq, state: { ...state, seq, phase, bar } } });
     }
-    assert.deepEqual(requests, ['B:B', 'D:D'].map(range => ({
-      spreadsheetId: song.chart.spreadsheetId, sheetId: song.chart.sheetId, range, activate: false,
-    })));
-    assert.equal(session.snapshot().chart?.sheetId, song.chart.sheetId);
+    assert.deepEqual(observations, ['count-in', 'playing'].map(phase => ({ phase, chart: expected })));
+    assert.deepEqual(session.snapshot().chart, expected);
   });
 });
 
@@ -406,7 +399,7 @@ for (const reason of ['off', 'fault', 'disconnected']) {
         HTMLButtonElement: Node, document: { createElement: () => new Node() }, isRunning: () => false, starting: false, outputCapture: 'idle',
         connected: reason !== 'disconnected', status: { kind: reason === 'fault' ? 'fault' : 'off' },
         createTunerDial: () => ({ element: new Node(), update() {}, dispose() { dialDisposals++; } }),
-        transportGeneration: 0, phoneMotionAbort: undefined, releasePresses() {}, chartFollower: null, renderHardwareUnavailable() {},
+        transportGeneration: 0, phoneMotionAbort: undefined, releasePresses() {}, renderHardwareUnavailable() {},
         requiredTuner: false, localReference: { reset() { referenceStops++; } }, referenceSession: session,
         detachReference() { referenceDetaches++; } });
       vm.runInContext(`${panelSource}\n${wrapper}\n${referenceLifecycle}\n
