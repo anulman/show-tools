@@ -152,6 +152,11 @@ export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches:
     activityKey = key;
     emit({ sheetId, activity });
   }
+  function observeActivity(sheetId: number, state: RecordValue) {
+    // Beat events carry transport and pad state. Only full snapshots publish live routes and take playback.
+    if (Array.isArray(state.voiceEffects) || Array.isArray(state.compiledTakes))
+      emitActivity(sheetId, activityFrom(state));
+  }
   function freeze() {
     if (last) emit({ sheetId: last.sheetId, playing: false });
     last = undefined;
@@ -172,7 +177,7 @@ export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches:
     if (previous && seq <= previous.state.seq && (!anchor || !samePosition(position, previous.state.position))) {
       // A fresh native snapshot can observe a playback release with no new sequencer event.
       if (!anchor && seq === previous.state.seq && samePosition(position, previous.state.position))
-        emitActivity(view.song.sheetId, activityFrom(state));
+        observeActivity(view.song.sheetId, state);
       return;
     }
     if (!previous) reset();
@@ -181,7 +186,7 @@ export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches:
       state: previous && seq <= previous.state.seq ? previous.state : { seq, position },
       beat: anchor ? { ...anchor, timing: anchor.timing ?? previous?.beat?.timing, seq } : previous?.beat,
     };
-    if (!previous || seq > previous.state.seq) emitActivity(view.song.sheetId, activityFrom(state));
+    if (!previous || seq > previous.state.seq) observeActivity(view.song.sheetId, state);
     if (!position) { freeze(); return; }
     if (!anchor && samePosition(last, position)) return;
     const bpm = anchor && typeof state.bpm === 'number' && Number.isFinite(state.bpm) && state.bpm > 0 ? state.bpm : undefined;

@@ -35,13 +35,14 @@ test('activity follows native snapshots within a beat and clears on disconnect',
   receiver.receive(snapshot({ ...current, voiceEffects: voiceEffects.slice(0, 1), recording: null,
     compiledTakes: [{ index: 2, playback: 'playing' }] }, { revision: '6' }));
   receiver.receive(snapshot({ ...current, voiceEffects, recording: { id: 'R1', status: 'recording' } }));
+  receiver.receive(beat({ ...current, seq: 5, beat: 3 }));
   receiver.reset();
   assert.deepEqual(updates.filter(update => 'activity' in update), [
     { sheetId: 103, activity: { profiles: voiceEffects, takes: [], recording: 'R1' } },
     { sheetId: 103, activity: { profiles: voiceEffects.slice(0, 1), takes: [2], recording: null } },
     { sheetId: 103, activity: null },
   ]);
-  assert.equal(updates.filter(update => 'playing' in update && update.playing).length, 1);
+  assert.equal(updates.filter(update => 'playing' in update && update.playing).length, 2);
 });
 
 test('Desk selection changes the mounted worksheet in standby and fences retired native events', () => {
