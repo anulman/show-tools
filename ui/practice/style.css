@@ -235,11 +235,11 @@
 .birddog-presets :is(button,.birddog-name-editor){min-width:64px;max-width:100%;overflow-wrap:anywhere}
 .birddog-save-framing{display:inline-grid;place-content:center;margin-inline-start:auto}
 .birddog-save-framing span{grid-area:1/1}
-.birddog-save-framing:not([data-choosing]) span:last-child,.birddog-save-framing[data-choosing] span:first-child{visibility:hidden}
+.birddog-save-framing:not([data-feedback]) span:last-child,.birddog-save-framing[data-feedback] span:first-child{visibility:hidden}
 .birddog-name-editor{min-height:44px;padding:12px 9px;border:1px solid var(--line);border-radius:4px;background:var(--paper);cursor:text}
 .birddog-name-editor:focus{outline:2px solid currentColor;outline-offset:-2px}
-.birddog-status{margin:0;color:var(--muted);overflow-wrap:anywhere}
-.birddog-status-error{color:#854b3c}
+.birddog-announcement{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.birddog-feedback-error{color:#854b3c}
 @media(max-width:700px){
   .crt-cameras{margin-bottom:12px;padding:12px}
   .crt-camera-pad{min-height:64px;padding-inline:6px;font-size:clamp(12px,3.6vw,16px)}
