@@ -26,7 +26,7 @@ int AudioPump::render(const float* input, uint32_t frames, bool monitor, uint32_
     recording_[i * 2 + 1] = right;
     const float music = (left + right) * 0.5f;
     device_[i * 2] = music;
-    device_[i * 2 + 1] = music + click_[i];
+    device_[i * 2 + 1] = click_[i];
   }
   offset_ = 0;
   length_ = frames;

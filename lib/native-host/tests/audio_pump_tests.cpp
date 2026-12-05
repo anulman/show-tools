@@ -104,7 +104,8 @@ void verify_click_routing(bool song_click) {
     bool heard_click = false;
     for (uint32_t i = beat * beat_frames; i < (beat + 1) * beat_frames; ++i) {
       require(speakers.samples[i * 2] == music);
-      heard_click |= std::abs(speakers.samples[i * 2 + 1] - music) > .01f;
+      heard_click |= std::abs(speakers.samples[i * 2 + 1]) > .01f;
+      if (i % beat_frames > 2000) require(speakers.samples[i * 2 + 1] == 0.f);
     }
     require(heard_click == (beat > 0 && (beat < 5 || song_click)));
   }
@@ -132,8 +133,8 @@ void verify_idle_monitor() {
   Sink preflight{{}, 17};
   while (instrument.pending()) require(instrument.write(write_short, &preflight) > 0);
   require(preflight.samples.size() == 2 * input.size());
-  require(preflight.samples[0] == .5f && preflight.samples[1] == .5f);
-  require(preflight.samples[640] == .25f && preflight.samples[641] == .25f);
+  require(preflight.samples[0] == .5f && preflight.samples[1] == 0.f);
+  require(preflight.samples[640] == .25f && preflight.samples[641] == 0.f);
   pf_snapshot(instrument.engine(), after.data());
   require(before == after && after[PF_PHASE] == PF_IDLE);
   require(run.complete(instrument, device) == 0 && device.drains == 0);
@@ -142,7 +143,7 @@ void verify_idle_monitor() {
   require(instrument.render(input.data(), uint32_t(input.size())) == 0);
   Sink auditioned{{}, 17};
   while (instrument.pending()) require(instrument.write(write_short, &auditioned) > 0);
-  require(auditioned.samples[0] == .5f && auditioned.samples[1] == .5f);
+  require(auditioned.samples[0] == .5f && auditioned.samples[1] == 0.f);
   require(auditioned.samples[640] == 0 && auditioned.samples[641] == 0);
   pf_snapshot(instrument.engine(), after.data());
   require(before == after && instrument.audition_profile() == PF_BACKUP_PROFILE);
@@ -168,7 +169,7 @@ void verify_idle_monitor() {
   require(instrument.render(input.data(), uint32_t(input.size())) == 0);
   Sink switched{{}, 17};
   while (instrument.pending()) require(instrument.write(write_short, &switched) > 0);
-  require(switched.samples[0] == .5f && switched.samples[1] == .5f);
+  require(switched.samples[0] == .5f && switched.samples[1] == 0.f);
   require(switched.samples[640] == 0 && switched.samples[641] == 0);
 
   const native_host::Start start{120, 1, 1, 1, 0, 0};
@@ -214,7 +215,7 @@ void verify_tambourine_audition() {
   Sink mix{{}, 17};
   while (instrument.pending()) require(instrument.write(write_short, &mix) > 0);
   require(mix.samples.size() == input.size() * 2 && mix.samples[0] != .25f);
-  for (size_t frame = 0; frame < input.size(); ++frame) require(mix.samples[frame * 2] == mix.samples[frame * 2 + 1]);
+  for (size_t frame = 0; frame < input.size(); ++frame) require(mix.samples[frame * 2 + 1] == 0.f);
 
   require(instrument.render(input.data(), input.size()) == 0 && instrument.pending() == input.size());
   device.read();
@@ -236,7 +237,10 @@ void verify_tambourine_audition() {
   require(instrument.render(input.data(), input.size()) == 0);
   mix.samples.clear();
   while (instrument.pending()) require(instrument.write(write_short, &mix) > 0);
-  require(std::all_of(mix.samples.begin(), mix.samples.end(), [](float sample) { return sample == .25f; }));
+  for (size_t i = 0; i < mix.samples.size(); i += 2) {
+    require(mix.samples[i] == .25f);
+    require(mix.samples[i + 1] == 0.f);
+  }
 
   require(instrument.audition_tambourine(0) == 0 && instrument.audition_tambourine(127) == 0);
   require(instrument.render(input.data(), input.size()) == 0);
@@ -281,7 +285,7 @@ void verify_tambourine_retrigger_during_drain() {
   require(instrument.render(nullptr, 256) == 0);
   Sink retrigger{{}, 256};
   require(instrument.write(write_short, &retrigger) == 256);
-  require(retrigger.samples[0] != 0 && retrigger.samples[1] != 0);
+  require(retrigger.samples[0] != 0 && retrigger.samples[1] == 0.f);
 }
 
 void verify_start_during_tuning_utility_drain() {
@@ -517,6 +521,9 @@ int main() {
   captured.samples.clear();
   require(capture_pump.render(input.data(), 127) == 0);
   while (capture_pump.pending()) require(capture_pump.write(write_short, &captured) > 0);
-  require(std::all_of(captured.samples.begin(), captured.samples.end(), [](float sample) { return std::abs(sample - .5625f) < 1e-6f; }));
+  for (size_t i = 0; i < captured.samples.size(); i += 2) {
+    require(std::abs(captured.samples[i] - .5625f) < 1e-6f);
+    require(captured.samples[i + 1] == 0.f);
+  }
   std::puts("native PCM short writes, capture, playback and effects passed");
 }
