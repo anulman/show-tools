@@ -142,6 +142,53 @@ test('calibrated zoom accepts the lens rounding by a measured number of units', 
   assert.equal(port.reads, 2);
 });
 
+test('zoom beyond the tolerance fails the adjustment and the next action uses a fresh settled pose', { timeout: 7000 }, async t => {
+  const port = new SimulatedBirdDog();
+  port.finishMove = async position => { port.position = { ...position, zoom: position.zoom + 2 }; };
+  const motion = new BirdDogMotion({ port, presets, trim, zoomTolerance: 1 });
+  t.after(() => motion.close());
+
+  await assert.rejects(motion.run({ kind: 'zoom', steps: 1 }, signal), BirdDogMotionError);
+  assert.deepEqual(port.position, { ...framing, zoom: 15 });
+  assert.equal(port.moves.length, 1);
+  assert.deepEqual(port.recalls, []);
+
+  const reads = port.reads;
+  const rechecking = gate();
+  port.afterRead = () => {
+    if (port.reads === reads + 2) rechecking.open();
+    assert.deepEqual(port.recalls, []);
+    if (port.reads === reads + 3) port.afterRead = () => {};
+  };
+  const recall = motion.run(recallStage, signal);
+  await Promise.race([recall, rechecking.wait]);
+  assert.deepEqual(port.recalls, []);
+  await recall;
+  assert.deepEqual(port.recalls, [9]);
+  assert.equal(port.moves.length, 1);
+});
+
+test('a malformed post-save pose fails the save without replay and blocks writes during a failed recheck', async t => {
+  const port = new SimulatedBirdDog();
+  const motion = new BirdDogMotion({ port, presets, trim });
+  t.after(() => motion.close());
+  port.afterRead = () => {
+    if (port.saves.length) throw new Error('malformed position reply');
+  };
+
+  await assert.rejects(motion.run(saveWide, signal), BirdDogMotionError);
+  const reads = port.reads;
+  await assert.rejects(motion.run(recallStage, signal), BirdDogMotionError);
+  assert.equal(port.reads, reads + 1);
+  assert.deepEqual(port.recalls, []);
+  assert.deepEqual(port.saves, [4]);
+
+  port.afterRead = () => {};
+  await motion.run(recallStage, signal);
+  assert.deepEqual(port.recalls, [9]);
+  assert.deepEqual(port.saves, [4]);
+});
+
 test('accepted recall stays busy until completion and fresh position samples', { timeout: 3000 }, async t => {
   const port = new SimulatedBirdDog();
   const motion = new BirdDogMotion({ port, presets, trim });
