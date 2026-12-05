@@ -574,9 +574,9 @@ test('the Desk and external controllers share Program, including noncamera cues'
   assert.deepEqual(obs.programWrites, [close.sceneUuid]);
 });
 
-test('BirdDog framing stays off air and Take is gated on a settled camera', { timeout: 10000 }, async t => {
+test('BirdDog framing works on air and OBS cuts continue during camera motion', { timeout: 10000 }, async t => {
   const { obs, url } = await fakeObs(t, { mode: 'program-scenes' });
-  const [wide, birdDogScene, , unknown] = obs.scenes;
+  const [wide, birdDogScene] = obs.scenes;
   const trim = { minimum: -100, maximum: 100, step: 10 };
   const profile = readProfile({
     ...programSettings, url,
@@ -626,24 +626,24 @@ test('BirdDog framing stays off air and Take is gated on a settled camera', { ti
   assert.equal((await ptz({ ...nudge, zoom: 1 })).status, 400);
   assert.equal((await ptz(nudge, headers, 'wide')).status, 404);
   assert.equal((await ptz({ kind: 'save', preset: 'unknown' })).status, 409);
-  obs.setExternalProgram(unknown);
-  assert.equal((await ptz(nudge)).status, 409);
+  assert.equal((await ptz({ kind: 'aim', across: 2, down: 0 })).status, 400);
+  assert.equal((await ptz({ kind: 'zoom', steps: 0 })).status, 400);
   obs.setExternalProgram(birdDogScene);
-  assert.equal((await ptz(nudge)).status, 409);
-  assert.deepEqual(mutations, []);
+  assert.equal((await ptz(nudge)).status, 204);
+  assert.equal(obs.program, birdDogScene);
+  assert.deepEqual(obs.programWrites, []);
 
   obs.setExternalProgram(wide);
-  assert.equal((await ptz(nudge)).status, 204);
   assert.equal((await ptz({ kind: 'save', preset: 'keys' })).status, 204);
   assert.equal((await ptz({ kind: 'recall', preset: 'wide' })).status, 204);
   assert.equal(position.pan, 0);
   const recall = ptz({ kind: 'recall', preset: 'keys' });
   try {
     await Promise.race([entered, recall.then(response => { assert.fail('Recall ended before the camera acknowledged it: ' + response.status); })]);
-    assert.equal((await api.select('close')).status, 409);
+    assert.equal((await api.select('close')).status, 200);
     assert.equal((await ptz(nudge)).status, 409);
-    assert.equal(obs.program, wide);
-    assert.deepEqual(obs.programWrites, []);
+    assert.equal(obs.program, birdDogScene);
+    assert.deepEqual(obs.programWrites, [birdDogScene.sceneUuid]);
   } finally { finishRecall(); }
   assert.equal((await recall).status, 204);
   assert.equal(position.pan, 10);

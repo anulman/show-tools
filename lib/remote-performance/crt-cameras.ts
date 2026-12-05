@@ -43,7 +43,6 @@ export class CrtCameras {
   private tail = Promise.resolve();
   private reading: Promise<ReadyCrtCameras | OfflineCrtCameras> | undefined;
   private pendingCuts = 0;
-  private framing = false;
   private startingRecording?: Promise<void>;
 
   constructor(private readonly profile: CrtCameraProfile, private readonly password: string | undefined,
@@ -69,32 +68,20 @@ export class CrtCameras {
       return Promise.resolve({ kind: 'invalid', error: 'Unknown CRT camera' });
     if (this.pendingCuts >= MAX_PENDING_CUTS)
       return Promise.resolve({ kind: 'busy', error: 'Another CRT camera cut is pending' });
-    if (this.framing && cameraId === this.profile.birdDog?.cameraId)
-      return Promise.resolve({ kind: 'busy', error: 'Wait for BirdDog framing to finish before taking it to CRT' });
     this.pendingCuts++;
     return this.enqueue(cameraId).finally(() => { this.pendingCuts--; });
   }
 
-  controlBirdDog(cameraId: string, action: BirdDogAction, signal: AbortSignal) {
+  async controlBirdDog(cameraId: string, action: BirdDogAction, signal: AbortSignal) {
     const birdDog = this.birdDog;
     if (!birdDog || this.profile.birdDog?.cameraId !== cameraId || !this.previews?.enabled(cameraId))
-      return Promise.resolve({ status: 404, error: 'BirdDog framing is unavailable for this camera' });
-    if (this.framing || this.pendingCuts)
-      return Promise.resolve({ status: 409, error: 'Another camera action is pending' });
-    this.framing = true;
-    return this.queue(async deadline => {
-      try {
-        await birdDog.run(action, async () => {
-          if (signal.aborted) return false;
-          const current = await this.run(deadline, undefined, false);
-          return !signal.aborted && current.kind === 'applied' &&
-            current.snapshot.cameras.some(camera => camera.id === cameraId && camera.ptz?.offAir);
-        });
-        return { status: 204 };
-      } catch (error) {
-        return { status: 409, error: error instanceof BirdDogMotionError ? error.message : 'BirdDog action was not confirmed. Check framing before trying again.' };
-      }
-    }).finally(() => { this.framing = false; });
+      return { status: 404, error: 'BirdDog framing is unavailable for this camera' };
+    try {
+      await birdDog.run(action, signal);
+      return { status: 204 };
+    } catch (error) {
+      return { status: 409, error: error instanceof BirdDogMotionError ? error.message : 'BirdDog action was not confirmed. Check framing before trying again.' };
+    }
   }
 
   ensureRecording() {
@@ -123,13 +110,7 @@ export class CrtCameras {
   }
 
   private enqueue(selected: CrtCameraId | undefined): Promise<CameraCut> {
-    return this.queue(async deadline => {
-      if (selected !== undefined && selected === this.profile.birdDog?.cameraId &&
-        (!this.birdDog || !await this.birdDog.confirmSettled())) {
-        return { kind: 'busy', error: 'BirdDog position is unconfirmed. Keep the current CRT source and check framing.' };
-      }
-      return this.run(deadline, selected);
-    });
+    return this.queue(deadline => this.run(deadline, selected));
   }
 
   private queue<T>(operation: (deadline: number) => Promise<T>): Promise<T> {
@@ -153,17 +134,18 @@ export class CrtCameras {
     }
   }
 
-  private async run(deadline: number, selected: CrtCameraId | undefined, includeRecording = selected === undefined): Promise<CameraCut> {
+  private async run(deadline: number, selected: CrtCameraId | undefined): Promise<CameraCut> {
     try {
       const profile = this.profile;
       const program = await this.withConnection(deadline, async request => profile.mode === 'program-scenes'
         ? this.runProgramScenes({ profile, request, selected })
         : { selectedId: await this.runGroup({ profile, request, selected }), programUuid: null });
+      // Older open Desk tabs still decode the tally for their framing controls.
       const offAir = program.programUuid !== null && program.selectedId !== profile.birdDog?.cameraId &&
-        (profile.birdDog?.offAirSceneUuids.some(uuid => uuid.toLowerCase() === program.programUuid?.toLowerCase()) ?? false);
+        (profile.birdDog?.offAirSceneUuids?.some(uuid => uuid.toLowerCase() === program.programUuid?.toLowerCase()) ?? false);
       const cameras = offAir ? this.offline.cameras.map(camera =>
         camera.ptz ? { ...camera, ptz: { ...camera.ptz, offAir: true } } : camera) : this.offline.cameras;
-      const recording = includeRecording
+      const recording = selected === undefined
         ? await this.withConnection(deadline, async request =>
           recordingStatus(await request({ requestType: 'GetRecordStatus' })).outputActive).catch(() => undefined)
         : undefined;

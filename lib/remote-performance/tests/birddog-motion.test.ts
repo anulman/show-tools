@@ -52,17 +52,16 @@ class SimulatedBirdDog implements BirdDogPort {
   close() { this.closed = true; }
 }
 
-const confirmedOffAir = async () => true;
+const signal = new AbortController().signal;
 const saveWide = { kind: 'save', preset: 'wide' } satisfies Parameters<BirdDogMotion['run']>[0];
 const recallStage = { kind: 'recall', preset: 'stage' } satisfies Parameters<BirdDogMotion['run']>[0];
 
-test('on-air and unknown tally cause zero camera traffic', async t => {
+test('an abandoned request causes zero camera traffic', async t => {
   const port = new SimulatedBirdDog();
   const motion = new BirdDogMotion({ port, presets, trim });
   t.after(() => motion.close());
 
-  await assert.rejects(motion.run(recallStage, async () => false), BirdDogMotionError);
-  await assert.rejects(motion.run(saveWide, async () => { throw new Error('OBS unavailable'); }), /Confirm BirdDog is off air/);
+  await assert.rejects(motion.run(recallStage, AbortSignal.abort()), BirdDogMotionError);
   assert.equal(port.reads, 0);
   assert.deepEqual(port.recalls, []);
   assert.deepEqual(port.saves, []);
@@ -74,11 +73,11 @@ test('only explicitly named, allowlisted slots can be saved', async t => {
   const motion = new BirdDogMotion({ port, presets, trim });
   t.after(() => motion.close());
 
-  await assert.rejects(motion.run({ kind: 'save', preset: '4' }, confirmedOffAir), /Unknown BirdDog preset/);
+  await assert.rejects(motion.run({ kind: 'save', preset: '4' }, signal), /Unknown BirdDog preset/);
   assert.equal(port.reads, 0);
   assert.deepEqual(port.saves, []);
 
-  await motion.run(saveWide, confirmedOffAir);
+  await motion.run(saveWide, signal);
   assert.deepEqual(port.saves, [4]);
   assert.deepEqual(port.recalls, []);
   assert.deepEqual(port.moves, []);
@@ -93,33 +92,29 @@ test('a missed position reply after save requires fresh settling samples without
     if (port.reads === 5) throw new BirdDogReadTimeoutError('fixture position reply lost');
     if (port.reads === 6) firstNewSample.open();
   };
-  const saving = motion.run(saveWide, confirmedOffAir);
+  const saving = motion.run(saveWide, signal);
   await firstNewSample.wait;
-  assert.equal(await motion.confirmSettled(), false);
   assert.deepEqual(port.saves, [4]);
   await saving;
   assert.equal(port.reads, 8);
   assert.deepEqual(port.saves, [4]);
 });
 
-test('a write requires stable samples and a fresh off-air check', async t => {
+test('framing uses viewport displacement and the current optical zoom', async t => {
   const port = new SimulatedBirdDog();
-  const motion = new BirdDogMotion({ port, presets, trim });
+  port.position = { pan: 0, tilt: 0, zoom: 20 };
+  const motion = new BirdDogMotion({ port, presets, trim, framing: [
+    { zoom: 10, panPerPicture: 160, tiltPerPicture: 60 },
+    { zoom: 30, panPerPicture: 80, tiltPerPicture: 20 },
+  ] });
   t.after(() => motion.close());
-  port.afterRead = () => {
-    if (port.reads === 1) port.position = presetFraming;
-  };
-  const readsAtTally: number[] = [];
-
-  await assert.rejects(motion.run(saveWide, async () => {
-    readsAtTally.push(port.reads);
-    return readsAtTally.length === 1;
-  }), /Confirm BirdDog is off air/);
-
-  assert.deepEqual(readsAtTally, [0, 4]);
-  assert.deepEqual(port.saves, []);
-  assert.equal(await motion.confirmSettled(), true);
-  assert.equal(port.reads, 7);
+  await motion.run({ kind: 'aim', across: .25, down: -.25 }, signal);
+  assert.deepEqual(port.position, { pan: -30, tilt: -10, zoom: 20 });
+  assert.equal(port.reads, 2);
+  await motion.run({ kind: 'aim', across: -.5, down: .5 }, signal);
+  assert.deepEqual(port.position, { pan: 30, tilt: 10, zoom: 20 });
+  await motion.run({ kind: 'zoom', steps: 3.5 }, signal);
+  assert.deepEqual(port.position, { pan: 30, tilt: 10, zoom: 27 });
 });
 
 test('nudge sends one finite absolute move clamped to the configured bounds', async t => {
@@ -127,15 +122,24 @@ test('nudge sends one finite absolute move clamped to the configured bounds', as
   const motion = new BirdDogMotion({ port, presets, trim });
   t.after(() => motion.close());
 
-  assert.equal(await motion.confirmSettled(), true);
-  await motion.run({ kind: 'nudge', pan: 1, tilt: -1, zoom: -1 }, confirmedOffAir);
+  await motion.run({ kind: 'nudge', pan: 1, tilt: -1, zoom: -1 }, signal);
   assert.deepEqual(port.moves, [{ target: { pan: 100, tilt: -7, zoom: 10 }, before: framing }]);
-  await motion.run({ kind: 'nudge', pan: 1, tilt: 0, zoom: -1 }, confirmedOffAir);
+  await motion.run({ kind: 'nudge', pan: 1, tilt: 0, zoom: -1 }, signal);
   assert.equal(port.moves.length, 1);
 
   port.position = { ...port.position, pan: 101 };
-  await assert.rejects(motion.run({ kind: 'nudge', pan: -1, tilt: 0, zoom: 0 }, confirmedOffAir), /outside the configured trim range/);
+  await assert.rejects(motion.run({ kind: 'nudge', pan: -1, tilt: 0, zoom: 0 }, signal), /outside the configured trim range/);
   assert.equal(port.moves.length, 1);
+});
+
+test('calibrated zoom accepts the lens rounding by a measured number of units', async t => {
+  const port = new SimulatedBirdDog();
+  port.finishMove = async position => { port.position = { ...position, zoom: position.zoom - 1 }; };
+  const motion = new BirdDogMotion({ port, presets, trim, zoomTolerance: 1 });
+  t.after(() => motion.close());
+  await motion.run({ kind: 'zoom', steps: 1 }, signal);
+  assert.deepEqual(port.position, { ...framing, zoom: 12 });
+  assert.equal(port.reads, 2);
 });
 
 test('accepted recall stays busy until completion and fresh position samples', { timeout: 3000 }, async t => {
@@ -151,27 +155,23 @@ test('accepted recall stays busy until completion and fresh position samples', {
     port.position = presetFraming;
   };
   port.afterRead = () => {
-    if (port.reads === 4) postCompletionRead.open();
+    if (port.reads === 2) postCompletionRead.open();
   };
 
-  const recall = motion.run(recallStage, confirmedOffAir);
+  const recall = motion.run(recallStage, signal);
   await accepted.wait;
   assert.deepEqual(port.recalls, [9]);
-  assert.equal(await motion.confirmSettled(), false);
-  await assert.rejects(motion.run(saveWide, confirmedOffAir), /in progress/);
-  assert.equal(port.reads, 3);
+  await assert.rejects(motion.run(saveWide, signal), /in progress/);
+  assert.equal(port.reads, 1);
 
   completion.open();
   await postCompletionRead.wait;
-  assert.equal(await motion.confirmSettled(), false);
-  await assert.rejects(motion.run(saveWide, confirmedOffAir), /in progress/);
-  assert.equal(port.reads, 4);
+  await assert.rejects(motion.run(saveWide, signal), /in progress/);
+  assert.equal(port.reads, 2);
   assert.deepEqual(port.saves, []);
 
   await recall;
-  assert.equal(port.reads, 6);
-  assert.equal(await motion.confirmSettled(), true);
-  assert.equal(port.reads, 9);
+  assert.equal(port.reads, 4);
 });
 
 test('stationary samples at the wrong position cannot verify a nudge', { timeout: 3000 }, async t => {
@@ -184,16 +184,15 @@ test('stationary samples at the wrong position cannot verify a nudge', { timeout
     if (port.reads === 7) wrongTarget.open();
   };
 
-  const nudge = motion.run({ kind: 'nudge', pan: -1, tilt: 0, zoom: 0 }, confirmedOffAir);
+  const nudge = motion.run({ kind: 'nudge', pan: -1, tilt: 0, zoom: 0 }, signal);
   await wrongTarget.wait;
-  assert.equal(await motion.confirmSettled(), false);
-  await assert.rejects(motion.run(saveWide, confirmedOffAir), /in progress/);
+  await assert.rejects(motion.run(saveWide, signal), /in progress/);
 
   const [{ target }] = port.moves;
   assert.deepEqual(target, { pan: 93, tilt: -3, zoom: 11 });
   port.position = target;
   await nudge;
-  assert.equal(port.reads, 10);
+  assert.equal(port.reads, 8);
 });
 
 test('a timed out command latches the fence even if completion arrives late', { timeout: 7000 }, async t => {
@@ -210,16 +209,15 @@ test('a timed out command latches the fence even if completion arrives late', { 
     port.position = presetFraming;
   };
 
-  const rejected = assert.rejects(motion.run(recallStage, confirmedOffAir), /could not confirm the last change/);
+  const rejected = assert.rejects(motion.run(recallStage, signal), /could not confirm the last change/);
   await accepted.wait;
   await rejected;
   assert.equal(commandSignal?.aborted, true);
   completion.open();
-  assert.equal(await motion.confirmSettled(), false);
-  await assert.rejects(motion.run(saveWide, confirmedOffAir), /Verify the camera locally/);
-  await assert.rejects(motion.run(recallStage, confirmedOffAir), /Verify the camera locally/);
+  await assert.rejects(motion.run(saveWide, signal), /Verify the camera locally/);
+  await assert.rejects(motion.run(recallStage, signal), /Verify the camera locally/);
 
-  assert.equal(port.reads, 3);
+  assert.equal(port.reads, 1);
   assert.deepEqual(port.recalls, [9]);
   assert.deepEqual(port.saves, []);
 });
@@ -240,14 +238,13 @@ test('closing an active read aborts its request and prevents further traffic', a
     close: () => { closed++; },
   };
   const motion = new BirdDogMotion({ port, presets, trim });
-  const settling = motion.confirmSettled();
+  const settling = assert.rejects(motion.run(recallStage, signal), BirdDogMotionError);
   await reading.wait;
   motion.close();
   motion.close();
 
   assert.equal(closed, 1);
   assert.equal(readSignal?.aborted, true);
-  assert.equal(await settling, false);
-  assert.equal(await motion.confirmSettled(), false);
-  await assert.rejects(motion.run(saveWide, confirmedOffAir), /closed/);
+  await settling;
+  await assert.rejects(motion.run(saveWide, signal), /closed/);
 });

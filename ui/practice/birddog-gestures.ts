@@ -1,140 +1,195 @@
+import type { BirdDogAction } from '../../lib/remote-performance/birddog-schema.js';
+
 export type BirdDogNudge = { pan: -1 | 0 | 1; tilt: -1 | 0 | 1; zoom: -1 | 0 | 1 };
-
-type Point = Pick<PointerEvent, 'clientX' | 'clientY'>;
+type GestureAction = Extract<BirdDogAction, { kind: 'aim' | 'zoom' }>;
+type Point = { x: number; y: number };
 type Gesture =
-  | { kind: 'drag'; pointerId: number; start: Point }
-  | { kind: 'pinch'; startDistance: number };
+  | { kind: 'drag'; start: Point }
+  | { kind: 'pinch'; separation: number; scale: number };
 
-const NUDGE_THRESHOLD_PX = 12;
-
-function direction(distance: number): -1 | 0 | 1 {
-  if (distance <= -NUDGE_THRESHOLD_PX) return -1;
-  return distance >= NUDGE_THRESHOLD_PX ? 1 : 0;
-}
-
-function separation(first: Point, second: Point): number {
-  return Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
-}
+const ZOOM_PER_STEP = 1.18;
+const WHEEL_PAUSE_MS = 65;
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
 export function mountBirdDogGestures(video: HTMLVideoElement, options: {
   enabled: () => boolean;
-  move: (delta: BirdDogNudge) => void;
+  move: (action: GestureAction) => void;
   signal: AbortSignal;
 }): void {
   const { enabled, move, signal } = options;
   const document = video.ownerDocument;
-  const pictureTouches = new Set<number>();
+  const parent = video.parentElement;
+  if (!parent) throw new Error('BirdDog video requires a preview frame');
+  const frame = parent;
+  const surface = document.createElement('span');
+  surface.className = 'birddog-gesture-surface';
+  surface.setAttribute('aria-hidden', 'true');
+  frame.append(surface);
+
+  let picture = { left: 0, top: 0, width: 0, height: 0 };
   let gesture: Gesture | undefined;
+  const pointers = new Map<number, Point>();
+  let suppressPointerClick = false;
+  let wheelSteps = 0;
+  let wheelTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function cancel(): void {
+  function sizeSurface() {
+    const { clientWidth: width, clientHeight: height } = frame;
+    const scale = video.videoWidth && video.videoHeight
+      ? Math.min(width / video.videoWidth, height / video.videoHeight) : 0;
+    const pictureWidth = video.videoWidth * scale;
+    const pictureHeight = video.videoHeight * scale;
+    picture = { left: (width - pictureWidth) / 2, top: (height - pictureHeight) / 2,
+      width: pictureWidth, height: pictureHeight };
+    Object.assign(surface.style, {
+      left: picture.left + 'px', top: picture.top + 'px',
+      width: picture.width + 'px', height: picture.height + 'px',
+    });
+  }
+
+  function within(point: Point) {
+    const { left, top, right, bottom } = surface.getBoundingClientRect();
+    return picture.width > 0 && picture.height > 0
+      && point.x >= left && point.x <= right && point.y >= top && point.y <= bottom;
+  }
+
+  function draw(dx = 0, dy = 0, scale = 1) {
+    const aiming = Boolean(dx || dy || scale !== 1);
+    surface.classList.toggle('birddog-aiming', aiming);
+    video.style.transform = aiming ? `translate(${dx}px, ${dy}px) scale(${scale})` : '';
+  }
+
+  function distance() {
+    const [first, second] = pointers.values();
+    return first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0;
+  }
+
+  function clearWheel() {
+    clearTimeout(wheelTimer);
+    wheelTimer = undefined;
+    wheelSteps = 0;
+  }
+
+  function cancel() {
     gesture = undefined;
-    pictureTouches.clear();
+    pointers.clear();
+    clearWheel();
+    draw();
   }
 
-  function canMove(): boolean {
-    return !document.hidden && enabled();
-  }
-
-  function onPicture({ clientX, clientY }: Point): boolean {
-    if (!video.videoWidth || !video.videoHeight || document.elementFromPoint(clientX, clientY) !== video) {
-      return false;
-    }
-    // The preview video fills its box with centered object-fit: contain.
-    const { x, y, width, height } = video.getBoundingClientRect();
-    const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
-    return Math.abs(clientX - x - width / 2) < video.videoWidth * scale / 2
-      && Math.abs(clientY - y - height / 2) < video.videoHeight * scale / 2;
-  }
-
-  function pinchDistance(touches: readonly Touch[]): number | undefined {
-    const [first, second] = touches;
-    if (touches.length !== 2 || !first || !second || !canMove()) return;
-    if (!pictureTouches.has(first.identifier) || !pictureTouches.has(second.identifier)) return;
-    if (!onPicture(first) || !onPicture(second)) return;
-    return separation(first, second);
-  }
-
-  video.addEventListener('pointerdown', event => {
-    if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0 || gesture) return;
-    if (!canMove() || !onPicture(event)) return;
-    if (video.hasPointerCapture(event.pointerId)) video.releasePointerCapture(event.pointerId);
-    gesture = {
-      kind: 'drag',
-      pointerId: event.pointerId,
-      start: { clientX: event.clientX, clientY: event.clientY },
-    };
-  }, { signal });
-
-  video.addEventListener('pointermove', event => {
-    if (gesture?.kind !== 'drag' || gesture.pointerId !== event.pointerId) return;
-    if ((event.buttons & 1) === 0 || !canMove() || !onPicture(event)) cancel();
-  }, { signal });
-
-  video.addEventListener('pointerup', event => {
-    if (gesture?.kind !== 'drag' || gesture.pointerId !== event.pointerId || event.button !== 0) return;
-    const { start } = gesture;
+  function abortGesture() {
+    if (gesture) suppressPointerClick = true;
     cancel();
-    if (!canMove() || !onPicture(event)) return;
-    const pan = direction(event.clientX - start.clientX);
-    const tilt = direction(start.clientY - event.clientY);
-    if (pan || tilt) move({ pan, tilt, zoom: 0 });
+  }
+
+  const observe = new ResizeObserver(sizeSurface);
+  observe.observe(frame);
+  for (const event of ['loadedmetadata', 'resize', 'emptied']) {
+    video.addEventListener(event, sizeSurface, { signal });
+  }
+  signal.addEventListener('abort', () => { observe.disconnect(); cancel(); surface.remove(); }, { once: true });
+  sizeSurface();
+
+  const point = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
+
+  document.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch' && pointers.size && event.target !== surface) abortGesture();
+  }, { capture: true, signal });
+
+  surface.addEventListener('pointerdown', event => {
+    if (pointers.size === 0) suppressPointerClick = false;
+    if (event.button !== 0 || !enabled() || !within(point(event))) return;
+    clearWheel();
+    pointers.set(event.pointerId, point(event));
+    surface.setPointerCapture(event.pointerId);
+    if (pointers.size === 1) gesture = { kind: 'drag', start: point(event) };
+    else if (event.pointerType === 'touch' && pointers.size === 2) {
+      suppressPointerClick = true;
+      gesture = { kind: 'pinch', separation: Math.max(1, distance()), scale: 1 };
+      draw();
+    } else {
+      suppressPointerClick = true;
+      cancel();
+    }
   }, { signal });
 
-  function cancelDrag(event: PointerEvent): void {
-    if (gesture?.kind === 'drag' && gesture.pointerId === event.pointerId) cancel();
-  }
-  video.addEventListener('pointerleave', cancelDrag, { signal });
-  video.addEventListener('pointercancel', cancelDrag, { signal });
-
-  video.addEventListener('wheel', event => {
-    if (!event.deltaY || !event.cancelable || !canMove() || !onPicture(event)) return;
-    event.preventDefault();
-    move({ pan: 0, tilt: 0, zoom: event.deltaY < 0 ? 1 : -1 });
-  }, { passive: false, signal });
-
-  document.addEventListener('touchstart', event => {
-    if (event.target !== video) cancel();
-  }, { capture: true, passive: true, signal });
-
-  video.addEventListener('touchstart', event => {
-    if (gesture || !canMove()) {
+  surface.addEventListener('pointermove', event => {
+    if (!gesture || !pointers.has(event.pointerId)) return;
+    const current = point(event);
+    if (!enabled() || !within(current)) {
+      suppressPointerClick = true;
       cancel();
       return;
     }
-    for (const touch of Array.from(event.changedTouches)) {
-      if (onPicture(touch)) pictureTouches.add(touch.identifier);
+    pointers.set(event.pointerId, current);
+    if (gesture.kind === 'pinch') {
+      gesture.scale = distance() / gesture.separation;
+      draw(0, 0, clamp(gesture.scale, .6, 2.2));
+      return;
     }
-    const distance = pinchDistance(Array.from(event.touches));
-    if (distance !== undefined && event.cancelable) {
+    const dx = current.x - gesture.start.x;
+    const dy = current.y - gesture.start.y;
+    if (Math.hypot(dx, dy) < (event.pointerType === 'touch' ? 7 : 4) && !suppressPointerClick) return;
+    suppressPointerClick = true;
+    draw(dx, dy);
+  }, { signal });
+
+  surface.addEventListener('pointerup', event => {
+    if (!gesture || !pointers.has(event.pointerId)) return;
+    const current = point(event);
+    const finished = gesture;
+    const apply = suppressPointerClick && enabled() && within(current);
+    pointers.set(event.pointerId, current);
+    const zoomScale = finished.kind === 'pinch' ? distance() / finished.separation : 1;
+    cancel();
+    if (!apply) return;
+    if (finished.kind === 'pinch') {
+      const steps = clamp(Math.log(zoomScale) / Math.log(ZOOM_PER_STEP), -8, 8);
+      if (Math.abs(steps) >= .12) move({ kind: 'zoom', steps });
+      return;
+    }
+    const across = clamp((current.x - finished.start.x) / picture.width, -1, 1);
+    const down = clamp((current.y - finished.start.y) / picture.height, -1, 1);
+    if (across || down) move({ kind: 'aim', across, down });
+  }, { signal });
+
+  surface.addEventListener('lostpointercapture', event => {
+    if (pointers.has(event.pointerId)) {
+      suppressPointerClick = true;
+      cancel();
+    }
+  }, { signal });
+
+  frame.addEventListener('click', event => {
+    if (event.detail > 0 && suppressPointerClick) {
       event.preventDefault();
-      gesture = { kind: 'pinch', startDistance: distance };
+      event.stopPropagation();
+      suppressPointerClick = false;
     }
-  }, { passive: false, signal });
+  }, { capture: true, signal });
 
-  video.addEventListener('touchmove', event => {
-    if (gesture?.kind !== 'pinch') return;
-    if (!event.cancelable || pinchDistance(Array.from(event.touches)) === undefined) {
-      cancel();
-      return;
-    }
+  surface.addEventListener('wheel', event => {
+    if (!within({ x: event.clientX, y: event.clientY })) return;
     event.preventDefault();
+    event.stopPropagation();
+    if (!enabled() || gesture || !event.deltaY) return;
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? picture.height : 1);
+    wheelSteps = clamp(wheelSteps - pixels / (event.ctrlKey ? 26 : 90), -8, 8);
+    draw(0, 0, clamp(ZOOM_PER_STEP ** wheelSteps, .6, 2.2));
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => {
+      const steps = wheelSteps;
+      clearWheel();
+      draw();
+      if (enabled() && Math.abs(steps) >= .05) move({ kind: 'zoom', steps });
+    }, WHEEL_PAUSE_MS);
   }, { passive: false, signal });
 
-  video.addEventListener('touchend', event => {
-    if (gesture?.kind !== 'pinch') {
-      for (const touch of Array.from(event.changedTouches)) pictureTouches.delete(touch.identifier);
-      return;
-    }
-    const distance = pinchDistance([...Array.from(event.touches), ...Array.from(event.changedTouches)]);
-    const { startDistance } = gesture;
-    cancel();
-    if (distance === undefined) return;
-    const zoom = direction(distance - startDistance);
-    if (zoom) move({ pan: 0, tilt: 0, zoom });
-  }, { signal });
-
-  video.addEventListener('touchcancel', cancel, { signal });
-  video.addEventListener('emptied', cancel, { signal });
-  document.addEventListener('visibilitychange', cancel, { signal });
-  document.defaultView?.addEventListener('blur', cancel, { signal });
+  for (const event of ['gesturestart', 'gesturechange', 'gestureend']) {
+    surface.addEventListener(event, gestureEvent => gestureEvent.preventDefault(), { passive: false, signal });
+  }
+  surface.addEventListener('pointercancel', abortGesture, { signal });
+  surface.addEventListener('pointerleave', () => { if (!gesture) cancel(); }, { signal });
+  document.addEventListener('visibilitychange', abortGesture, { signal });
+  document.defaultView?.addEventListener('blur', abortGesture, { signal });
 }
