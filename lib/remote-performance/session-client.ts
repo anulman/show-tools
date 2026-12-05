@@ -9,6 +9,27 @@ import { decodeInputBindings, type InputBindings } from '../performance/input-bi
 import { connectionOptions } from './connection-options.js';
 
 const decodeView = Schema.decodeUnknownSync(DeskViewSchema);
+const sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const gitSha = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/));
+const decodeChartReadback = Schema.decodeUnknownSync(Schema.Struct({
+  songId: Schema.NonEmptyString, chartVersion: sha256, musicXml: Schema.NonEmptyString,
+}));
+const ReleaseStatus = Schema.Struct({
+  serverEpoch: Schema.NonEmptyString,
+  audio: Schema.Struct({ kind: Schema.NonEmptyString }),
+  chartVersion: Schema.optionalKey(sha256),
+  song: Schema.Struct({ id: Schema.NonEmptyString, compiled: Schema.optionalKey(Schema.Struct({
+    source: Schema.Struct({ digest: Schema.NonEmptyString }),
+  })) }),
+});
+const decodeReleaseStatus = Schema.decodeUnknownSync(ReleaseStatus);
+const decodeObserver = Schema.decodeUnknownSync(Schema.Struct({ sessionId: sha256 }));
+const decodeObservedChart = Schema.decodeUnknownSync(Schema.Struct({
+  type: Schema.Literal('desk'), view: ReleaseStatus, chartVersion: Schema.optionalKey(sha256),
+}));
+const decodeServedBuild = Schema.decodeUnknownSync(Schema.Struct({
+  source: Schema.Struct({ revision: gitSha, tree: gitSha, dirty: Schema.Boolean }),
+}));
 export class DeskUnavailableError extends Error {
   constructor() { super('Cannot reach the desk. Run show-tools session start with this profile.'); }
 }
@@ -16,7 +37,7 @@ export class SessionHttpError extends Error {
   constructor(readonly status: number) { super(`Desk HTTP request failed (${status}). Check the profile and private token file.`); }
 }
 
-export async function createSessionClient(profile: SessionProfile) {
+export async function createSessionClient(profile: Pick<SessionProfile, 'origin' | 'tokenFile' | 'caFile' | 'connectAddress'>) {
   const url = new URL(profile.origin);
   if (url.origin !== profile.origin || url.username || url.password || !['http:', 'https:'].includes(url.protocol)) {
     throw new Error('Profile origin must be a plain HTTP(S) origin without credentials, path or query.');
@@ -32,26 +53,45 @@ export async function createSessionClient(profile: SessionProfile) {
   const token = (await readFile(profile.tokenFile, 'utf8')).trim();
   if (token.length < 32 || /\s/.test(token)) throw new Error('Token file must contain a bearer token of at least 32 characters without whitespace.');
   const ca = profile.caFile ? await readFile(profile.caFile) : undefined;
-  async function request(path: string, body?: unknown): Promise<unknown> {
+  async function request(path: string, body?: unknown, {
+    maxBytes = 8 * 1024 * 1024, observer,
+  }: { maxBytes?: number; observer?: string } = {}): Promise<unknown> {
     return await new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
       const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(new URL(path, url), {
         ...route, method: payload ? 'POST' : 'GET', ca,
         headers: { ...route.headers, authorization: `Bearer ${token}`, origin: profile.origin,
+          ...(observer ? { 'x-session-id': observer } : {}),
           ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}) },
       }, res => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new SessionHttpError(res.statusCode ?? 0));
+          return;
+        }
         const chunks: Buffer[] = [];
         let bytes = 0;
+        let frame = '';
+        const parse = (text: string) => {
+          try { resolve(JSON.parse(text)); }
+          catch { reject(new Error('Desk returned invalid JSON.')); }
+        };
+        if (observer) res.setEncoding('utf8');
         res.on('data', (chunk: Buffer) => {
-          bytes += chunk.length;
-          if (bytes > 8 * 1024 * 1024) { res.destroy(); reject(new Error('Desk response exceeds the size limit.')); }
-          else chunks.push(chunk);
+          bytes += Buffer.byteLength(chunk);
+          if (bytes > maxBytes) { res.destroy(); reject(new Error('Desk response exceeds the size limit.')); return; }
+          if (!observer) { chunks.push(chunk); return; }
+          frame += chunk;
+          const end = frame.indexOf('\n\n');
+          if (end === -1) return;
+          if (frame.startsWith('data: ')) parse(frame.slice(6, end));
+          else reject(new Error('Desk returned an invalid observer frame.'));
+          res.destroy();
         });
         res.on('error', () => reject(new Error('Desk response interrupted.')));
         res.on('end', () => {
-          if (res.statusCode !== 200) { reject(new SessionHttpError(res.statusCode ?? 0)); return; }
-          try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-          catch { reject(new Error('Desk returned invalid JSON.')); }
+          if (observer) reject(new Error('Desk observer ended before its first frame.'));
+          else parse(Buffer.concat(chunks).toString('utf8'));
         });
       });
       const timeout = setTimeout(() => req.destroy(new Error('timeout')), 3000);
@@ -59,6 +99,22 @@ export async function createSessionClient(profile: SessionProfile) {
       req.on('error', error => reject('code' in error && error.code === 'ECONNREFUSED' ? new DeskUnavailableError() : new Error('Desk connection failed. Check the named service, profile and TLS configuration.')));
       req.end(payload);
     });
+  }
+  async function observeLoadedChart() {
+    try {
+      const { sessionId } = decodeObserver(await request('/api/session'));
+      return decodeObservedChart(await request('/api/events?runway=1', undefined, { observer: sessionId }));
+    } catch (error) {
+      if (error instanceof SessionHttpError && [404, 409, 503].includes(error.status)) return null;
+      throw error;
+    }
+  }
+  async function servedBuild() {
+    try { return decodeServedBuild(await request('/build-info.json')).source; }
+    catch (error) {
+      if (error instanceof SessionHttpError && error.status === 404) return null;
+      throw error;
+    }
   }
   const status = async () => decodeView(await request('/api/status'));
   async function wait(goal: AudioGoal, timeoutMs = 30_000): Promise<DeskView> {
@@ -81,6 +137,11 @@ export async function createSessionClient(profile: SessionProfile) {
   }
   return {
     status,
+    releaseStatus: async () => decodeReleaseStatus(await request('/api/status')),
+    observeLoadedChart,
+    servedBuild,
+    readChart: async (songId: string) => decodeChartReadback(await request('/api/charts/' + encodeURIComponent(songId),
+      undefined, { maxBytes: 24 * 1024 * 1024 + 1024 })),
     songs: async () => decodeSongChoices(await request('/api/songs')).songs,
     selectSong: (songId: string) => configure({ songId }),
     configureButtonBindings: (bindings: unknown) => configure({ bindings: decodeInputBindings(bindings) }),

@@ -10,6 +10,23 @@ The approval packet identifies the exact source revision, archive SHA256, compre
 
 Initial installation leaves the user unit disabled and user lingering unchanged. Web startup serves the desk with native audio off. Opening a PCM device for an audio-enable acceptance check requires that check in the recognized scope. Never send musical Start as an installation check.
 
+## Compare the candidate catalog with the Desk
+
+On the Mac, use the confirmed Desk origin and a validated candidate song catalog. The preflight accepts an exact reviewed commit before it merges. Set `SHOW_TOOLS_DESK_TOKEN_FILE` if the private token lives outside `~/.config/show-tools/desk-token`. Use `--ca-file FILE` if the Desk requires a private certificate authority.
+
+```sh
+node --import tsx scripts/preflight-session-release.ts --target "$SHOW_TOOLS_DESK_ORIGIN" \
+  --candidate FULL_COMMIT_SHA --catalog CANDIDATE_CATALOG_DIR --preserve-installed --json
+```
+
+`--preserve-installed` requires every candidate MusicXML file to match the corresponding chart the Desk will load next. This includes charts saved as overrides. Use `--promote SONG=SOURCE_SHA256` to change one named chart. Repeat that option for additional promotions. Each promotion requires the requested hash to match the executable MusicXML committed under `songs/` and the candidate catalog package.
+
+When a promotion changes the effective source, supply the catalog from the confirmed active host and the independently observed SHA-256 of its `catalog.json`. Add `--installed-catalog INSTALLED_CATALOG_DIR --installed-catalog-sha256 SHA256`. On the host, read the active release path from the effective Desk profile and run `sha256sum` on that release's `catalog/catalog.json`. If an override shadows the chart, resolve it separately. When package and source readback leave override presence uncertain, the preflight asks Chief for evidence.
+
+The report includes the served build identity, candidate commit and catalog hashes, and each chart's effective and candidate MusicXML hashes. If the Desk exposes the loaded hash, the report compares it with the selected song's next-load hash. A difference can identify a saved chart the Desk has yet to reload. The command uses authenticated GET requests and closes its observer after the first Desk frame.
+
+Exit `0` confirms the catalog comparison. Exit `2` reports a product block, and exit `3` hands an incomplete check to Chief. A passing report has scope `catalog-preflight` and leaves candidate build provenance unchecked. The release builder still requires the exact current GitHub main revision, and the stager verifies the immutable release.
+
 ## Inspect and stage the immutable release
 
 Use the current reviewed `scripts/stage-session-release.py` from `main`. On the EliteDesk, keep that copy at `/home/anulman/.local/share/show-tools/staging/stage-session-release.py`. Transport the exact archive through the separately reviewed peer-restricted artifact listener. Keep credentials out of the archive and listener.
