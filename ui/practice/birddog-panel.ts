@@ -4,7 +4,7 @@ import { mountBirdDogGestures } from './birddog-gestures.js';
 
 type Preset = NonNullable<CrtCamera['ptz']>['presets'][number];
 type GestureAction = Extract<BirdDogAction, { kind: 'aim' | 'zoom' }>;
-type PanelAction = GestureAction | Extract<BirdDogAction, { kind: 'recall' }>;
+type PanelAction = GestureAction | Extract<BirdDogAction, { kind: 'recall' | 'save' }>;
 const limit = (value: number, maximum: number) => Math.max(-maximum, Math.min(value, maximum));
 
 export function mountBirdDogPanel(options: {
@@ -20,7 +20,33 @@ export function mountBirdDogPanel(options: {
   const presetRow = document.createElement('div');
   presetRow.className = 'birddog-presets';
   presetRow.setAttribute('role', 'group');
-  presetRow.setAttribute('aria-label', 'Recall framing preset');
+  presetRow.setAttribute('aria-label', 'Framing presets');
+
+  const save = button(presetRow, 'Save framing…', () => {
+    if (!canMove() || !presets.length || choosingDestination) return;
+    select.value = '';
+    choosingDestination = true;
+    render();
+    select.focus();
+  });
+  const confirmation = document.createElement('div');
+  confirmation.className = 'birddog-confirmation';
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', 'Preset to overwrite');
+  select.addEventListener('change', render, { signal });
+  const confirmLabel = document.createElement('span');
+  confirmation.append(select, confirmLabel);
+  const confirm = button(confirmation, 'Overwrite preset', () => {
+    const selected = selectedPreset();
+    if (!choosingDestination || !selected || !canMove()) return;
+    save.focus();
+    void run({ kind: 'save', preset: selected.id });
+  });
+  button(confirmation, 'Cancel', () => {
+    choosingDestination = false;
+    render();
+    save.focus();
+  });
 
   const nameStatus = document.createElement('p');
   nameStatus.className = 'birddog-status';
@@ -31,12 +57,13 @@ export function mountBirdDogPanel(options: {
   status.className = 'birddog-status';
   status.setAttribute('role', 'status');
   status.hidden = true;
-  controls.append(presetRow, nameStatus, status);
+  controls.append(presetRow, confirmation, nameStatus, status);
 
   let presets: readonly Preset[] = [];
   const rows = new Map<string, { recall: HTMLButtonElement; editor: HTMLSpanElement }>();
   let editing: { id: string; expected: string } | undefined;
   let naming = false;
+  let choosingDestination = false;
   let pending: PanelAction['kind'] | undefined;
   let result = '';
   let failed = false;
@@ -56,6 +83,10 @@ export function mountBirdDogPanel(options: {
   function canAim() {
     return !signal.aborted && !document.hidden && available && playing
       && !video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+  }
+
+  function selectedPreset() {
+    return presets.find(option => option.id === select.value);
   }
 
   function canMove() {
@@ -81,19 +112,22 @@ export function mountBirdDogPanel(options: {
   async function run(action: PanelAction) {
     if (!canMove()) return;
     pending = action.kind;
+    choosingDestination = false;
     result = '';
     failed = false;
     render();
     try {
       await control(action);
       if (signal.aborted) return;
-      const label = action.kind === 'recall' && presets.find(option => option.id === action.preset)?.label;
-      if (label) result = `Recalled ${label}.`;
+      const label = (action.kind === 'recall' || action.kind === 'save') &&
+        presets.find(option => option.id === action.preset)?.label;
+      if (label) result = action.kind === 'save' ? `Saved ${label}.` : `Recalled ${label}.`;
     } catch (error) {
       if (signal.aborted) return;
       failed = true;
       queuedGestures.length = 0;
-      result = action.kind === 'recall' ? 'Preset recall unconfirmed.' : 'Camera adjustment unconfirmed.';
+      result = action.kind === 'save' ? 'Preset save unconfirmed.'
+        : action.kind === 'recall' ? 'Preset recall unconfirmed.' : 'Camera adjustment unconfirmed.';
       if (error instanceof Error && error.message) result += ` ${error.message}`;
     } finally {
       pending = undefined;
@@ -106,9 +140,18 @@ export function mountBirdDogPanel(options: {
 
   function render() {
     const enabled = canMove();
+    if (!enabled || !presets.length) choosingDestination = false;
+    const selected = selectedPreset();
+    confirmation.hidden = !choosingDestination;
+    confirmLabel.hidden = !selected;
+    confirmLabel.textContent = selected ? `Replace the framing saved in ${selected.label}?` : '';
+    save.setAttribute('aria-expanded', String(choosingDestination));
+    save.setAttribute('aria-disabled', String(!enabled || !presets.length || choosingDestination));
+    confirm.setAttribute('aria-disabled', String(!choosingDestination || !selected));
     for (const { recall } of rows.values()) recall.setAttribute('aria-disabled', String(!enabled));
     status.classList.toggle('birddog-status-error', failed);
-    const message = pending === 'recall' ? 'Recalling preset…'
+    const message = pending === 'save' ? 'Saving preset…'
+      : pending === 'recall' ? 'Recalling preset…'
       : failed ? result
       : !playing ? 'Waiting for camera preview.'
       : !available ? 'Camera controls unavailable.'
@@ -127,6 +170,9 @@ export function mountBirdDogPanel(options: {
     if (configured.length === presets.length && configured.every((option, index) =>
       option.id === presets[index].id && option.label === presets[index].label)) return;
     presets = configured;
+    const previous = select.value;
+    select.replaceChildren(new Option('Choose preset', ''), ...presets.map(({ id, label }) => new Option(label, id)));
+    select.value = presets.some(option => option.id === previous) ? previous : '';
     for (const [id, row] of rows) {
       if (presets.some(option => option.id === id)) continue;
       if (editing?.id === id) editing = undefined;
@@ -143,6 +189,7 @@ export function mountBirdDogPanel(options: {
 
   function addPreset(id: string) {
     const recall = button(presetRow, '', () => void run({ kind: 'recall', preset: id }));
+    save.before(recall);
     recall.title = 'Right-click or press F2 to rename';
     recall.setAttribute('aria-keyshortcuts', 'F2');
     const editor = document.createElement('span');
