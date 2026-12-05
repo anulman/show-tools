@@ -1,7 +1,9 @@
 import { Schema } from 'effect';
 import { BirdDogProfile, BirdDogVisible } from './birddog-schema.js';
 
-const cameraId = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,47}$/)).pipe(Schema.brand('CrtCameraId'));
+const scopedId = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,47}$/));
+const cameraId = scopedId.pipe(Schema.brand('CrtCameraId'));
+const studioCueId = scopedId.pipe(Schema.brand('StudioCueId'));
 const displayText = Schema.NonEmptyString.check(
   Schema.isMaxLength(256), Schema.isPattern(/^[^\x00-\x1f\x7f]+$/),
 ).check(Schema.makeFilter(value => value.trim().length > 0));
@@ -39,10 +41,18 @@ const maxCameraCount = Schema.isMaxLength(16);
 const uniqueCameraIds = Schema.makeFilter<readonly (typeof visibleCamera.Type)[]>(cameras =>
   new Set(cameras.map(entry => entry.id)).size === cameras.length || 'Camera IDs must be unique');
 
+const studioCue = Schema.Struct({ id: studioCueId, label: displayText, sceneName: displayText });
+const studioCues = Schema.Array(studioCue).check(
+  Schema.isMaxLength(32),
+  Schema.makeFilter(cues => new Set(cues.map(cue => cue.id)).size === cues.length || 'Studio cue IDs must be unique'),
+  Schema.makeFilter(cues => new Set(cues.map(cue => cue.sceneName)).size === cues.length || 'Studio cue OBS scene names must be unique'),
+);
+
 const groupProfile = Schema.Struct({
   ...profileFields,
   mode: Schema.optionalKey(Schema.Never),
   birdDog: Schema.optionalKey(Schema.Never),
+  studioCues: Schema.optionalKey(Schema.Never),
   group: displayText,
   cameras: Schema.Array(Schema.Struct({ ...cameraProfileFields, sourceName: displayText })).check(
     cameraCount, maxCameraCount, uniqueCameraIds,
@@ -54,6 +64,7 @@ const programScenesProfile = Schema.Struct({
   mode: Schema.Literal('program-scenes'),
   group: Schema.optionalKey(Schema.Never),
   birdDog: Schema.optionalKey(BirdDogProfile),
+  studioCues: Schema.optionalKey(studioCues),
   cameras: Schema.Array(Schema.Struct({ ...cameraProfileFields, sceneName: displayText })).check(
     cameraCount, maxCameraCount, uniqueCameraIds,
     Schema.makeFilter(cameras => new Set(cameras.map(entry => entry.sceneName)).size === cameras.length || 'OBS scene names must be unique'),
@@ -68,6 +79,13 @@ export const CrtCameraProfileSchema = Schema.Union([groupProfile, programScenesP
 }));
 
 export const decodeCrtCameraSelection = Schema.decodeUnknownSync(Schema.Struct({ cameraId }), { onExcessProperty: 'error' });
+export const decodeStudioCueSelection = Schema.decodeUnknownSync(Schema.Struct({ cueId: studioCueId }), { onExcessProperty: 'error' });
+export type StudioCue = typeof studioCue.Type;
+export type StudioCueId = typeof studioCueId.Type;
+export type StudioSnapshot =
+  | { kind: 'disabled' }
+  | { kind: 'ready'; cues: readonly Pick<StudioCue, 'id' | 'label'>[]; programLabel: string | null }
+  | { kind: 'offline'; cues: readonly Pick<StudioCue, 'id' | 'label'>[]; programLabel: null };
 export type CrtCameraProfile = typeof CrtCameraProfileSchema.Type;
 export type CrtCameraId = typeof cameraId.Type;
 const visibleCameras = Schema.Array(visibleCamera).check(cameraCount, maxCameraCount, uniqueCameraIds);

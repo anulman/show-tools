@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import type { CrtCameraId, CrtCameraProfile, OfflineCrtCameras, ReadyCrtCameras } from './crt-camera-schema.js';
+import type { CrtCameraId, CrtCameraProfile, OfflineCrtCameras, ReadyCrtCameras, StudioCueId, StudioSnapshot } from './crt-camera-schema.js';
 import type { CrtCameraPreviews } from './crt-camera-previews.js';
 import { ObsCrtConnection, ObsCrtError, obsSceneUuid, type ObsCrtRequest } from './obs-crt-connection.js';
 import { BirdDogMotionError, type BirdDogMotion } from './birddog-motion.js';
@@ -33,8 +33,12 @@ const RECONNECT_DELAY_MS = 1000;
 
 type CameraCut =
   | { kind: 'applied'; snapshot: ReadyCrtCameras }
-  | { kind: 'invalid' | 'busy'; error: string }
   | { kind: 'unavailable'; error: string; snapshot: OfflineCrtCameras };
+type CutAdmissionFailure = { kind: 'invalid' | 'busy'; error: string };
+type StudioRead = Extract<StudioSnapshot, { kind: 'ready' }>;
+type StudioCut =
+  | { kind: 'applied'; snapshot: StudioRead }
+  | { kind: 'unavailable'; error: string };
 
 export class CrtCameras {
   private readonly baseCameras: OfflineCrtCameras['cameras'];
@@ -44,6 +48,7 @@ export class CrtCameras {
   private closed = false;
   private tail = Promise.resolve();
   private reading: Promise<ReadyCrtCameras | OfflineCrtCameras> | undefined;
+  private readingStudio: Promise<StudioSnapshot> | undefined;
   private pendingCuts = 0;
   private startingRecording?: Promise<void>;
 
@@ -77,20 +82,38 @@ export class CrtCameras {
 
   snapshot() {
     if (!this.reading) {
-      this.reading = this.enqueue(undefined).then(result =>
-        result.kind === 'applied' || result.kind === 'unavailable' ? result.snapshot
-          : { kind: 'offline', cameras: this.cameraList(false) } satisfies OfflineCrtCameras).finally(() => { this.reading = undefined; });
+      this.reading = this.queue(deadline => this.run(deadline, undefined)).then(result => result.snapshot)
+        .finally(() => { this.reading = undefined; });
     }
     return this.reading;
   }
 
-  select(cameraId: CrtCameraId): Promise<CameraCut> {
+  select(cameraId: CrtCameraId): Promise<CameraCut | CutAdmissionFailure> {
     if (!this.profile.cameras.some(camera => camera.id === cameraId))
       return Promise.resolve({ kind: 'invalid', error: 'Unknown CRT camera' });
-    if (this.pendingCuts >= MAX_PENDING_CUTS)
-      return Promise.resolve({ kind: 'busy', error: 'Another CRT camera cut is pending' });
-    this.pendingCuts++;
-    return this.enqueue(cameraId).finally(() => { this.pendingCuts--; });
+    return this.queueCut(deadline => this.run(deadline, cameraId));
+  }
+
+  get studioEnabled() { return (this.profile.studioCues?.length ?? 0) > 0; }
+
+  studioSnapshot(): Promise<StudioSnapshot> {
+    if (!this.studioEnabled) return Promise.resolve({ kind: 'disabled' });
+    if (!this.readingStudio) {
+      this.readingStudio = this.queue(deadline => this.runStudio(deadline)).then<StudioSnapshot>(result =>
+        result.kind === 'applied' ? result.snapshot : { kind: 'offline', cues: this.studioOptions(), programLabel: null })
+        .finally(() => { this.readingStudio = undefined; });
+    }
+    return this.readingStudio;
+  }
+
+  selectStudioCue(cueId: StudioCueId, signal: AbortSignal): Promise<StudioCut | CutAdmissionFailure> {
+    if (!this.profile.studioCues?.some(cue => cue.id === cueId))
+      return Promise.resolve({ kind: 'invalid', error: 'Unknown Studio cue' });
+    return this.queueCut(deadline => this.runStudio(deadline, cueId, signal));
+  }
+
+  private studioOptions() {
+    return this.profile.studioCues?.map(({ id, label }) => ({ id, label })) ?? [];
   }
 
   async controlBirdDog(cameraId: string, action: BirdDogAction, signal: AbortSignal) {
@@ -132,8 +155,11 @@ export class CrtCameras {
     this.birdDog?.close();
   }
 
-  private enqueue(selected: CrtCameraId | undefined): Promise<CameraCut> {
-    return this.queue(deadline => this.run(deadline, selected));
+  private queueCut<T>(operation: (deadline: number) => Promise<T>): Promise<T | CutAdmissionFailure> {
+    if (this.pendingCuts >= MAX_PENDING_CUTS)
+      return Promise.resolve({ kind: 'busy', error: 'Another OBS cut is pending' });
+    this.pendingCuts++;
+    return this.queue(operation).finally(() => { this.pendingCuts--; });
   }
 
   private queue<T>(operation: (deadline: number) => Promise<T>): Promise<T> {
@@ -161,11 +187,12 @@ export class CrtCameras {
     try {
       const profile = this.profile;
       const program = await this.withConnection(deadline, async request => profile.mode === 'program-scenes'
-        ? this.runProgramScenes({ profile, request, selected })
-        : { selectedId: await this.runGroup({ profile, request, selected }), programUuid: null });
+        ? this.runProgramScenes({ configured: profile.cameras, request, selected, description: 'CRT camera' })
+        : { selectedId: await this.runGroup({ profile, request, selected }), program: null });
+      const programUuid = program.program?.sceneUuid;
       // Older open Desk tabs still decode the tally for their framing controls.
-      const offAir = program.programUuid !== null && program.selectedId !== profile.birdDog?.cameraId &&
-        (profile.birdDog?.offAirSceneUuids?.some(uuid => uuid.toLowerCase() === program.programUuid?.toLowerCase()) ?? false);
+      const offAir = programUuid !== undefined && program.selectedId !== profile.birdDog?.cameraId &&
+        (profile.birdDog?.offAirSceneUuids?.some(uuid => uuid.toLowerCase() === programUuid.toLowerCase()) ?? false);
       const recording = selected === undefined
         ? await this.withConnection(deadline, async request =>
           recordingStatus(await request({ requestType: 'GetRecordStatus' })).outputActive).catch(() => undefined)
@@ -184,8 +211,27 @@ export class CrtCameras {
       throw new ObsCrtError('The configured OBS scene collection is inactive');
   }
 
-  private async runProgramScenes({ profile, request, selected }: {
-    profile: ProgramScenesProfile; request: ObsCrtRequest; selected: CrtCameraId | undefined;
+  private async runStudio(deadline: number, selected?: StudioCueId, signal?: AbortSignal): Promise<StudioCut> {
+    try {
+      const configured = this.profile.studioCues ?? [];
+      if (signal?.aborted) throw new ObsCrtError('The Studio cue request was canceled');
+      const { program, selectedId } = await this.withConnection(deadline, request =>
+        this.runProgramScenes({ configured, request, selected, description: 'Studio cue', signal }));
+      const programLabel = configured.find(cue => cue.id === selectedId)?.label
+        ?? (this.profile.mode === 'program-scenes' ? this.profile.cameras.find(camera => camera.sceneName === program.sceneName)?.label : undefined)
+        ?? null;
+      return { kind: 'applied', snapshot: { kind: 'ready', cues: this.studioOptions(), programLabel } };
+    } catch (error) {
+      return { kind: 'unavailable', error: error instanceof ObsCrtError ? error.message : 'Cannot read the configured OBS Studio cues' };
+    }
+  }
+
+  private async runProgramScenes<Id extends string>({ configured, request, selected, description, signal }: {
+    configured: readonly { id: Id; sceneName: string }[];
+    request: ObsCrtRequest;
+    selected: Id | undefined;
+    description: string;
+    signal?: AbortSignal;
   }) {
     const readProgram = async () => {
       await this.checkCollection(request);
@@ -198,26 +244,27 @@ export class CrtCameras {
       const program = byName.get(currentProgramSceneName);
       if (program?.sceneUuid !== currentProgramSceneUuid)
         throw new ObsCrtError('OBS could not identify the current Program scene');
-      const allowed = profile.cameras.map(({ id, sceneName }) => {
+      const allowed = configured.map(({ id, sceneName }) => {
         const scene = byName.get(sceneName);
-        if (!scene) throw new ObsCrtError('Each configured CRT camera must match one OBS main canvas scene');
+        if (!scene) throw new ObsCrtError('Each configured ' + description + ' must match one OBS main canvas scene');
         return { id, sceneUuid: scene.sceneUuid };
       });
-      return { allowed, programUuid: program.sceneUuid };
+      return { allowed, program };
     };
 
-    let { allowed, programUuid } = await readProgram();
+    let { allowed, program } = await readProgram();
     if (selected !== undefined) {
-      const target = allowed.find(camera => camera.id === selected);
-      if (!target) throw new ObsCrtError('The CRT camera Program scene is missing');
-      if (target.sceneUuid !== programUuid) {
+      const target = allowed.find(entry => entry.id === selected);
+      if (!target) throw new ObsCrtError('The ' + description + ' Program scene is missing');
+      if (target.sceneUuid !== program.sceneUuid) {
+        if (signal?.aborted) throw new ObsCrtError('The Studio cue request was canceled');
         await request({ requestType: 'SetCurrentProgramScene', requestData: { sceneUuid: target.sceneUuid } });
-        ({ allowed, programUuid } = await readProgram());
-        if (programUuid !== target.sceneUuid || !allowed.some(camera => camera.id === selected && camera.sceneUuid === programUuid))
-          throw new ObsCrtError('OBS did not confirm the CRT camera Program cut');
+        ({ allowed, program } = await readProgram());
+        if (program.sceneUuid !== target.sceneUuid || !allowed.some(entry => entry.id === selected && entry.sceneUuid === program.sceneUuid))
+          throw new ObsCrtError('OBS did not confirm the ' + description + ' Program cut');
       }
     }
-    return { selectedId: allowed.find(camera => camera.sceneUuid === programUuid)?.id ?? null, programUuid };
+    return { selectedId: allowed.find(entry => entry.sceneUuid === program.sceneUuid)?.id ?? null, program };
   }
 
   private async runGroup({ profile, request, selected }: {

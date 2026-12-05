@@ -16,7 +16,7 @@ import { InputIntentStatusRequestSchema, NativeTargetSchema, AudioGoalSchema, ty
 import { decodeClientInputCommand, isPriorityCommand, isRunScopedExternalControl, TambourineAudition, type ClientInputCommand } from './commands.js';
 import { InputBindingsSchema, decodeInputBindings, decodeInputAttach, type InputBindings, type InputAttach } from '../performance/input-bindings.js';
 import { decodeRecordingId } from './recording-archive-schema.js';
-import { decodeCrtCameraSelection } from './crt-camera-schema.js';
+import { decodeCrtCameraSelection, decodeStudioCueSelection } from './crt-camera-schema.js';
 import { decodeBirdDogCommand, decodeBirdDogRename } from './birddog-schema.js';
 import type { CrtCameras } from './crt-cameras.js';
 import { CAMERA_PREVIEW_PATH, CAMERA_SDP_TIMEOUT_MS, CAMERA_SDP_TYPE, MAX_CAMERA_SDP_BYTES, cameraPreviewRoute, decodeCameraSdp, isCameraSdpType } from './crt-camera-previews.js';
@@ -487,6 +487,32 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
         response.setHeader('allow', 'GET, POST');
         return json(response, 405, { error: 'Method not allowed' });
       }
+      if (path === '/api/crt-cameras/studio') {
+        const cameras = config.crtCameras;
+        if (request.method === 'GET') return json(response, 200, cameras ? await cameras.studioSnapshot() : { kind: 'disabled' });
+        if (request.method === 'POST') {
+          if (request.headers.origin !== config.origin) return json(response, 403, { error: 'Origin required' });
+          if (!cameras?.studioEnabled) return json(response, 404, { error: 'Studio cues are disabled' });
+          const client = new AbortController();
+          response.once('close', () => client.abort());
+          let selection: ReturnType<typeof decodeStudioCueSelection>;
+          try { selection = decodeStudioCueSelection(await readBody(request, 512)); }
+          catch (error) {
+            if (response.destroyed) return;
+            return json(response, error instanceof BodyTooLarge ? 413 : 400, { error: 'Invalid Studio cue selection' });
+          }
+          const result = await cameras.selectStudioCue(selection.cueId, client.signal);
+          if (response.destroyed) return;
+          switch (result.kind) {
+            case 'applied': return json(response, 200, result.snapshot);
+            case 'invalid': return json(response, 400, { error: result.error });
+            case 'busy': return json(response, 409, { error: result.error });
+            case 'unavailable': return json(response, 503, { error: result.error });
+          }
+        }
+        response.setHeader('allow', 'GET, POST');
+        return json(response, 405, { error: 'Method not allowed' });
+      }
       if (path === '/api/crt-cameras/ptz/preset-name') {
         if (request.headers.origin !== config.origin) return json(response, 403, { error: 'Origin required' });
         if (request.method !== 'POST') {
@@ -754,7 +780,7 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 			}
 			return json(response, 404, { error: 'Not found' });
 		}
-    if ((path === '/runway' || path === '/shake') && (request.method === 'GET' || request.method === 'HEAD')) {
+    if ((path === '/runway' || path === '/shake' || path === '/studio') && (request.method === 'GET' || request.method === 'HEAD')) {
       response.writeHead(308, { location: path + '/' + url.search, 'cache-control': 'no-store' });
       return response.end();
     }

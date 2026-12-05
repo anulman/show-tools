@@ -142,6 +142,8 @@ for (const priority of [
 test('keeps Hardware Desk assets current and verifies offline Browser build pins', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-static-'));
   await mkdir(join(directory, 'ui/practice'), { recursive: true });
+  await mkdir(join(directory, 'studio'));
+  await writeFile(join(directory, 'studio/index.html'), '<title>Studio</title>');
   await writeFile(join(directory, 'index.html'), '<a href="/ui/practice/">Practice</a>');
   await writeFile(join(directory, 'ui/practice/index.html'), '<title>Practice</title>');
   await writeFile(join(directory, 'ui/practice/app.js'), 'export const release = 2;');
@@ -165,6 +167,13 @@ test('keeps Hardware Desk assets current and verifies offline Browser build pins
     assert.match(reply, /^HTTP\/1.1 400/);
     const base = `http://127.0.0.1:${address.port}`;
     assert.match(await (await fetch(`${base}/`)).text(), /ui\/practice\//);
+    for (const method of ['GET', 'HEAD']) {
+      const redirect = await fetch(base + '/studio?display=phone', { method, redirect: 'manual' });
+      assert.equal(redirect.status, 308);
+      assert.equal(redirect.headers.get('location'), '/studio/?display=phone');
+      assert.equal(redirect.headers.get('cache-control'), 'no-store');
+    }
+    assert.equal(await (await fetch(base + '/studio/')).text(), '<title>Studio</title>');
     for (const path of ['/ui/practice', '/ui/practice/', '/ui/practice/index.html']) {
       const launch = await fetch(`${base}${path}?remote&browser&song=one`, { redirect: 'manual' });
       assert.equal(launch.status, 302);
