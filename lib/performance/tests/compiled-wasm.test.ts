@@ -679,9 +679,12 @@ test('Drunk Girls keeps the word and guitar recordings and recaptures the reacha
     native.stop();
     assert.deepEqual(ready(), ['lead', 'day', 'd1', 'g', 'd2', 'b', 'guitar']);
 
-    native.start({ runId: 'verse-words', bpm: 240, countInBars: 0, startBar: 74, endBar: 86 });
-    until(native, 74);
+    native.start({ runId: 'verse-words', bpm: 240, countInBars: 0, startBar: 73, endBar: 86 });
+    until(native, 73, 4);
     assert.deepEqual(ready(), ['lead', 'day', 'd1', 'g', 'd2', 'b', 'guitar']);
+    native.control({ id: 'R2' });
+    native.releaseChannel('R2');
+    until(native, 74);
     native.control({ id: 'R2' });
     native.releaseChannel('R2');
     assert.equal(native.state().compiledTakes?.[3].playback, 'playing', 'the retained Girls word answers its later cue');

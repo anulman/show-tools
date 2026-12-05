@@ -156,7 +156,9 @@ class Program {
     bool paired() const noexcept { return takes[1] >= 0; }
     int last_take() const noexcept { return takes[paired() ? 1 : 0]; }
   };
-  struct EdgePlaybackPair { int button = -1, selections[2]{}, takes[2]{}; int presses = 0; double at = 0; };
+  struct EdgePlaybackPair { int button = -1, selections[2]{}, takes[2]{}, target_midi[2]{-1, -1}; int presses = 0; double at = 0; };
+  struct CapturePitch;
+  std::unique_ptr<CapturePitch> capture_pitch_;
   struct EdgeCapture { int pair = -1, step = 0; uint64_t source = 0, hold = 0; };
   EdgeCapturePair edge_capture_pairs_[PF_COMPILED_MAX_TAKES];
   std::unique_ptr<EdgePlaybackPair[]> edge_playback_pairs_;
@@ -195,7 +197,7 @@ class Program {
   bool start_intro_loop(Take& take, const SelectionWindow& window, bool capture_handoff) noexcept;
   void observe_sustain(SelectionWindow& window) noexcept;
   void observe_windows(double frame) noexcept;
-  bool select(int voice, int selection, bool automatic, int mode = PF_LOOP_MODE, bool retrigger = false, bool additive = false, bool resume_intro = false, bool layer_window_handoff = false, const Cue* launch = nullptr) noexcept;
+  bool select(int voice, int selection, bool automatic, int mode = PF_LOOP_MODE, bool retrigger = false, bool additive = false, bool resume_intro = false, bool layer_window_handoff = false, const Cue* launch = nullptr, int target_midi = -1) noexcept;
   int gate_press(int button, double frame, bool microphone) noexcept;
   void stop_selection(int selection, bool hard = false) noexcept;
   bool play_take(int take, double gain = 1) noexcept;

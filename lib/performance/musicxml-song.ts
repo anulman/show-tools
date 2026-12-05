@@ -63,6 +63,7 @@ const Performance = Schema.Struct({
   rhythmFollowTracks: CompiledSongSchema.fields.rhythmFollowTracks,
   releaseCapturePairs: CompiledSongSchema.fields.releaseCapturePairs,
   playbackPairs: CompiledSongSchema.fields.playbackPairs,
+  samplePitches: CompiledSongSchema.fields.samplePitches,
   cues: CompiledSongSchema.fields.cues, takes: CompiledSongSchema.fields.takes,
   selections: CompiledSongSchema.fields.selections, playback: CompiledSongSchema.fields.playback,
   diagnostics: CompiledSongSchema.fields.diagnostics, executable: Schema.Boolean,
@@ -239,6 +240,7 @@ export async function writeMusicXmlSong(options: WriteMusicXmlSong): Promise<str
     ...(song.authoredCues === undefined ? {} : { authoredCues: song.authoredCues }),
     ...(song.releaseCapturePairs === undefined ? {} : { releaseCapturePairs: song.releaseCapturePairs }),
     ...(song.playbackPairs === undefined ? {} : { playbackPairs: song.playbackPairs }),
+    ...(song.samplePitches === undefined ? {} : { samplePitches: song.samplePitches }),
     rotation: song.rotation, cueWindow: song.cueWindow, cues: song.cues, takes: song.takes,
     selections: song.selections, playback: song.playback, diagnostics: song.diagnostics, executable: song.executable,
     chartBinding: { columns: song.chart.bars.map(bar => bar.column),
@@ -523,6 +525,10 @@ export async function readMusicXmlSong(input: string): Promise<MusicXmlSong> {
     controlNames, annotatedThroughBar: performance.chartBinding.annotatedThroughBar,
   };
   if (performance.executable) {
+    for (const pitch of performance.samplePitches ?? []) {
+      if (!parts.some(part => part.cells.some(cell => cell.cell === pitch.source.a1 && cell.text.trim() === pitch.source.text.trim())))
+        throw new MusicXmlValidationError(`MusicXML arrangement disagrees with the sample pitch at ${pitch.source.a1}.`);
+    }
     const prepared = new Set(performance.preflight?.cues.map(cue => cue.takeId));
     for (const cue of performance.cues) {
       if (prepared.has(cue.takeId ?? '') || prepared.has(cue.commitTakeId ?? '')) continue;
@@ -558,6 +564,7 @@ export async function readMusicXmlSong(input: string): Promise<MusicXmlSong> {
     ...(performance.authoredCues === undefined ? {} : { authoredCues: performance.authoredCues }),
     ...(performance.releaseCapturePairs === undefined ? {} : { releaseCapturePairs: performance.releaseCapturePairs }),
     ...(performance.playbackPairs === undefined ? {} : { playbackPairs: performance.playbackPairs }),
+    ...(performance.samplePitches === undefined ? {} : { samplePitches: performance.samplePitches }),
     cues: performance.cues, takes: performance.takes, selections: performance.selections, playback: performance.playback,
     diagnostics: performance.diagnostics, executable: performance.executable,
   });

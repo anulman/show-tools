@@ -416,7 +416,10 @@ test('installed catalog switches all three songs while stopped without replacing
       assert.deepEqual(selected.view.defaultVoiceEffects, defaults.get(songId), 'Standby publishes the newly selected package defaults');
       if (songId === 'drunk-girls') {
         assert.equal(selected.view.song.compiled.authoredCues, undefined);
-        assert.equal(selected.view.song.compiled.playbackPairs, undefined);
+        assert.equal(preview.song.compiled?.playbackPairs?.length, 41);
+        assert.equal(preview.song.compiled?.samplePitches?.length, 38);
+        assert.deepEqual(selected.view.song.compiled.playbackPairs, preview.song.compiled.playbackPairs);
+        assert.deepEqual(selected.view.song.compiled.samplePitches, preview.song.compiled.samplePitches);
         const operations = app.controller.snapshot().song.compiled?.authoredCues?.flatMap(cell => cell.actions.map(action => action.operation));
         assert.ok(operations?.includes('ru'));
         assert.ok(operations?.includes('cx'));

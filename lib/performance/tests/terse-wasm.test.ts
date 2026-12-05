@@ -783,7 +783,11 @@ test('canonical Drunk Girls pickup loop restarts in 0.8 and crosses numbered one
   assert.equal(song.chart.bars[8].label, '0.8'); assert.equal(song.chart.bars[9].label, '1');
   assert.equal(song.terminalStops?.[0].text, 'x');
   assert.equal(song.releaseCapturePairs?.length, 2);
-  assert.equal(song.playbackPairs?.length ?? 0, 0);
+  assert.equal(song.playbackPairs?.length, 41);
+  assert.deepEqual(song.samplePitches?.filter(pitch => pitch.buttonId === 'R2').map(pitch => pitch.midi),
+    [...Array(16).fill(52), ...Array(15).fill(64)]);
+  assert.deepEqual(song.samplePitches?.filter(pitch => pitch.buttonId === 'L1').map(pitch => pitch.midi),
+    [50, 50, 53, 53, 55, 55, 57]);
   const hold = song.cues.find(cue => cue.source.a1 === 'BF22' && cue.playbackMode === 'held');
   const selection = song.selections.find(entry => entry.id === hold?.selectionId);
   assert.equal(hold?.sourceName, 'b');

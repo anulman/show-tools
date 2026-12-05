@@ -86,6 +86,8 @@ The counts guide your gestures. You can begin the first hold as early as the sta
 
 Write `4pp(drunk+girls)` to open a two-press playback window around 4 and the next 1. It starts a half count before 4 and ends a half count after 1. The first press plays “Drunk” and the second plays “Girls.” Each accepted press plays its word immediately, even between the two guides. A missing clip uses its press and leaves the other clip available for its own press. The clips can overlap. Use `2pp(drunk+girls)` for 2 and 3, or `2pp(drunk+girls) 4pp(drunk+girls)` for both pairs. A standalone timed one-shot such as `1p(g)` accepts a press up to three eighths of a count early or late. A timed hold such as `3h(b)` accepts a press up to a quarter count early or late. Release the button whenever you want the held word to end. Keep other cues on the same row outside the paired playback window.
 
+On a paired-playback part, mark the intended pitch next to a sampled hit in its arrangement row, for example `2(E3)' 3(E4)'`. The first and second `pp` presses follow their own marked counts, even across a bar line. You can also mark a single timed `p` on that row. A press still plays the whole clip immediately. The engine measures each word separately and shifts its pitch without changing its duration. Unmarked hits and recordings without a clear voiced pitch play at their captured pitch.
+
 The Drunk Girls worksheet has separate recordings of “Drunk” for Girls and Boys. Use these names and cells.
 
 | Cell | Displayed bar | Cue |

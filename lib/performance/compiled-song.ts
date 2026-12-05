@@ -159,6 +159,7 @@ const ReleaseCapturePairSchema = Schema.Struct({ firstTakeId: Schema.String, sec
 const PlaybackPairSchema = Schema.Struct({
   buttonId: ButtonSchema, first: PointSchema, firstSelectionId: Schema.String, secondSelectionId: Schema.String,
 });
+const SamplePitchSchema = Schema.Struct({ buttonId: ButtonSchema, at: PointSchema, midi: Schema.Int, source: SourceRefSchema });
 const FollowTrackSchema = Schema.Struct({
   buttonId: ButtonSchema, voiceId: Schema.String, source: SourceRefSchema,
   events: list(Schema.Struct({ at: PointSchema, selectionId: Schema.NullOr(Schema.String), lowPass: Schema.optionalKey(Schema.Literal(true)) })),
@@ -189,6 +190,7 @@ export const CompiledSongSchema = Schema.Struct({
   rhythmFollowTracks: Schema.optionalKey(list(FollowTrackSchema)),
   releaseCapturePairs: Schema.optionalKey(list(ReleaseCapturePairSchema)),
   playbackPairs: Schema.optionalKey(list(PlaybackPairSchema)),
+  samplePitches: Schema.optionalKey(list(SamplePitchSchema)),
   cues: list(CueSchema), takes: list(TakeSchema),
   readyLayerAnchorIds: Schema.optionalKey(list(Schema.String)),
   selections: list(Schema.Struct({ id: Schema.String, voiceId: Schema.String, groupId: Schema.String, takeIds: list(Schema.String), gains: list(Finite), window: SelectionWindowSchema })),
@@ -418,6 +420,34 @@ function resolveEdgeCues(song: EdgeCueInputs, issue: (message: string, source: t
   }
   return { releaseCapturePairs, playbackPairs };
 }
+type SamplePitch = typeof SamplePitchSchema.Type;
+
+function sampledNotes(text: string, beats: number) {
+  return text.trim().split(/\s+/).flatMap(token => {
+    const match = /^([1-9][e&a]?)\(([A-G])([#b♯♭]?)(-?\d)\)'$/.exec(token);
+    if (!match) return [];
+    const timing = parseArrangementHits(match[1], beats);
+    const note = 'C D EF G A B'.indexOf(match[2]) + (match[3] === '#' || match[3] === '♯' ? 1 : match[3] ? -1 : 0);
+    const midi = 12 * (Number(match[4]) + 1) + note;
+    return timing?.length === 1 ? [{ beat: timing[0], midi }] : [];
+  });
+}
+
+export function samplePitchPlayback(song: Pick<CompiledSong, 'cues' | 'meter' | 'playbackPairs' | 'selections'>, pitch: SamplePitch) {
+  const at = pointCount(pitch.at, song.meter.numerator);
+  const pairs = (song.playbackPairs ?? []).flatMap((pair, index) => {
+    const step = at - pointCount(pair.first, song.meter.numerator);
+    return pair.buttonId === pitch.buttonId && (step === 0 || step === 1) ? [{ kind: 'pair' as const, index, step }] : [];
+  });
+  const singles = song.cues.flatMap((cue, index) =>
+    cue.buttonId === pitch.buttonId && cue.bar === pitch.at.bar && cue.cueBeat === pitch.at.beat
+      && cue.kind === 'play' && cue.playbackMode === 'one-shot' && cue.groupId === null
+      && song.selections.some(selection => selection.id === cue.selectionId && selection.window.kind === 'full' && selection.takeIds.length === 1)
+      ? [{ kind: 'cue' as const, index }] : []);
+  const matches = [...pairs, ...singles];
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function decodeCompiledSong(input: unknown): CompiledSong {
   const version = Schema.decodeUnknownSync(Schema.Struct({ schemaVersion: Schema.Int }))(input).schemaVersion;
   const song = version === 6 ? (() => {
@@ -845,6 +875,18 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     throw new Error('Release capture and paired playback require terse-v2.');
   if (canonicalSongJson(song.releaseCapturePairs ?? []) !== canonicalSongJson(edges.releaseCapturePairs)
     || canonicalSongJson(song.playbackPairs ?? []) !== canonicalSongJson(edges.playbackPairs)) throw new Error('Authored edge cues disagree with compiled pairs.');
+  const pitched = new Set<string>();
+  for (const pitch of song.samplePitches ?? []) {
+    const key = `${pitch.buttonId}/${pointCount(pitch.at, beats)}`;
+    const location = coordinate(pitch.source.a1);
+    if (song.notationVersion !== 'terse-v2' || pitched.has(key) || pitch.midi < 0 || pitch.midi > 127
+      || pitch.source.sheetId !== song.source.sheetId
+      || !song.voices.some(voice => voice.buttonId === pitch.buttonId && voice.arrangementRow === location.row)
+      || song.chart.bars.find(bar => bar.bar === pitch.at.bar)?.column !== location.column
+      || !sampledNotes(pitch.source.text, beats).some(note => note.beat === pitch.at.beat && note.midi === pitch.midi)
+      || !samplePitchPlayback(song, pitch)) throw new Error('Invalid pitched sample playback.');
+    pitched.add(key);
+  }
   return song;
 }
 
@@ -1840,6 +1882,24 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   }));
   const { releaseCapturePairs, playbackPairs } = resolveEdgeCues({ authoredCues, cues, takes, selections, chart, voices, meter: mapping.meter },
     (message, source) => issue('edge-cue', message, source));
+  const samplePitches: SamplePitch[] = [];
+  for (const control of mapping.controls) {
+    if (!playbackPairs.some(pair => pair.buttonId === control.buttonId)) continue;
+    for (const [bar, column] of columns) {
+      if (bar < 1 || bar > finalBar) continue;
+      const location = ref(control.arrangementRow, column);
+      const used = new Set<number>();
+      for (const { beat, midi } of sampledNotes(location.text, mapping.meter.numerator)) {
+        const pitch = { buttonId: control.buttonId, at: { bar, beat }, midi, source: location };
+        if (midi < 0 || midi > 127 || used.has(beat) || !samplePitchPlayback({ cues, meter: mapping.meter, playbackPairs, selections }, pitch)) {
+          issue('sample-pitch', 'Mark one valid note per count with a corresponding one-shot playback.', location);
+          continue;
+        }
+        used.add(beat);
+        samplePitches.push(pitch);
+      }
+    }
+  }
   const artifact: CompiledSong = {
     schemaVersion: 7, notationVersion: mapping.notationVersion, id: mapping.songId, title, ticksPerQuarter: 960, meter: mapping.meter,
     source: { spreadsheetId: source.spreadsheetId, sheetId: source.sheetId, sheetName: source.sheetName, range: source.range, digest: await digest(source) },
@@ -1854,6 +1914,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     ...(rhythmFollowTracks.length ? { rhythmFollowTracks } : {}),
     ...(releaseCapturePairs.length ? { releaseCapturePairs } : {}),
     ...(playbackPairs.length ? { playbackPairs } : {}),
+    ...(samplePitches.length ? { samplePitches } : {}),
     ...(sourceProfiles.length ? { sourceProfiles } : {}),
     ...(readyLayerAnchorIds.size ? { readyLayerAnchorIds: [...readyLayerAnchorIds] } : {}),
     ...(playableNoteBanks.length ? { noteBanks: playableNoteBanks } : {}),

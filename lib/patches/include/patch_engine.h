@@ -107,7 +107,7 @@ class Playback {
   Playback(const Playback&) = delete;
   Playback& operator=(const Playback&) = delete;
   bool start(bool loop, uint32_t start_frame = 0) noexcept;
-  bool start_printed_once(uint32_t start_frame, double speed = 1, uint32_t grain_frames = 0) noexcept;
+  bool start_printed_once(uint32_t start_frame, double speed = 1, uint32_t grain_frames = 0, double pitch_ratio = 1) noexcept;
   bool start_at_capture_end(bool loop) noexcept;
   bool start_window(bool loop, uint32_t begin, uint32_t end, uint32_t period, const Rack& initial) noexcept;
   bool start_sustain(uint32_t begin, uint32_t end, uint32_t overlap, uint32_t attack, const Rack& initial, double averaged_cycle = 0) noexcept;

@@ -345,11 +345,13 @@ bool Playback::start(bool loop, uint32_t start_frame) noexcept {
   grains_ = {}; phase_ = 0; rate_ = 1; iteration_ = 0; loop_ = loop; release_remaining_ = 0; state_ = PlaybackState::playing;
   seek_phase(start_frame); return true;
 }
-bool Playback::start_printed_once(uint32_t start_frame, double speed, uint32_t grain_frames) noexcept {
-  if (start_frame >= take_.length_ || !std::isfinite(speed) || speed <= 0 || !start(false)) return false;
+bool Playback::start_printed_once(uint32_t start_frame, double speed, uint32_t grain_frames, double pitch_ratio) noexcept {
+  if (start_frame >= take_.length_ || !std::isfinite(speed) || speed <= 0
+    || !std::isfinite(pitch_ratio) || pitch_ratio <= 0 || !start(false)) return false;
   source_begin_ = start_frame;
   window_period_ = take_.length_ - start_frame;
   printed_speed_ = speed;
+  rate_ = pitch_ratio;
   printed_grain_frames_ = grain_frames;
   printed_once_ = true;
   return true;
@@ -512,7 +514,8 @@ Stereo Playback::next() noexcept {
   if (state_ == PlaybackState::playing) {
     if (printed_once_) {
       const double at = phase_;
-      const auto output = printed_speed_ == 1 ? take_.printed_[source_begin_ + uint32_t(at)] : next_warped(at, printed_grain_frames_);
+      const auto output = printed_speed_ == 1 && rate_ == 1
+        ? take_.printed_[source_begin_ + uint32_t(at)] : next_warped(at, printed_grain_frames_);
       phase_ = at + printed_speed_;
       if (phase_ >= window_period_) stop();
       return output;
