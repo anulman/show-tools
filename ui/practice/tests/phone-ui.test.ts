@@ -92,6 +92,10 @@ for (const song of [christmas, tribulations]) {
     const storage = { getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => { stored.set(key, value); } };
     const readListener = () => listener;
+    const bells = song.id === 'christmas';
+    const playingStrokes = bells ? [...still, [600, 24] as const, ...still, [530, 28] as const]
+      : [...still, ...accent, ...lift, ...light, ...lift];
+    const expectedHits = bells ? ['external/2', 'external/2'] : ['external/1', 'external/2', 'external/0', 'external/2'];
     const savedTuning = { ...TAMBOURINE_DEFAULTS, shake: 11, hitsEnabled: true };
     const surface: MotionSurface = { secure: true, available: true,
       permission() { events.push('permission'); return new Promise(resolve => { grant = resolve; }); },
@@ -144,17 +148,20 @@ for (const song of [christmas, tribulations]) {
     await new Promise(resolve => setImmediate(resolve));
     const shake = readListener();
     assert(shake);
-    let next = sendWrist(shake, 0, [...still, ...light, ...lift, ...accent]);
+    let next = sendWrist(shake, 0, bells ? [...still, ...still, [620, 20] as const] : [...still, ...light, ...lift, ...accent]);
     assert.deepEqual(events, ['permission', 'permission'], 'the calibration stroke never sounds or starts the count-in');
-    next = sendWrist(shake, next, [...lift, ...still, ...still]);
+    next = sendWrist(shake, next, bells ? [...still, ...still] : [...lift, ...still, ...still]);
     await started;
     assert.deepEqual(events, ['permission', 'permission', 'count-in']);
     assert.equal(readingTuning?.(), savedTuning, 'the fallback keeps the saved audition settings after calibration');
-    next = sendWrist(shake, next, [...still, ...accent, ...lift, ...light, ...lift]);
-    assert.deepEqual(events.slice(3), ['external/1', 'external/2', 'external/0', 'external/2']);
+    next = sendWrist(shake, next, playingStrokes);
+    assert.deepEqual(events.slice(3), expectedHits);
     const fittedAccent = readAccent?.();
-    assert.notEqual(fittedAccent, undefined);
-    assert.notEqual(fittedAccent, .8, 'the performed calibration differs from the audition fallback');
+    if (bells) assert.equal(fittedAccent, undefined);
+    else {
+      assert.notEqual(fittedAccent, undefined);
+      assert.notEqual(fittedAccent, .8, 'the performed calibration differs from the audition fallback');
+    }
     const [resumeButton] = recovery.children;
     assert.equal(resumeButton.textContent, 'Resume shake');
 
@@ -180,8 +187,8 @@ for (const song of [christmas, tribulations]) {
       const from = events.length;
       next = sendWrist(retired, next, [...still, ...accent]);
       assert.equal(events.length, from);
-      next = sendWrist(fresh, next, [...still, ...accent, ...lift, ...light, ...lift]);
-      assert.deepEqual(events.slice(from), ['external/1', 'external/2', 'external/0', 'external/2']);
+      next = sendWrist(fresh, next, playingStrokes);
+      assert.deepEqual(events.slice(from), expectedHits);
     }
     vm.runInContext('mountPhoneMotion()', context);
     assert.equal(readListener(), undefined, 'remount discards the previous listener and its in-memory calibration');
@@ -195,8 +202,8 @@ for (const song of [christmas, tribulations]) {
     const restored = readListener();
     assert(restored);
     const from = events.length;
-    sendWrist(restored, next, [...still, ...accent, ...lift, ...light, ...lift]);
-    assert.deepEqual(events.slice(from), ['external/1', 'external/2', 'external/0', 'external/2']);
+    sendWrist(restored, next, playingStrokes);
+    assert.deepEqual(events.slice(from), expectedHits);
     assert.equal(events.filter(event => event === 'count-in').length, 1);
     vm.runInContext('phoneMotionAbort.abort()', context);
     assert.equal(listener, undefined);

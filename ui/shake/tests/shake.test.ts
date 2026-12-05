@@ -40,6 +40,7 @@ function fixture(t: TestContext, permission: MotionSurface['permission'] = async
     permissionRequests: () => permissionRequests,
     listening: () => reading !== undefined,
     read: (x: number, time: number) => reading?.({ x, y: 0, z: 0, time, gravity: false }),
+    sample: (sample: MotionReading) => reading?.(sample),
     target: (instrument: NonNullable<ReturnType<typeof shakeInstrument>>, runId?: string, scope = 'attempt-one') => ({
       instrument, runId, scope, send,
     }),
@@ -175,4 +176,23 @@ test('recalibrating bypasses the saved fit, pauses sends, and logs the resumed h
   assert.match(f.motion.logText() ?? '', /Recalibration requested/);
   assert.match(f.motion.logText() ?? '', /slot=2 bar=20 beat=2/);
   assert.match(f.motion.logText() ?? '', /Desk acknowledged/);
+});
+
+test('sleigh bells still trigger when motion never settles and the stream has gaps', async t => {
+  const f = fixture(t);
+  savePhoneShakeCalibration(bells.id, { tuning: TAMBOURINE_DEFAULTS, direction: 'gravity', wristAccent: .9747 });
+  f.motion.observe({ ...f.target(bells, 'christmas:1'), position: { bar: 12, beat: 1, playing: true } });
+  await f.motion.enable();
+  for (const [time, x, y, z, rx, ry, rz] of [
+    [29474, .89, .07, -1.25, -54.17, 85.15, -17.73],
+    [30482, -2.63, .27, 1.03, 76.32, -285.42, -192],
+    [30549, 17.19, 19.66, -12.75, -123.73, 257.59, 86.20],
+    [32165, .47, 26.76, -25.93, -149.12, 484.10, 53.21],
+    [32232, -62.55, 98.65, -47.68, -1364.36, 1532.80, 1474.02],
+    [33487, -138.37, 46.66, -134.07, -765.90, 1245.19, 876.95],
+    [34326, -61.48, -21.81, -85.20, -539.73, 1256.14, 136.60],
+  ]) f.sample({ time, x, y, z, gravity: false, rotation: { x: rx, y: ry, z: rz },
+    accelerationIncludingGravity: { x: x - 4, y: y - 8, z: z - 4 } });
+  assert(f.hits.length >= 3, `The motion trace must trigger bells, received ${f.hits.length}`);
+  assert.match(f.motion.logText() ?? '', /slot=2 bar=12/);
 });

@@ -854,12 +854,13 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       seen.add(motionSource);
       const recorded = tambourine && recordedTambourine;
       const saved = recorded || instrument ? readTambourineSettings() : undefined;
+      const sleighBells = source.voiceId === 'sleigh-bells';
       const readTuning = () => saved?.tuning ?? TAMBOURINE_DEFAULTS;
-      const readDirection = (): TambourineDirection | undefined =>
-        saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined;
+      const readDirection = (): TambourineDirection | undefined => sleighBells ? undefined
+        : saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined;
       const trace = recorded ? createTambourineTrace() : undefined;
       let openAudition: (() => Promise<boolean>) | undefined;
-      const accent = recorded || instrument ? createWristAccent(tambourine ? async () => {
+      const accent = (recorded || instrument) && !sleighBells ? createWristAccent(tambourine ? async () => {
         try { return await (openAudition?.() ?? false); }
         catch (error) { showError(error); return false; }
       } : undefined) : undefined;
@@ -941,7 +942,8 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             const motion = enablePhoneMotion({
               sensor: recorded || instrument ? 'tambourine' : auditioning ? 'gyroscope' : 'shake',
               tambourineTuning: () => calibrated?.tuning ?? readTuning(),
-              tambourineDirection: () => calibrated ? calibrated.direction : readDirection(),
+              sleighBells: () => sleighBells,
+              tambourineDirection: () => sleighBells ? undefined : calibrated ? calibrated.direction : readDirection(),
               tambourineCalibration: calibration?.read,
               wristAccentThreshold: accent && (() => calibrated?.wristAccent ?? accent.accentThreshold()),
               tambourineTrace: diagnostics || calibration ? entry => {
@@ -959,7 +961,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
                 const slot = selected ? selected.slots[stroke] : recorded ? stroke : source.slot;
                 if (slot === undefined) return;
                 if (!auditioning) {
-                  if (calibrated?.wristAccent !== undefined) {
+                  if (!sleighBells && calibrated?.wristAccent !== undefined) {
                     if (stroke < 2) heardChartDownstroke = true;
                     else if (!heardChartDownstroke) return;
                   }
