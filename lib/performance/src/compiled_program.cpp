@@ -1587,8 +1587,14 @@ int Program::edge_press(int button, uint64_t owner, uint64_t source, double fram
     if (!in_paired_playback_window(query_position_ - pair.at)) continue;
     if (pair.presses == 2) return PF_OK;
     const int step = pair.presses++;
-    return select(binding_[button], pair.selections[step], false, PF_ONESHOT_MODE, true, true, false, false, nullptr, pair.target_midi[step])
-      ? PF_OK : PF_NO_SAMPLE;
+    const int target_midi = pair.target_midi[step];
+    if (!select(binding_[button], pair.selections[step], false, PF_ONESHOT_MODE, true, true, false, false, nullptr, target_midi))
+      return PF_NO_SAMPLE;
+    if (target_midi >= 0) {
+      auto& outgoing = takes_[pair.takes[1 - step]];
+      for (auto& playback : outgoing.playback) playback->fade_printed_once(uint32_t(std::ceil(rate_ * .024)));
+    }
+    return PF_OK;
   }
   for (int id = 0; id < edge_capture_count_; ++id) {
     const auto& pair = edge_capture_pairs_[id];

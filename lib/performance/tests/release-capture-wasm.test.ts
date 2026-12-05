@@ -406,6 +406,18 @@ test('marked pitches transpose each clip on its press and preserve its captured 
     until(6, 3);
     tap();
     hear(261.6256, 0, first);
+    native.stop();
+    native.start({ runId: 'overlapping-pitched-words', bpm: 120, countInBars: 0, startBar: 4, endBar: 6 });
+    until(4, 4);
+    tap();
+    render(400);
+    assert.equal(native.state().compiledTakes?.[0].playback, 'playing');
+    tap();
+    render(1);
+    assert.equal(native.state().compiledTakes?.[0].playback, 'playing', 'the outgoing word starts a short fade');
+    render(Math.ceil(rate * .024) - 1);
+    assert.equal(native.state().compiledTakes?.[0].playback, 'idle', 'the other pitched word has cleared the outgoing note');
+    assert.equal(native.state().compiledTakes?.[1].playback, 'playing', 'the incoming note continues');
     assert.deepEqual(faults, []);
   } finally { native.dispose(); }
 });
