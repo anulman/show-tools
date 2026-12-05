@@ -11,6 +11,7 @@ import { readSongCatalog } from './build-song-catalog.js';
 import { requireReleaseMain } from './require-release-main.js';
 import { SET_SONGS } from '../songs/routes.js';
 import { buildRunwayScore } from '../ui/runway/projection/build.js';
+import { DESK_PERIPHERAL_WIRE_VERSION } from '../lib/peripherals/desk-protocol.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const required = Schema.NonEmptyString;
@@ -147,6 +148,7 @@ async function collect(directory: string, relative = '') {
 }
 await collect(output);
 await writeFile(join(output, 'release.json'), JSON.stringify({ schemaVersion: 2, sourceRevision, nativeRevision, peripheralRevision: peripheral.sourceRevision,
+  peripheralDeskWireVersion: DESK_PERIPHERAL_WIRE_VERSION,
   nodeVersion: '22.23.4', platform: 'linux-x64', totalFileBytes: files.reduce((sum, file) => sum + file.bytes, 0), files }, null, 2));
 await writeFile(join(output, 'SHA256SUMS'), [...files.map(file => `${file.sha256}  ${file.path}`),
   `${sha256(await readFile(join(output, 'release.json')))}  release.json`].join('\n') + '\n');

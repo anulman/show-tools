@@ -45,18 +45,19 @@ Peripheral-enabled releases also include `native/peripheral/` with its own sourc
 
 ## Check the effective peripheral bridge
 
-If the target runs `show-tools-peripheral.service`, check compatibility after staging and before activating the Desk. Read the effective `ExecStart` of the peripheral unit and confirm the `gateway/peripheral-cli.mjs` path for its running process. Record the SHA-256 of that bundle on the target. For a coordinated bridge update, use the staged peripheral release that the reviewed activation will select and its independently verified bundle SHA-256.
+If the target runs `show-tools-peripheral.service`, check compatibility after staging and before activating the Desk. Read the effective `ExecStart` of the peripheral unit and confirm the `gateway/peripheral-cli.mjs` path for its running process. Record the SHA-256 of that bundle and its `release.json` on the target. For a coordinated bridge update, use the staged peripheral release that the reviewed activation will select and its verified bundle and manifest hashes.
 
-Run this from a checkout with the reviewed candidate and verified release files. If running the check off-host, copy the effective peripheral release's `release.json` and `gateway/peripheral-cli.mjs` into the corresponding paths of a local directory and use the independently observed target digest.
+Run this from a checkout with the reviewed candidate and verified release files. To check off-host, copy the effective peripheral release's `release.json` and `gateway/peripheral-cli.mjs` into the corresponding paths of a local directory. Use the hashes independently observed on the target.
 
 ```sh
 node --import tsx scripts/preflight-peripheral-release.ts \
   --candidate-release STAGED_DESK_RELEASE \
   --bridge-release EFFECTIVE_PERIPHERAL_RELEASE \
+  --bridge-manifest-sha256 OBSERVED_MANIFEST_SHA256 \
   --bridge-sha256 OBSERVED_BUNDLE_SHA256
 ```
 
-The command checks both bundle hashes and runs their local `desk-wire-version` probe. The probe opens no devices and sends no gateway requests. A bridge released before this probe was added needs the candidate bridge as part of the same guarded activation. After activation, repeat the check using the installed paths and confirm the peripheral unit is running the reviewed bundle.
+The command checks both bundle hashes and compares their manifest wire versions. A release with no declared version requires the candidate bridge as part of the same guarded activation. After activation, repeat the check using the installed paths and confirm the peripheral unit is running the reviewed bundle.
 
 ## Provision only the reviewed app paths
 
