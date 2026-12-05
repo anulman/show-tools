@@ -37,7 +37,7 @@ The command validates both inputs and runs the current song compiler before crea
 Stale mappings and unresolved execution diagnostics block export instead of being weakened for this study.
 It writes `score.musicxml`, `report.json`, and `index.html`.
 An existing destination causes an error; choose another directory for a new run.
-The command does not fetch Sheets, start audio, or start the Sheets helper or Chrome CDP.
+The command reads local inputs and runs without audio or Chrome CDP.
 
 The current DYC inputs produce eight parts with 218 measures each.
 The parts are Vocals, Backup Vocals, Drums & Claps, Cowbell, Bing Bong, Whistle, Bass, and Drums.

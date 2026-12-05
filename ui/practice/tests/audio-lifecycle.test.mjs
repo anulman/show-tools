@@ -12,7 +12,7 @@ import { keyboardFocusBlocksShortcut } from '../keyboard-focus.ts';
 import { audioMode, canChangeAudioMode, changeAudioMode } from '../audio-mode.ts';
 
 function prepareUIContext(context) {
-  for (const [key, value] of Object.entries({ postPerformanceEvent() {}, dismissOnBackdrop() {}, createMusicalInputProducer, createMusicalInputPolicy, SONGS, CONTROL_IDS: ['L1', 'L2', 'R1', 'R2'], chartBarLabel, chartBarOrdinal, URL, URLSearchParams, AbortController, mountSignal: new AbortController().signal, options: {}, remote: false, preparationAbort: undefined, location: { href: 'https://example.test/', search: '' }, audioMode, canChangeAudioMode, changeAudioMode, crypto: webcrypto, createVoiceEffectsEditor, initialVoiceEffects, keyboardFocusBlocksShortcut, installVoiceCatalog: () => ({ savedConfigurations: () => initialVoiceEffects(), async saveDrafts() {}, update() {}, async load() {}, openProfile() {} }) })) if (!(key in context)) context[key] = value;
+  for (const [key, value] of Object.entries({ dismissOnBackdrop() {}, createMusicalInputProducer, createMusicalInputPolicy, SONGS, CONTROL_IDS: ['L1', 'L2', 'R1', 'R2'], chartBarLabel, chartBarOrdinal, URL, URLSearchParams, AbortController, mountSignal: new AbortController().signal, options: {}, remote: false, preparationAbort: undefined, location: { href: 'https://example.test/', search: '' }, audioMode, canChangeAudioMode, changeAudioMode, crypto: webcrypto, createVoiceEffectsEditor, initialVoiceEffects, keyboardFocusBlocksShortcut, installVoiceCatalog: () => ({ savedConfigurations: () => initialVoiceEffects(), async saveDrafts() {}, update() {}, async load() {}, openProfile() {} }) })) if (!(key in context)) context[key] = value;
   context.createInputBindingPanel ??= () => ({ element: {}, update() {} });
   context.createSampleDownloads ??= () => ({ render() {}, busy: false });
   if (context.HTMLElement) context.HTMLElement.prototype.after ??= () => {};
@@ -566,7 +566,7 @@ test('Escape triggers Panic with an input focused while pad shortcuts still igno
 for (const policy of ['unselected', 'native-controls', 'inactive-song-preview']) {
   test(`${policy} guards every musical DOM path before Escape, transport, pads and wheel`, async () => {
     const source = await sourceForVM(new URL('../desk.ts', import.meta.url));
-    const handlers = source.slice(source.indexOf('window.addEventListener("wheel"'), source.indexOf('function postPerformanceEvent'));
+    const handlers = source.slice(source.indexOf('window.addEventListener("wheel"'), source.indexOf('window.addEventListener("blur", retirePageInputs'));
     const listeners = new Map();
     let commands = 0;
     class Element { closest() { return null; } }
@@ -605,7 +605,7 @@ test('keyboard forwards fresh observations after focus loss while native admissi
   prepareUIContext(context);
   const adapterSource = '';
   const releaseSource = source.slice(source.indexOf('function releasePresses'), source.indexOf('const pendingPadPresses'));
-  const handlers = source.slice(source.indexOf('window.addEventListener("keydown"'), source.indexOf('function postPerformanceEvent'));
+  const handlers = source.slice(source.indexOf('window.addEventListener("keydown"'), source.indexOf('window.addEventListener("blur", retirePageInputs'));
   vm.runInContext(adapterSource + releaseSource + handlers, context);
   const event = { target: new Element(), code: 'KeyQ', repeat: false, timeStamp: 123, preventDefault() {} };
   for (const control of controls) {

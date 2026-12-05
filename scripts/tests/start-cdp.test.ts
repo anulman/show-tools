@@ -5,28 +5,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chartSettings } from '../chart-settings.js';
 import { chromiumCommand, spawnCDP, startCDP } from '../start-cdp.js';
 
-test('the Chromium launcher and Sheets helper share the configured CDP port', () => {
-  const env = { SHOW_TOOLS_CHROMIUM_APP: '/Applications/Chromium.app', SHOW_TOOLS_CDP_PORT: '9333', SHOW_TOOLS_CDP_PROFILE: '/tmp/chart profile', SHOW_TOOLS_PRACTICE_ORIGIN: 'https://practice.example/' };
+test('the Chromium launcher uses the configured port and profile', () => {
+  const env = { SHOW_TOOLS_CHROMIUM_APP: '/Applications/Chromium.app', SHOW_TOOLS_CDP_PORT: '9333', SHOW_TOOLS_CDP_PROFILE: '/tmp/chart profile' };
   const command = chromiumCommand(env);
   assert.equal(command.executable, '/Applications/Chromium.app/Contents/MacOS/Chromium');
   assert(command.args.includes('--remote-debugging-port=9333'));
   assert(command.args.includes('--remote-debugging-address=127.0.0.1'));
   assert(command.args.includes('--user-data-dir=/tmp/chart profile'));
-  assert.equal(chartSettings(env).cdp, 'http://127.0.0.1:9333');
-  assert.equal(chartSettings(env).practiceOrigin, 'https://practice.example');
   assert.equal(chromiumCommand({ SHOW_TOOLS_CHROMIUM_APP: '/usr/bin/chromium' }).executable, '/usr/bin/chromium');
 });
 
 test('invalid launcher settings fail before a browser is started', () => {
   assert.throws(() => chromiumCommand({}), /SHOW_TOOLS_CHROMIUM_APP/);
-  for (const port of ['0', '65536', '9222.5', '9222junk', '']) assert.throws(() => chartSettings({ SHOW_TOOLS_CDP_PORT: port }));
-  for (const origin of ['file:///tmp/app', 'https://example.test/path', 'https://user:password@example.test', 'https://example.test?token=x']) {
-    assert.throws(() => chartSettings({ SHOW_TOOLS_PRACTICE_ORIGIN: origin }));
-  }
-  assert.equal(chartSettings({}).cdp, 'http://127.0.0.1:9222');
+  for (const port of ['0', '65536', '9222.5', '9222junk', '']) assert.throws(() => chromiumCommand({ SHOW_TOOLS_CHROMIUM_APP: '/usr/bin/chromium', SHOW_TOOLS_CDP_PORT: port }));
+  assert(chromiumCommand({ SHOW_TOOLS_CHROMIUM_APP: '/usr/bin/chromium' }).args.includes('--remote-debugging-port=9222'));
 });
 
 test('a shell escape retained in the configured path reports how to fix envrc quoting', async () => {

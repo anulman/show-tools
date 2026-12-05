@@ -104,11 +104,9 @@ Song scripts and chart snapshots live in the top-level [songs directory](../../s
 
 Set **Tempo**, **Count-in**, **Start at**, and **End at bar** while stopped. Playback stops at the end of the range by default. Turn on **Loop range** to repeat it. Physical controls are selected by default. Choose **Keyboard shortcuts** in Settings to enable them for this tab. Every Start begins a fresh count-in. A range loop wraps without another count-in. The final partial Dance Yrself Clean bar, 218, is excluded from playback.
 
-## Open or follow the chart
+## Follow the chart
 
-With the [local Chrome helper](../../scripts/open-chart.md) running, localhost practice follows the lead-in and current bar automatically in Sheets. Changed columns are verified against the visible song sheet and Name box. Updates keep Chrome in the background and do not participate in audio timing. Run the [Sheets command](../../scripts/open-chart.md) on the Mac to follow Hardware mode through the EliteDesk event stream without opening the desk page.
-
-The [Chrome Sheets follower](sheets-extension/README.md) can continuously follow position events directly from the practice tab. It remains a separate extension installation.
+Open [Rhythm Runway](../runway/README.md) at `/runway/` on the Hardware Desk to follow the chart during performance.
 
 ## Practice on a phone
 
@@ -116,7 +114,7 @@ Publish `dist/` on an HTTPS static host and open `/ui/practice/`. Plain HTTP on 
 
 Load the page once and wait for the cached-files message before trying offline access. The cache contains app files and song programs. It does not preserve microphone takes or output recordings. Download a completed take before leaving the page.
 
-Desktop offline reload and local audio have been checked. Physical-phone installation and browser behavior remain unverified. The desktop Sheets helper is optional and does not affect mobile practice.
+Desktop offline reload and local audio have been checked. Physical-phone installation and browser behavior remain unverified.
 
 ## Develop the UI
 
@@ -134,11 +132,11 @@ npm run check:layout
 
 ## Try live microphone effects during practice
 
-Build this checkout with `npm run build` and serve its `dist/` directory on localhost or HTTPS. Use the existing Performance Desk. Sheets, a relay, and the CDP helper are not required for audio. Choose the actual microphone/output setup in your browser or operating system before testing.
+Build this checkout with `npm run build` and serve its `dist/` directory on localhost or HTTPS. Use the existing Performance Desk. Choose the actual microphone/output setup in your browser or operating system before testing.
 
 1. While stopped, open a voice’s **FX** footer. Adjust its ordered stages, then use **Save voice**. Applied values come from native readback. New settings do not change a previously captured take’s effects. Initial Slapback values are delay 100 ms, feedback 0, and wet amount 0.25.
 2. Choose the practice range and count-in, then press **Start**. Grant microphone access. Wait for the native-confirmed live voice status and applied revision.
-3. Live monitoring starts closed. After Start, open **Audio & Sheets** and use **Live monitoring** to confirm the actual physical relationship of your input/output devices. Different physical devices or the same USB audio interface permit monitoring. Same non-USB hardware or an unconfirmed setup leaves it off. Do not claim a different-device or USB setup unless you know it is true.
+3. Live monitoring starts closed. After Start, open **Desk settings** and use **Live monitoring** to confirm the actual physical relationship of your input/output devices. Different physical devices or the same USB audio interface permit monitoring. Same non-USB hardware or an unconfirmed setup leaves it off. Do not claim a different-device or USB setup unless you know it is true.
 4. Speak or clap. On an eligible output, expect centered live voice and one repeat about 100 ms later. The song click stays separate from the effect. Changing effect values during a run is unavailable in this capability.
 5. Press **Stop** or Escape. Live audio and delay history stop immediately, and microphone access releases. Wait for MP3 export, then use **Download take**. The download includes processed live voice even if monitoring stayed off. The mandatory lead-in stays outside the demo download.
 6. To test a second setting, change values while stopped, Start again, and confirm the physical setup again after microphone acquisition. A replaced/lost microphone invalidates prior monitoring confirmation.

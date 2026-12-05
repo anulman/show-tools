@@ -55,7 +55,7 @@ Set the session and peripheral `connectAddress` to the reachable local address. 
 
 After an authorized configuration change, verify that the service is enabled and fetch authenticated status with the installed CLI. To prove boot behavior, boot the machine with Tailscale unavailable and check the current boot's user unit journal. From the laptop or phone, open the configured HTTPS origin on the LAN and confirm the desk reports audio off. Check the physical buttons with audio off before enabling audio for practice.
 
-`scripts/session-cli.ts` is a standalone bundle entry for a deployment package. It accepts the session subcommands directly, such as `start --profile FILE`. `scripts/show-tools.ts` imports the session command implementation on demand. Existing chart and Sheets commands remain separate.
+`scripts/session-cli.ts` is a standalone bundle entry for a deployment package. It accepts the session subcommands directly, such as `start --profile FILE`. `scripts/show-tools.ts` imports the session command implementation on demand. The chart compiler is a separate CLI command.
 
 The release also includes `bin/show-tools-peripheral`, which accepts the existing peripheral subcommands directly. Its private configuration names the installed `native/peripheral/peripheral-host` executable, gateway origin, token file, optional certificate, confirmed output channel, and binding revision. Run `bin/show-tools-peripheral connect --config FILE` after enabling native audio and leaving transport stopped. The bridge starts no audio and needs a new connection after the engine attempt changes. See the [peripheral guide](../../lib/peripherals/README.md#persistent-mac-device-host) for the configuration schema.
 

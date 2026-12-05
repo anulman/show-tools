@@ -30,17 +30,12 @@ function checkAudioDependencies(path: string, visited = new Set<string>()): void
   for (const dependency of metadata.imports) if (!dependency.external) checkAudioDependencies(dependency.path, visited);
 }
 for (const path of Object.keys(result.metafile.outputs)) if (path.endsWith('/practice-worklet.js')) checkAudioDependencies(path);
-await build({ absWorkingDir: root,
-  entryPoints: ['ui/practice/sheets-extension/background.ts', 'ui/practice/sheets-extension/follow.ts', 'ui/practice/sheets-extension/practice-bridge.ts'],
-  outdir: resolve(output, 'ui/practice/sheets-extension'), outbase: 'ui/practice/sheets-extension',
-  bundle: true, format: 'iife', target: 'es2022', sourcemap: true,
-});
 async function copyAssets(directory: string): Promise<void> {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (['tests', 'evidence', 'studies', 'wasm'].includes(entry.name)) continue;
     const path = resolve(directory, entry.name);
     if (entry.isDirectory()) await copyAssets(path);
-    else if (/\.(html|css|svg|webmanifest|md)$/.test(path) || path.includes('/licenses/') || path.endsWith('sheets-extension/manifest.json')) {
+    else if (/\.(html|css|svg|webmanifest|md)$/.test(path) || path.includes('/licenses/')) {
       const destination = resolve(output, relative(root, path));
       await mkdir(resolve(destination, '..'), { recursive: true });
       await cp(path, destination);
@@ -117,4 +112,4 @@ await writeFile(resolve(output, 'build-meta.json'), JSON.stringify(result.metafi
 const finalSource = await sourceInfo(root);
 if (source.revision !== finalSource.revision || source.tree !== finalSource.tree || source.dirty !== finalSource.dirty) throw new Error('Source identity changed during the UI build. Rebuild before publishing.');
 await writeFile(resolve(output, 'build-info.json'), JSON.stringify({ version: 1, source }, null, 2));
-process.stdout.write('Built the Performance Desk and deterministic Sheets extension in dist/ui/practice/.\n');
+process.stdout.write('Built the Performance Desk and Rhythm Runway in dist/.\n');

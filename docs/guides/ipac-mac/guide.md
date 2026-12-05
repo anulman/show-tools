@@ -199,4 +199,4 @@ Test date / layout / shifted keys / failures: _______________________
 
 ## Source and next-step notes
 
-Manufacturer links sit beside the steps they support. The editable guide, source manifest, and render/QA commands are in docs/guides/ipac-mac/. For guarded LED diagnostics, see lib/peripherals/README.md. For confirmed hardware and future musical bindings, see docs/hardware-inventory.md. No Windows utility, firmware update, Sheets helper, or Chrome CDP session is needed for this bench keyboard proof.
+Manufacturer links sit beside the steps they support. The editable guide, source manifest, and render/QA commands are in docs/guides/ipac-mac/. For guarded LED diagnostics, see lib/peripherals/README.md. For confirmed hardware and future musical bindings, see docs/hardware-inventory.md. No Windows utility, firmware update, or Chrome CDP session is needed for this bench keyboard proof.

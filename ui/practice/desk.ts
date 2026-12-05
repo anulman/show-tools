@@ -31,7 +31,6 @@ import { CONTROL_IDS } from '../../lib/performance/model.js';
 import type { ChannelId, Chart, PracticeState, PracticeEvent, SongScript, VoiceEffectConfiguration } from '../../lib/performance/model.js';
 import { SONGS, loadSong } from '../../songs/index.js';
 import { parseControlCue } from '../../lib/performance/chart-controls.js';
-import { createChartFollower } from './open-chart.js';
 import { createSampleDownloads } from './sample-downloads.js';
 import { recordingToMp3 } from './recording-export.js';
 import { enableTakeArchive } from './take-archive.js';
@@ -89,7 +88,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     'musical-input-select': requiredElement('#musical-input-select', HTMLSelectElement),
     'practice-desk': requiredElement('#practice-desk', HTMLElement),
     'song-select': requiredElement('#song-select', HTMLSelectElement),
-    'sheet-status': requiredElement('#sheet-status', HTMLSpanElement),
     'error': requiredElement('#error', HTMLDivElement),
     'phase-label': requiredElement('#phase-label', HTMLSpanElement),
     'range-label': requiredElement('#range-label', HTMLSpanElement),
@@ -223,7 +221,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   const sampleDownloads = createSampleDownloads(requiredElement('#recording-controls', HTMLElement), () => ({ song: song?.compiled, state, source: mountSignal.aborted ? undefined : audio }), () => render(state));
   let recorder: MediaRecorder | undefined;
   let recordingURL: string | undefined;
-  let chartFollower: ReturnType<typeof createChartFollower> | undefined;
   const voiceCatalog = installVoiceCatalog(requiredElement('#voice-library-root', HTMLElement), {
     drafts: voiceEffects,
     signal: mountSignal,
@@ -649,7 +646,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     preparationAbort?.abort(new Error('Audio preparation canceled'));
     phoneMotionAbort?.abort();
     transportGeneration++;
-    chartFollower?.stop();
     finishOutputRecording();
     releasePresses();
     const instance = audio;
@@ -693,11 +689,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     }
     if (event.type === 'control' && event.applied && event.control?.id === 'mushroom') {
       preparationAbort?.abort(new Error('Audio preparation canceled'));
-      phoneMotionAbort?.abort(); transportGeneration++; chartFollower?.stop();
+      phoneMotionAbort?.abort(); transportGeneration++;
       finishOutputRecording(); releasePresses();
       if (audio && !remote) void audio.disableMicrophone().catch(showError);
     }
-    postPerformanceEvent(event);
   }
 
   function makePads() {
@@ -1587,24 +1582,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     }
   }, { signal: mountSignal });
 
-  function postPerformanceEvent(event: PracticeEvent): void {
-    if (remote) return;
-    if (event.state.preflightStage) { chartFollower?.stop(); return; }
-    window.postMessage({ kind: 'show-tools-performance', event }, location.origin);
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return;
-    if (event.state.phase !== 'playing' && event.state.phase !== 'count-in') { chartFollower?.stop(); return; }
-    chartFollower ??= createChartFollower({ onStatus: status => { elements['sheet-status'].textContent = status; } });
-    chartFollower.receive(event);
-  }
-
-  window.addEventListener('message', event => {
-    const message: unknown = event.data;
-    if (event.source !== window || event.origin !== location.origin || typeof message !== 'object' || message === null
-      || !('kind' in message) || message.kind !== 'show-tools-state-request' || !audio) return;
-    const current = audio.snapshot();
-    postPerformanceEvent({ v: 1, runId: current.runId, seq: current.seq, type: 'state', state: current });
-  }, { signal: mountSignal });
-
   window.addEventListener('blur', retirePageInputs, { signal: mountSignal });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
@@ -1645,7 +1622,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     mountSignal.throwIfAborted();
     if (voiceCatalog.busy) throw new Error('Wait for the voice library save before switching songs.');
     if (outputCapture !== 'idle') throw new Error('Finish the output recording before switching songs.');
-    chartFollower?.stop();
     phoneMotionAbort?.abort();
     tunerPanel?.dispose(); tunerPanel = undefined; tunerSession = undefined; tunerPort = undefined;
     if (tunerDialog.open) tunerDialog.close();
@@ -1908,7 +1884,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       retireRoute();
       if (!remote && recorder?.state === 'recording') recorder.stop();
       clearTimeout(auditionTimer);
-      chartFollower?.stop();
       chartPanel.dispose();
       voiceCatalog.dispose();
       if (recordingURL) URL.revokeObjectURL(recordingURL);
@@ -1984,7 +1959,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             transportGeneration++;
             starting = false;
             releasePresses();
-            chartFollower?.stop();
             renderHardwareUnavailable();
             return;
           }

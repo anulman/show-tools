@@ -72,7 +72,7 @@ Assign one owner to a shared contract change before editing it. The likely overl
 
 For native hosting, follow the [EliteDesk inventory procedure](operations/elitedesk-inventory.md) and [practice quickstart](practice-quickstart.md). Hardware - EliteDesk owns the existing native ALSA host and peripheral adapters. Performance Engine owns shared musical and clock contracts. The persistent gateway serves the desk while audio stays on the native host. Native fixtures establish PCM and lifecycle behavior; installed device readiness and physical behavior require target evidence. Follow the [handoff guide](implementation/lean-handoff.md) to keep source evidence separate from host capability and readiness.
 
-Treat the Sheets helper and its Chrome profile as shared state too. Use one owner for a live chart-follow test so different practice sessions do not compete to select columns. For the hardware path, verify that the Mac command follows an authenticated server event stream with no desk tab, then open the desk and check that hardware events cause no requests to the browser’s loopback address.
+Verify Rhythm Runway against the authenticated Hardware Desk stream. Check that it accepts the current chart version and follows transport with the Desk tab closed. If you use the local Runway clock tool, coordinate access to its Chrome CDP profile.
 
 ## Build a browser checkout
 
@@ -99,7 +99,7 @@ After a reviewed merge, `./show-tools ui live --publish origin/main` builds that
 
 For browser-only changes, run `npm run build:ui` after the first full build. Run `./show-tools ui preview` after rebuilding, then reopen its printed stable URL. Existing pages keep their pinned release. That command needs the generated `ui/practice/wasm/manual-clock.wasm` to exist and replaces `dist/`; it does not rebuild C++.
 
-For mobile checks, serve `dist/` over HTTPS. Microphone access requires a secure context. A phone's `127.0.0.1` refers to the phone, not the development computer. Static hosting is enough for practice audio. Desktop Sheets following is optional and local to its helper computer.
+For mobile checks, serve `dist/` over HTTPS. Microphone access requires a secure context. A phone's `127.0.0.1` refers to the phone, not the development computer. Static hosting is enough for practice audio.
 
 ## Start the filter and patch workstream
 
@@ -186,7 +186,7 @@ For audio changes, inspect rendered PCM and exercise the browser path that users
 
 Record each check's inputs, verdict, evidence path, and limitations using the [handoff guide](implementation/lean-handoff.md). Historical migration results below describe those runs, not the current checkout's acceptance. After the complete performance migration, the default suite passed 169 tests with two optional follower skips. The follower-enabled suite passed all 171 tests. Both WASM builds, typecheck, browser build, and layout checks passed. The native CMake target passed all three component tests. AddressSanitizer, undefined-behavior, and float-cast-overflow checks also passed. Separate worklet tests verified click PCM frame by frame, reset and mute tails, analyzer isolation, and bounded telemetry.
 
-Chrome verified the production adapter with synthetic microphone input. Four native lead-in clicks remained audible with song click off. Capture retained exactly two bars as 88,200 frames at 44,100 Hz, autoplay began on bar 3, MP3 export decoded into two audible channels, and Stop left zero active voices. Physical microphone quality, phone behavior, the complete installed extension path, and EliteDesk device behavior remain separate verification tasks.
+Chrome verified the production adapter with synthetic microphone input. Four native lead-in clicks remained audible with song click off. Capture retained exactly two bars as 88,200 frames at 44,100 Hz, autoplay began on bar 3, MP3 export decoded into two audible channels, and Stop left zero active voices. Physical microphone quality, phone behavior, and EliteDesk device behavior remain separate verification tasks.
 
 ## Verify performance contracts
 
@@ -321,7 +321,7 @@ A session gateway serving this build handles `/` and numbered routes such as `/0
 
 Pass `--desk-preview` to the [Linux release builder](implementation/elitedesk-install.md) to include the TanStack Desk in a staged release. The Desk adds no production Node service. The existing gateway serves the static shell and authenticated APIs.
 
-For Live QA, compare the TanStack Desk with the previous release using a fixture profile. Refresh a numbered path, try an unavailable song, and open a different chart in a second tab during a run. Use **Select on Desk** when you intend to change the shared song. Verify that the next installed chart loads without changing the song. Check recording and sample download in Standby, hardware and browser controls, Tuner, chart publishing, Sheets following, and a Browser-mode reload offline.
+For Live QA, compare the TanStack Desk with the previous release using a fixture profile. Refresh a numbered path, try an unavailable song, and open a different chart in a second tab during a run. Use **Select on Desk** when you intend to change the shared song. Verify that the next installed chart loads without changing the song. Check recording and sample download in Standby, hardware and browser controls, Tuner, chart publishing, Rhythm Runway, and a Browser-mode reload offline.
 
 ### Publish a chart without a code release
 

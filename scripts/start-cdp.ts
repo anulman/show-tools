@@ -2,10 +2,21 @@ import { spawn } from 'node:child_process';
 import { basename, join, resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { chartSettings } from './chart-settings.js';
+import { tmpdir } from 'node:os';
+import { Schema } from 'effect';
+
+const decodeCDPSettings = Schema.decodeUnknownSync(Schema.Struct({
+  chromiumApp: Schema.optionalKey(Schema.String.check(Schema.isPattern(/\S/))),
+  cdpPort: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(65535)),
+  profile: Schema.String.check(Schema.isPattern(/\S/)),
+}));
 
 export function chromiumCommand(env: NodeJS.ProcessEnv = process.env) {
-  const settings = chartSettings(env);
+  const settings = decodeCDPSettings({
+    ...(env.SHOW_TOOLS_CHROMIUM_APP ? { chromiumApp: env.SHOW_TOOLS_CHROMIUM_APP } : {}),
+    cdpPort: Number(env.SHOW_TOOLS_CDP_PORT ?? '9222'),
+    profile: env.SHOW_TOOLS_CDP_PROFILE ?? join(tmpdir(), 'show-tools-sheets-cdp'),
+  });
   if (!settings.chromiumApp) throw new Error('No Chromium browser found. Set SHOW_TOOLS_CHROMIUM_APP in .envrc, then run direnv allow.');
   const app = settings.chromiumApp.replace(/\/+$/, '');
   const executable = app.endsWith('.app') ? join(app, 'Contents', 'MacOS', basename(app, '.app')) : app;

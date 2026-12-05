@@ -10,9 +10,7 @@ import { PersistentDesk } from '../controller.js';
 import { installedPackage, sessionProfile, until } from './session-fixture.js';
 import { PF as LIGHT } from '../../performance/light-abi.js';
 import { decodeDeskPublication } from '../session-schema.js';
-import { followDeskCharts } from '../../../scripts/desk-chart-follower.js';
 import { ROTATION_LIVE_PROFILE, type VoiceEffectConfiguration } from '../../performance/model.js';
-import { rangeForBar } from '../../performance/chart.js';
 
 test('hardware applies full wet to an existing backup stack and keeps it fixed on edit', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'vox-'));
@@ -54,9 +52,7 @@ test('gateway commands reach the native engine and attachment does not stop it',
   const directory = await mkdtemp(join(tmpdir(), 'remote-vertical-'));
   const controller = new PersistentDesk(sessionProfile(directory), installedPackage().installed);
   let server: ReturnType<typeof createGateway> | undefined;
-  const followerAbort = new AbortController();
   const observerAbort = new AbortController();
-  let follower: Promise<void> | undefined;
   try {
     assert.equal(controller.snapshot().audio.kind, 'off');
     assert.equal(controller.setAudio('on').outcome, 'accepted');
@@ -141,32 +137,6 @@ test('gateway commands reach the native engine and attachment does not stop it',
       }
     })();
     void nativeEvents.catch(() => {});
-    const selected: string[] = [];
-    const openingBar = rangeForBar(song.chart, 1);
-    let followerReady = false;
-    let followerError: unknown;
-    follower = followDeskCharts({ origin: 'https://desk.test', token: token.toString(), cdp: 'fixture', signal: followerAbort.signal,
-      log: line => { if (line.startsWith('Desk      following')) followerReady = true; },
-      request: (url, init) => {
-        const headers = new Headers(init?.headers);
-        headers.set('Origin', origin);
-        return fetch(new URL(new URL(String(url)).pathname, base), { ...init, headers });
-      },
-      select: async (_cdp, input) => {
-        assert.ok(typeof input === 'object' && input !== null && 'spreadsheetId' in input && 'sheetId' in input
-          && 'range' in input && typeof input.range === 'string');
-        assert.equal(input.spreadsheetId, song.chart.spreadsheetId);
-        assert.equal(input.sheetId, song.chart.sheetId);
-        selected.push(input.range);
-        return { ok: true, selectedRange: input.range, url: 'https://docs.google.com/' };
-      },
-    }).catch(error => { followerError = error; });
-    await until(() => {
-      if (followerError) throw followerError;
-      return followerReady ? true : undefined;
-    });
-    await until(() => selected.length > 0 ? true : undefined, 'Idle Desk did not select the current song');
-    assert.deepEqual([...selected], [openingBar]);
     const bindingGeneration = audio.performance.state.inputRouting?.bindingGeneration;
     assert.ok(bindingGeneration);
     assert.equal((await command(5, 'inputAttach', { intentId: 'vertical-board', kind: 'physical', bindingGeneration, releasedMask: 1, heldMask: 0 })).outcome, 'applied');
@@ -181,16 +151,11 @@ test('gateway commands reach the native engine and attachment does not stop it',
     assert.deepEqual(events.inputs, ['blue/press/1', 'blue/release/0', 'knob/rotate/-8']);
     const again = await (await fetch(`${base}/api/session`, { headers })).json();
     assert.equal(again.view.audio.performance.state.runId, started.state.runId);
-    const leadIn = rangeForBar(song.chart, null, 'count-in');
-    await until(() => selected.length >= 3 ? true : undefined, 'Direct Mac subscriber did not return to the first song bar');
-    assert.deepEqual(selected.slice(0, 3), [openingBar, leadIn, openingBar]);
     const stopped = await command(10, 'stop', {});
     assert.equal(stopped.outcome, 'applied');
     await reader.cancel();
   } finally {
     observerAbort.abort();
-    followerAbort.abort();
-    await follower;
     await controller.close();
     server?.close();
     await rm(directory, { recursive: true, force: true });

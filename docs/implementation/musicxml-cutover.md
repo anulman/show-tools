@@ -14,7 +14,7 @@ The `show-tools:performance` field carries the versioned application instruction
 
 The optional `show-tools:source` and `show-tools:mapping` fields retain the original parsed import data for audit and migration. Consumers do not reconstruct the song from those archives. Removing both archives must leave the compiled song and chart report unchanged.
 
-Source references identify cells for diagnostics and Sheets following. The music and performance instructions remain in the MusicXML document.
+Source references identify cells for diagnostics. The music and performance instructions remain in the MusicXML document.
 
 ## Verify the migration
 
