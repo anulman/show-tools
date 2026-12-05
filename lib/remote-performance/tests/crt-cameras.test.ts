@@ -8,6 +8,7 @@ import { NodeWS } from '@effect/platform-node/NodeSocket';
 import { Schema } from 'effect';
 import { CrtCameraProfileSchema, decodeCrtCameraSnapshot } from '../crt-camera-schema.js';
 import { CrtCameras } from '../crt-cameras.js';
+import { BirdDogMotion, type BirdDogPosition } from '../birddog-motion.js';
 import { CrtCameraPreviews, MAX_CAMERA_SDP_BYTES } from '../crt-camera-previews.js';
 import { createGateway } from '../gateway.js';
 import { decodeDeskBootstrap } from '../session-schema.js';
@@ -571,6 +572,84 @@ test('the Desk and external controllers share Program, including noncamera cues'
   obs.setExternalProgram(wide);
   assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: 'wide' });
   assert.deepEqual(obs.programWrites, [close.sceneUuid]);
+});
+
+test('BirdDog framing stays off air and Take is gated on a settled camera', { timeout: 10000 }, async t => {
+  const { obs, url } = await fakeObs(t, { mode: 'program-scenes' });
+  const [wide, birdDogScene, , unknown] = obs.scenes;
+  const trim = { minimum: -100, maximum: 100, step: 10 };
+  const profile = readProfile({
+    ...programSettings, url,
+    preview: { baseUrl: 'http://127.0.0.1:8889', credentials: { username: 'fixture', passwordFile: '/private/whep-secret' } },
+    cameras: [programSettings.cameras[0], { ...programSettings.cameras[1], previewPath: 'birddog' }, programSettings.cameras[2]],
+    birdDog: {
+      protocol: 'visca-ptzoptics-tcp', cameraId: 'close', host: '192.168.0.5', offAirSceneUuids: [wide.sceneUuid],
+      presets: [{ id: 'wide', label: 'Wide', slot: 0 }, { id: 'keys', label: 'Keys', slot: 1 }],
+      trim: { pan: trim, tilt: trim, zoom: { minimum: 0, maximum: 100, step: 10 } },
+    },
+  });
+  assert(profile.birdDog);
+  let position = { pan: 0, tilt: 0, zoom: 0 };
+  const presets = new Map<number, BirdDogPosition>([[0, position]]);
+  const mutations: string[] = [];
+  let indicateRecall = () => {};
+  const entered = new Promise<void>(resolve => { indicateRecall = resolve; });
+  let finishRecall = () => {};
+  const release = new Promise<void>(resolve => { finishRecall = resolve; });
+  const motion = new BirdDogMotion({
+    ...profile.birdDog,
+    port: {
+      readPosition: async () => position,
+      moveAbsolute: async next => { position = next; mutations.push('nudge'); },
+      save: async slot => { presets.set(slot, position); mutations.push('save ' + slot); },
+      recall: async slot => {
+        const saved = presets.get(slot);
+        assert(saved);
+        position = saved;
+        mutations.push('recall ' + slot);
+        if (slot === 1) { indicateRecall(); await release; }
+      },
+    },
+  });
+  const api = await desk(t, new CrtCameras(profile, password, new CrtCameraPreviews(profile, password), motion));
+  const ptz = (action: object, auth = headers, cameraId = 'close') => api.send(cameraPath + '/ptz',
+    { method: 'POST', headers: auth, body: JSON.stringify({ cameraId, action }) });
+  const nudge = { kind: 'nudge', pan: 1, tilt: 0, zoom: 0 };
+  const initial = await api.read();
+  assert.equal(initial.kind, 'ready');
+  assert.deepEqual(initial.cameras[1].ptz, {
+    presets: [{ id: 'wide', label: 'Wide' }, { id: 'keys', label: 'Keys' }], offAir: true,
+  });
+  assert.equal((await ptz(nudge, { ...headers, authorization: 'Bearer wrong' })).status, 401);
+  assert.equal((await ptz(nudge, { ...headers, origin: 'http://example.com' })).status, 403);
+  assert.equal((await ptz({ ...nudge, pan: 2 })).status, 400);
+  assert.equal((await ptz({ ...nudge, zoom: 1 })).status, 400);
+  assert.equal((await ptz(nudge, headers, 'wide')).status, 404);
+  assert.equal((await ptz({ kind: 'save', preset: 'unknown' })).status, 409);
+  obs.setExternalProgram(unknown);
+  assert.equal((await ptz(nudge)).status, 409);
+  obs.setExternalProgram(birdDogScene);
+  assert.equal((await ptz(nudge)).status, 409);
+  assert.deepEqual(mutations, []);
+
+  obs.setExternalProgram(wide);
+  assert.equal((await ptz(nudge)).status, 204);
+  assert.equal((await ptz({ kind: 'save', preset: 'keys' })).status, 204);
+  assert.equal((await ptz({ kind: 'recall', preset: 'wide' })).status, 204);
+  assert.equal(position.pan, 0);
+  const recall = ptz({ kind: 'recall', preset: 'keys' });
+  try {
+    await Promise.race([entered, recall.then(response => { assert.fail('Recall ended before the camera acknowledged it: ' + response.status); })]);
+    assert.equal((await api.select('close')).status, 409);
+    assert.equal((await ptz(nudge)).status, 409);
+    assert.equal(obs.program, wide);
+    assert.deepEqual(obs.programWrites, []);
+  } finally { finishRecall(); }
+  assert.equal((await recall).status, 204);
+  assert.equal(position.pan, 10);
+  assert.equal((await api.select('close')).status, 200);
+  assert.equal(obs.program, birdDogScene);
+  assert.deepEqual(mutations, ['nudge', 'save 1', 'recall 0', 'recall 1']);
 });
 
 test('refuses Program cuts outside the active collection or with ambiguous main canvas scene identities', async t => {
