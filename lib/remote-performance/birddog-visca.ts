@@ -1,6 +1,7 @@
-import { createSocket, type RemoteInfo } from 'node:dgram';
-import { isIPv4 } from 'node:net';
+import { createSocket, type RemoteInfo, type Socket as DatagramSocket } from 'node:dgram';
+import { createConnection, isIPv4 } from 'node:net';
 import type { BirdDogPort, BirdDogPosition } from './birddog-motion.js';
+import type { BirdDogProtocol } from './birddog-schema.js';
 
 // X-Series framed commands: https://birddog.tv/x1-series-visca-over-ip-commands/
 // X4/X4E command reference: https://birddog.tv/x4-series-visca-over-ip-commands/
@@ -12,6 +13,7 @@ const MAX_OPTICAL_ZOOM = 0x4000;
 const TRIM_SPEED = 1;
 const INQUIRY_TIMEOUT_MS = 750;
 const COMMAND_TIMEOUT_MS = 4000;
+const MAX_TCP_REPLY_BYTES = 128;
 
 type Request = {
   kind: 'inquiry';
@@ -49,24 +51,47 @@ function requestPacket(request: Request, sequence: number) {
 
 function replyPayload(packet: Buffer, sequence: number) {
   if (packet.length < HEADER_LENGTH + 3 || packet.readUInt16BE(0) !== 0x0111 ||
-    packet.readUInt16BE(2) !== packet.length - HEADER_LENGTH || packet.readUInt32BE(4) !== sequence ||
-    packet[HEADER_LENGTH] !== 0x90 || packet[packet.length - 1] !== 0xff) return;
+    packet.readUInt16BE(2) !== packet.length - HEADER_LENGTH || packet.readUInt32BE(4) !== sequence) return;
   return packet.subarray(HEADER_LENGTH);
 }
 
+function readReply(request: Request) {
+  let acknowledgedSocket = 0;
+  return (payload: Buffer) => {
+    if (payload.length < 3 || payload[0] !== 0x90 || payload[payload.length - 1] !== 0xff) return;
+    const status = payload[1];
+    if (payload.length === 4 && status >= 0x60 && status <= 0x62)
+      throw new Error(`BirdDog VISCA error 0x${payload[2].toString(16).padStart(2, '0')}`);
+    if (request.kind === 'inquiry') {
+      const data = payload.subarray(2, -1);
+      if (status === 0x50 && data.length === request.replyDataBytes && data.every(byte => byte <= 0xf)) return data;
+      return;
+    }
+    if (payload.length !== 3) return;
+    if (acknowledgedSocket === 0 && (status === 0x41 || status === 0x42)) acknowledgedSocket = status & 0xf;
+    if (acknowledgedSocket > 0 && status === 0x50 + acknowledgedSocket) return payload;
+  };
+}
+
 export class BirdDogVisca implements BirdDogPort {
-  private readonly socket = createSocket('udp4');
+  private readonly socket: DatagramSocket | undefined;
+  private readonly port: number;
   private readonly shutdown = new AbortController();
   private connection: Promise<void> | undefined;
   private sequence = 0;
   private busy = false;
 
-  constructor(private readonly host: string, private readonly port = 52381) {
-    if (!isIPv4(host) || !inRange(port, 1, 0xffff)) {
-      this.socket.close();
-      throw new Error('BirdDog VISCA requires a literal IPv4 address and UDP port');
+  constructor(private readonly host: string, { protocol = 'visca-x-series', port }: {
+    protocol?: BirdDogProtocol; port?: number;
+  } = {}) {
+    const framed = protocol === 'visca-x-series';
+    this.port = port ?? (framed ? 52381 : 5678);
+    if (!isIPv4(host) || !inRange(this.port, 1, 0xffff))
+      throw new Error('BirdDog VISCA requires a literal IPv4 address and a valid port');
+    if (framed) {
+      this.socket = createSocket('udp4');
+      this.socket.on('error', error => this.stop(error));
     }
-    this.socket.on('error', error => this.stop(error));
   }
 
   readPosition(signal: AbortSignal): Promise<BirdDogPosition> {
@@ -117,7 +142,7 @@ export class BirdDogVisca implements BirdDogPort {
   private stop(error: Error) {
     if (this.shutdown.signal.aborted) return;
     this.shutdown.abort(error);
-    this.socket.close();
+    this.socket?.close();
   }
 
   private preset(slot: number, operation: 0x01 | 0x02, signal: AbortSignal): Promise<void> {
@@ -141,7 +166,7 @@ export class BirdDogVisca implements BirdDogPort {
     }
   }
 
-  private connect() {
+  private connect(socket: DatagramSocket) {
     // Connect the datagram socket before sending so the kernel filters the peer
     // and a first command cannot sit in Node's bind queue after its deadline.
     return this.connection ??= new Promise<void>((resolve, reject) => {
@@ -150,7 +175,7 @@ export class BirdDogVisca implements BirdDogPort {
       signal.throwIfAborted();
       signal.addEventListener('abort', onAbort, { once: true });
       try {
-        this.socket.connect(this.port, this.host, () => {
+        socket.connect(this.port, this.host, () => {
           signal.removeEventListener('abort', onAbort);
           resolve();
         });
@@ -163,18 +188,20 @@ export class BirdDogVisca implements BirdDogPort {
 
   private async exchange(request: Request, signal: AbortSignal): Promise<Buffer> {
     signal.throwIfAborted();
+    const socket = this.socket;
+    const timeoutMs = request.kind === 'inquiry' ? INQUIRY_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
+    if (!socket) return this.exchangeTcp(request, signal, timeoutMs);
     const sequence = this.sequence;
     if (sequence > MAX_SEQUENCE) throw new Error('BirdDog VISCA sequence space exhausted');
-    const timeoutMs = request.kind === 'inquiry' ? INQUIRY_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
     const deadline = performance.now() + timeoutMs;
     const packet = requestPacket(request, sequence);
+    const read = readReply(request);
 
     return new Promise<Buffer>((resolve, reject) => {
-      let acknowledgedSocket = 0;
       const cleanup = () => {
         clearTimeout(timer);
         signal.removeEventListener('abort', onAbort);
-        this.socket.off('message', onMessage);
+        socket.off('message', onMessage);
       };
       const fail = (reason: unknown) => { cleanup(); reject(reason); };
       const complete = (data: Buffer) => { cleanup(); resolve(data); };
@@ -185,31 +212,74 @@ export class BirdDogVisca implements BirdDogPort {
         if (performance.now() >= deadline) return onTimeout();
         const payload = replyPayload(datagram, sequence);
         if (!payload) return;
-        const status = payload[1];
-        if (payload.length === 4 && status >= 0x60 && status <= 0x62)
-          return fail(new Error(`BirdDog VISCA error 0x${payload[2].toString(16).padStart(2, '0')}`));
-
-        if (request.kind === 'inquiry') {
-          const data = payload.subarray(2, -1);
-          if (status === 0x50 && data.length === request.replyDataBytes && data.every(byte => byte <= 0xf))
-            complete(data);
-          return;
+        try {
+          const result = read(payload);
+          if (result) complete(result);
+        } catch (error) {
+          fail(error);
         }
-        if (payload.length !== 3) return;
-        if (acknowledgedSocket === 0 && (status === 0x41 || status === 0x42)) acknowledgedSocket = status & 0xf;
-        if (acknowledgedSocket > 0 && status === 0x50 + acknowledgedSocket) complete(payload);
       };
       const timer = setTimeout(onTimeout, timeoutMs);
       signal.addEventListener('abort', onAbort, { once: true });
-      void this.connect().then(() => {
+      void this.connect(socket).then(() => {
         if (signal.aborted) return;
         if (performance.now() >= deadline) return onTimeout();
-        this.socket.on('message', onMessage);
+        socket.on('message', onMessage);
         // Consume the number before handing the datagram to the kernel. A send
         // error may leave the outcome uncertain, so the sequence is never replayed.
         this.sequence += 1;
-        this.socket.send(packet, error => { if (error) fail(error); });
+        socket.send(packet, error => { if (error) fail(error); });
       }).catch(fail);
+    });
+  }
+
+  private exchangeTcp(request: Request, signal: AbortSignal, timeoutMs: number): Promise<Buffer> {
+    const deadline = performance.now() + timeoutMs;
+    const read = readReply(request);
+    return new Promise((resolve, reject) => {
+      // An unframed reply carries no sequence number. Give each exchange its own connection.
+      const socket = createConnection({ host: this.host, port: this.port, family: 4 });
+      let settled = false;
+      let bytesReceived = 0;
+      let pending = Buffer.alloc(0);
+      const finish = () => {
+        if (settled) return false;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        socket.destroy();
+        return true;
+      };
+      const fail = (error: unknown) => { if (finish()) reject(error); };
+      const onAbort = () => fail(signal.reason);
+      const onTimeout = () => fail(new Error('BirdDog VISCA reply timed out'));
+      const timer = setTimeout(onTimeout, timeoutMs);
+      signal.addEventListener('abort', onAbort, { once: true });
+      socket.once('error', fail);
+      socket.once('close', () => fail(new Error('BirdDog VISCA connection closed before a reply')));
+      socket.once('connect', () => {
+        if (signal.aborted) return onAbort();
+        if (performance.now() >= deadline) return onTimeout();
+        if (socket.remoteAddress !== this.host || socket.remotePort !== this.port)
+          return fail(new Error('BirdDog VISCA connected to an unexpected peer'));
+        socket.write(Buffer.from(request.payload), error => { if (error) fail(error); });
+      });
+      socket.on('data', (chunk: Buffer) => {
+        if (settled) return;
+        if (performance.now() >= deadline) return onTimeout();
+        bytesReceived += chunk.length;
+        if (bytesReceived > MAX_TCP_REPLY_BYTES) return fail(new Error('BirdDog VISCA TCP reply is too large'));
+        pending = Buffer.concat([pending, chunk]);
+        let end: number;
+        while ((end = pending.indexOf(0xff)) >= 0) {
+          const payload = pending.subarray(0, end + 1);
+          pending = pending.subarray(end + 1);
+          try {
+            const result = read(payload);
+            if (result && finish()) { resolve(result); return; }
+          } catch (error) { fail(error); return; }
+        }
+      });
     });
   }
 }

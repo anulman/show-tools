@@ -27,7 +27,7 @@ const ipv4 = Schema.String.check(Schema.makeFilter(value => {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }));
 export const BirdDogProfile = Schema.Struct({
-  protocol: Schema.Literal('visca-x-series'),
+  protocol: Schema.Literals(['visca-x-series', 'visca-ptzoptics-tcp']),
   cameraId: id,
   offAirSceneUuids: Schema.Array(sceneUuid).check(Schema.isMinLength(1), Schema.isMaxLength(15),
     Schema.makeFilter(values => new Set(values.map(value => value.toLowerCase())).size === values.length)),
@@ -38,6 +38,7 @@ export const BirdDogProfile = Schema.Struct({
     new Set(values.map(value => value.slot)).size === values.length)),
   trim: Schema.Struct({ pan: panTilt, tilt: panTilt, zoom }),
 });
+export type BirdDogProtocol = typeof BirdDogProfile.Type.protocol;
 const step = Schema.Int.check(Schema.isBetween({ minimum: -1, maximum: 1 }));
 const nudge = Schema.Struct({ kind: Schema.Literal('nudge'), pan: step, tilt: step, zoom: step })
   .check(Schema.makeFilter(({ pan, tilt, zoom }) => zoom === 0 ? pan !== 0 || tilt !== 0 : pan === 0 && tilt === 0));

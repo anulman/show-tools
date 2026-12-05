@@ -66,7 +66,7 @@ export async function serveProfile(input: SessionProfile) {
   const controller = new PersistentDesk(profile, initial.installed, { catalog, bindings, charts, chartPreviews, initialChart: initial.chart });
   const previews = profile.crtCameras?.preview && previewPassword ? new CrtCameraPreviews(profile.crtCameras, previewPassword) : undefined;
   const ptz = profile.crtCameras?.birdDog;
-  const birdDog = ptz && previews && new BirdDogMotion({ ...ptz, port: new BirdDogVisca(ptz.host) });
+  const birdDog = ptz && previews && new BirdDogMotion({ ...ptz, port: new BirdDogVisca(ptz.host, { protocol: ptz.protocol }) });
   const crtCameras = profile.crtCameras && new CrtCameras(profile.crtCameras, obsPassword, previews, birdDog);
   const server = createGateway({ host: profile.host, port: profile.port, origin: profile.origin,
     token: Buffer.from(tokenFile.toString('utf8').trim()), staticRoot: root, tls, peripheralProfile: profile.peripheralProfile, crtCameras }, controller, {

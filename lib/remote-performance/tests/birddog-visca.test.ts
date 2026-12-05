@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createSocket, type RemoteInfo, type Socket } from 'node:dgram';
 import { once } from 'node:events';
+import { createServer, type Socket as TcpSocket } from 'node:net';
 import { test, type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { BirdDogVisca } from '../birddog-visca.js';
 
 const loopback = '127.0.0.1';
@@ -18,7 +20,7 @@ async function bindFixture(t: TestContext) {
 
 async function fixture(t: TestContext) {
   const camera = await bindFixture(t);
-  const port = new BirdDogVisca(loopback, camera.address().port);
+  const port = new BirdDogVisca(loopback, { port: camera.address().port });
   t.after(() => port.close());
   return { camera, port };
 }
@@ -141,4 +143,89 @@ test('abort retires the exchange and a later command still requires its own comp
   port.close();
   await closing;
   await assert.rejects(port.readPosition(t.signal), /connection closed/);
+});
+
+async function tcpFixture(t: TestContext) {
+  const sockets = new Set<TcpSocket>();
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.on('error', () => {});
+    socket.once('close', () => sockets.delete(socket));
+  });
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    return new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  server.listen(0, loopback);
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const port = new BirdDogVisca(loopback, { port: address.port, protocol: 'visca-ptzoptics-tcp' });
+  t.after(() => port.close());
+  const next = () => new Promise<{ socket: TcpSocket; payload: string }>(resolve => {
+    server.once('connection', socket => {
+      const chunks: Buffer[] = [];
+      const read = (chunk: Buffer) => {
+        chunks.push(chunk);
+        if (!chunk.includes(0xff)) return;
+        socket.off('data', read);
+        resolve({ socket, payload: Buffer.concat(chunks).toString('hex') });
+      };
+      socket.on('data', read);
+    });
+  });
+  return { port, next, sockets };
+}
+
+test('raw TCP position handles split and joined frames on a separate connection per inquiry', { timeout: 3000 }, async t => {
+  const { port, next } = await tcpFixture(t);
+  const panTiltRequest = next();
+  const reading = port.readPosition(t.signal);
+  const panTilt = await panTiltRequest;
+  assert.equal(panTilt.payload, '81090612ff');
+  const zoomRequest = next();
+  panTilt.socket.write(Buffer.from('905000000000ff90500f0e0d', 'hex'));
+  await delay(20);
+  panTilt.socket.write(Buffer.from('0d00020304ff', 'hex'));
+  const zoom = await zoomRequest;
+  assert.equal(zoom.payload, '81090447ff');
+  assert.notEqual(zoom.socket, panTilt.socket);
+  zoom.socket.write(Buffer.from('905000040d02ff', 'hex'));
+  assert.deepEqual(await reading, start);
+});
+
+test('raw TCP drops an ACK-only exchange and a new connection needs its own matching completion', { timeout: 7000 }, async t => {
+  const { port, next, sockets } = await tcpFixture(t);
+  const recallRequest = next();
+  const rejected = assert.rejects(port.recall(3, t.signal), /VISCA reply timed out/);
+  const recall = await recallRequest;
+  assert.equal(recall.payload, '8101043f0203ff');
+  const retired = once(recall.socket, 'close');
+  recall.socket.write(Buffer.from('9051ff9041ff9052ff', 'hex'));
+  await rejected;
+  await retired;
+  assert.equal(sockets.size, 0);
+
+  const saveRequest = next();
+  const saved = port.save(4, t.signal);
+  const save = await saveRequest;
+  assert.equal(save.payload, '8101043f0104ff');
+  assert.notEqual(save.socket, recall.socket);
+  save.socket.write(Buffer.from('9042ff9051ff9052', 'hex'));
+  assert.equal(await Promise.race([saved.then(() => false), delay(25, true)]), true);
+  save.socket.write(Buffer.from('ff', 'hex'));
+  await saved;
+});
+
+test('a raw TCP disconnect invalidates a mutation without replay', { timeout: 3000 }, async t => {
+  const { port, next, sockets } = await tcpFixture(t);
+  const command = next();
+  const unresolved = assert.rejects(port.moveAbsolute({ ...start, pan: 0 }, t.signal, start), /closed before a reply/);
+  const { socket, payload } = await command;
+  assert.equal(payload, '8101060201010000000000020304ff');
+  const retired = once(socket, 'close');
+  socket.end(Buffer.from('9041ff', 'hex'));
+  await unresolved;
+  await retired;
+  assert.equal(sockets.size, 0);
 });

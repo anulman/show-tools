@@ -533,7 +533,7 @@ test('BirdDog framing stays off air and Take is gated on a settled camera', { ti
     preview: { baseUrl: 'http://127.0.0.1:8889', credentials: { username: 'fixture', passwordFile: '/private/whep-secret' } },
     cameras: [programSettings.cameras[0], { ...programSettings.cameras[1], previewPath: 'birddog' }, programSettings.cameras[2]],
     birdDog: {
-      protocol: 'visca-x-series', cameraId: 'close', host: '192.168.0.5', offAirSceneUuids: [wide.sceneUuid],
+      protocol: 'visca-ptzoptics-tcp', cameraId: 'close', host: '192.168.0.5', offAirSceneUuids: [wide.sceneUuid],
       presets: [{ id: 'wide', label: 'Wide', slot: 0 }, { id: 'keys', label: 'Keys', slot: 1 }],
       trim: { pan: trim, tilt: trim, zoom: { minimum: 0, maximum: 100, step: 10 } },
     },
