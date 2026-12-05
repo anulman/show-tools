@@ -85,6 +85,34 @@ test('file audition keeps arithmetic mean and explicit gains, and uses the actua
     assert.equal(chorus.patch.type, 'chorus'); assert(chorus.release.frames > 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+test('a raw follow-up rejects a renamed audition mix and explicit layering records both effects', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audition-baseline-'));
+  try {
+    const input = join(dir, 'take.wav'), first = join(dir, 'first'), followup = join(dir, 'followup');
+    const bytes = pcm16Stereo(48000);
+    writeFileSync(input, bytes);
+    const execute = (source: string[], patch: string, out: string) => audition(parseArguments([
+      ...source, '--patch', patch, '--input-gain', '1', '--output-gain', '1', '--out', out,
+    ]));
+    execute(['--input', input], 'slapback', first);
+    const renamed = join(dir, 'could-be-a-take.wav');
+    writeFileSync(renamed, readFileSync(join(first, 'B.wav')));
+    assert.throws(() => execute(['--input', renamed], 'hall-reverb', followup),
+      error => error instanceof AuditionError && error.code === 'AUDITION_BASELINE_REQUIRED');
+    assert.throws(() => execute(['--input', input, '--input-sha256', '0'.repeat(64)], 'hall-reverb', followup),
+      error => error instanceof AuditionError && error.code === 'SOURCE_MISMATCH');
+    assert.throws(() => execute(['--from-processed', input], 'hall-reverb', followup),
+      error => error instanceof AuditionError && error.code === 'PROCESSED_SOURCE_REQUIRED');
+    assert(!existsSync(followup));
+    const raw = execute(['--input', input, '--input-sha256', hash(bytes)], 'hall-reverb', followup);
+    assert.deepEqual(raw.effectChain.map(stage => stage.patch), ['hall-reverb']);
+    assert.equal(raw.source.baseline, 'raw-take');
+    const layered = execute(['--from-processed', renamed], 'hall-reverb', join(dir, 'layered'));
+    assert.deepEqual(layered.effectChain.map(stage => stage.patch), ['slapback', 'hall-reverb']);
+    assert.equal(layered.source.baseline, 'processed-audition');
+    assert.equal(layered.originalSource.kind === 'raw-take' && layered.originalSource.sha256, hash(bytes));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 test('input and render failures identify the cause and next step and leave no published audition', () => {
   const dir = mkdtempSync(join(tmpdir(), 'audition-fail-'));
   try {
