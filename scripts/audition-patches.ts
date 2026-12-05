@@ -15,18 +15,38 @@ export class AuditionError extends Error {
 }
 function fail(code: string, cause: string, nextStep: string, status: 'blocked' | 'needs-chief' = 'blocked'): never { throw new AuditionError(code, cause, nextStep, status); }
 const patchNames = ['tribulations-guitar', 'drunk-girls-rock-phrase', 'drunk-girls-rock-hold', 'slapback', 'chorus', 'hall-reverb'] as const;
-const decodePatchName = Schema.decodeUnknownOption(Schema.Literals(patchNames));
+const patchSchema = Schema.Literals(patchNames);
+const decodePatchName = Schema.decodeUnknownOption(patchSchema);
+const digestSchema = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const decodeDigest = Schema.decodeUnknownOption(digestSchema);
+const linearGain = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 16 }));
+const rateSchema = Schema.Literals([44100, 48000]);
+const stageSchema = Schema.Struct({ patch: patchSchema, parameters: Schema.Literal('canonical-factory-defaults'),
+  inputGain: linearGain, outputGain: linearGain });
+const lineageSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  clip: Schema.Literals(['source', 'dry', 'processed']),
+  originalSource: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal('raw-take'), sha256: digestSchema }),
+    Schema.Struct({ kind: Schema.Literal('synthetic'), generator: Schema.Literal('harmonic-voice-v1'), rate: rateSchema }),
+  ]),
+  effectChain: Schema.Array(stageSchema).check(Schema.isMaxLength(16)),
+});
+const decodeLineage = Schema.decodeUnknownSync(lineageSchema);
+type Lineage = typeof lineageSchema.Type;
 type Patch = typeof patchNames[number];
 type Rate = 44100 | 48000;
-type Source = { kind: 'synthetic'; rate: Rate } | { kind: 'file'; path: string };
+type Source = { kind: 'synthetic'; rate: Rate }
+  | { kind: 'file'; path: string; baseline: 'raw-take' | 'processed-audition'; expectedSha256?: string };
 export interface AuditionOptions { source: Source; patch: Patch; inputGain: number; outputGain: number; out: string }
 const help = `Usage: node --import tsx scripts/audition-patches.ts
-  --source synthetic --rate 44100|48000 | --input INPUT.wav
+  --source synthetic --rate 44100|48000 | --input RAW_TAKE.wav | --from-processed B.wav
   --patch ${patchNames.join('|')}
-  --input-gain NUMBER --output-gain NUMBER --out NEW_DIRECTORY [--json]
+  --input-gain NUMBER --output-gain NUMBER --out NEW_DIRECTORY [--input-sha256 SHA256] [--json]
 
 Produces source.wav, A.wav (dry), B.wav (patch), C.wav (exact B duplicate), and manifest.json.
 Input WAV: mono/stereo PCM16 or float32, 44.1/48 kHz, nonempty, at most 30 seconds.
+Use --input for the raw take. Use --from-processed only to layer onto a previous audition.
 Gains are linear and required, within 0–16. No loudness matching, limiter, resampling, or playback.
 `;
 function gain(value: string | undefined, name: string): number {
@@ -37,7 +57,7 @@ function gain(value: string | undefined, name: string): number {
 }
 export function parseArguments(args: readonly string[]): AuditionOptions {
   const values = new Map<string, string>();
-  const allowed = new Set(['--source', '--input', '--rate', '--patch', '--input-gain', '--output-gain', '--out']);
+  const allowed = new Set(['--source', '--input', '--from-processed', '--input-sha256', '--rate', '--patch', '--input-gain', '--output-gain', '--out']);
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i], value = args[i + 1];
     if (!allowed.has(key) || values.has(key) || value === undefined || value.startsWith('--'))
@@ -48,13 +68,20 @@ export function parseArguments(args: readonly string[]): AuditionOptions {
   if (selected._tag === 'None')
     fail('UNKNOWN_PATCH', 'Choose an existing patch.', `Set --patch to one of ${patchNames.join(', ')}.`);
   let source: Source;
-  const input = values.get('--input');
-  if (input !== undefined && input.length > 0 && !values.has('--source') && !values.has('--rate')) source = { kind: 'file', path: resolve(input) };
-  else if (values.get('--source') === 'synthetic' && !values.has('--input')) {
+  const rawInput = values.get('--input'), processedInput = values.get('--from-processed');
+  const input = rawInput ?? processedInput;
+  if (input?.length && !(rawInput !== undefined && processedInput !== undefined) && !values.has('--source') && !values.has('--rate')) {
+    const expected = values.get('--input-sha256');
+    const digest = decodeDigest(expected);
+    if (expected !== undefined && digest._tag === 'None')
+      fail('INVALID_SOURCE_HASH', 'The input SHA-256 must contain 64 lowercase hexadecimal characters.', 'Use the SHA-256 of the selected WAV file.');
+    source = { kind: 'file', path: resolve(input), baseline: rawInput ? 'raw-take' : 'processed-audition',
+      ...(digest._tag === 'Some' ? { expectedSha256: digest.value } : {}) };
+  } else if (values.get('--source') === 'synthetic' && input === undefined && !values.has('--input-sha256')) {
     const rate = Number(values.get('--rate'));
     if (rate !== 44100 && rate !== 48000) fail('INVALID_RATE', 'Synthetic source needs an explicit supported rate.', 'Set --rate 44100 or --rate 48000.');
     source = { kind: 'synthetic', rate };
-  } else fail('INVALID_SOURCE', 'Choose exactly one source. File input retains its own rate.', 'Supply --source synthetic --rate 48000, or --input INPUT.wav without --rate.');
+  } else fail('INVALID_SOURCE', 'Choose exactly one source. File input retains its own rate.', 'Use --input for a raw take, --from-processed for intentional layering, or --source synthetic with --rate.');
   const out = values.get('--out');
   if (!out?.trim()) fail('MISSING_OUTPUT', 'No output directory was selected.', 'Supply --out with a new directory path.');
   return { source, patch: selected.value, inputGain: gain(values.get('--input-gain'), 'input-gain'), outputGain: gain(values.get('--output-gain'), 'output-gain'), out: resolve(out) };
@@ -99,6 +126,7 @@ export function decodeWave(bytes: Buffer) {
     || bytes.readUInt32LE(4) + 8 !== bytes.length) invalidWave('The input is not a complete standard RIFF WAV.');
   let format: { encoding: number; channels: 1 | 2; rate: Rate; bits: number; align: number } | undefined;
   let data: Buffer | undefined;
+  let lineage: Lineage | undefined;
   for (let offset = 12; offset < bytes.length;) {
     if (offset + 8 > bytes.length) invalidWave('Truncated WAV chunk header.');
     const kind = bytes.toString('latin1', offset, offset + 4), size = bytes.readUInt32LE(offset + 4), start = offset + 8;
@@ -115,6 +143,10 @@ export function decodeWave(bytes: Buffer) {
     } else if (kind === 'data') {
       if (data) invalidWave('Multiple WAV data chunks are not supported.');
       data = bytes.subarray(start, end);
+    } else if (kind === 'stfx') {
+      if (lineage !== undefined || size > 8192) invalidWave('Invalid audition metadata chunk.');
+      try { lineage = decodeLineage(JSON.parse(bytes.toString('utf8', start, end))); }
+      catch { invalidWave('Invalid audition metadata chunk.'); }
     }
     offset = next;
   }
@@ -127,16 +159,23 @@ export function decodeWave(bytes: Buffer) {
     if (!Number.isFinite(value) || Math.abs(value) > 1) invalidWave('Input contains nonfinite or out-of-range PCM. Samples must be within [-1, 1].');
     pcm.writeFloatLE(value, i * 4);
   }
-  return { pcm, rate: format.rate, channels: format.channels, frames, encoding: format.encoding === 1 ? 'pcm16' : 'float32' };
+  return { pcm, rate: format.rate, channels: format.channels, frames, encoding: format.encoding === 1 ? 'pcm16' : 'float32', lineage };
 }
-export function encodeWave(pcm: Buffer, rate: Rate, channels: 1 | 2): Buffer {
+export function encodeWave(pcm: Buffer, rate: Rate, channels: 1 | 2, lineage?: Lineage): Buffer {
   if (pcm.length % (channels * 4) !== 0) throw new Error('Renderer produced incomplete PCM frames.');
+  const metadata = lineage === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(lineage));
+  const chunk = metadata.length === 0 ? Buffer.alloc(0) : Buffer.alloc(8 + metadata.length + metadata.length % 2);
+  if (chunk.length) {
+    chunk.write('stfx');
+    chunk.writeUInt32LE(metadata.length, 4);
+    metadata.copy(chunk, 8);
+  }
   const header = Buffer.alloc(44);
-  header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVEfmt ', 8);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length + chunk.length, 4); header.write('WAVEfmt ', 8);
   header.writeUInt32LE(16, 16); header.writeUInt16LE(3, 20); header.writeUInt16LE(channels, 22);
   header.writeUInt32LE(rate, 24); header.writeUInt32LE(rate * channels * 4, 28); header.writeUInt16LE(channels * 4, 32);
   header.writeUInt16LE(32, 34); header.write('data', 36); header.writeUInt32LE(pcm.length, 40);
-  return Buffer.concat([header, pcm]);
+  return Buffer.concat([header, pcm, chunk]);
 }
 function sha(bytes: Buffer | string): string { return createHash('sha256').update(bytes).digest('hex'); }
 function run(command: string, args: readonly string[], phase: string): string {
@@ -164,12 +203,33 @@ export function audition(options: AuditionOptions) {
   if (endianness() !== 'LE') fail('UNSUPPORTED_HOST', 'The native PCM adapter requires a little-endian host.', 'The Chief must select a supported little-endian render host. No byte-order fallback was applied.', 'needs-chief');
   if (existsSync(options.out)) fail('OUTPUT_EXISTS', 'The output path already exists. Existing auditions are not overwritten.', 'Choose a new --out directory, or explicitly remove an obsolete audition before rerunning.');
   let decoded: ReturnType<typeof decodeWave> | undefined;
-  let sourceIdentity: { kind: 'synthetic'; generator: string } | { kind: 'file'; sha256: string };
+  let sourceIdentity: { kind: 'synthetic'; baseline: 'synthetic'; generator: string }
+    | { kind: 'file'; baseline: 'raw-take' | 'processed-audition'; sha256: string };
+  let originalSource: Lineage['originalSource'];
+  let sourceChain: Lineage['effectChain'] = [];
   if (options.source.kind === 'file') {
     const bytes = readRegularFile(options.source.path, 16 * 1024 * 1024, 'input');
+    const sha256 = sha(bytes);
+    if (options.source.expectedSha256 !== undefined && sha256 !== options.source.expectedSha256)
+      fail('SOURCE_MISMATCH', `Selected WAV has SHA-256 ${sha256}, expected ${options.source.expectedSha256}.`, 'Select the confirmed WAV file and keep its expected SHA-256.');
     decoded = decodeWave(bytes);
-    sourceIdentity = { kind: 'file', sha256: sha(bytes) };
-  } else sourceIdentity = { kind: 'synthetic', generator: 'harmonic-voice-v1' };
+    const baseline = options.source.baseline;
+    if (baseline === 'raw-take' && decoded.lineage)
+      fail('AUDITION_BASELINE_REQUIRED', 'The selected WAV comes from an audition pack.', 'Use the original take with --input. Use --from-processed only for intentional layering.');
+    if (baseline === 'processed-audition' && (decoded.lineage?.clip !== 'processed' || !decoded.lineage.effectChain.length))
+      fail('PROCESSED_SOURCE_REQUIRED', 'The selected WAV lacks a processed audition chain.', 'Select B.wav or C.wav from an audition that records the chain.');
+    sourceChain = decoded.lineage?.effectChain ?? [];
+    originalSource = decoded.lineage?.originalSource ?? { kind: 'raw-take', sha256 };
+    sourceIdentity = { kind: 'file', baseline, sha256 };
+  } else {
+    const generator = 'harmonic-voice-v1';
+    originalSource = { kind: 'synthetic', generator, rate: options.source.rate };
+    sourceIdentity = { kind: 'synthetic', baseline: 'synthetic', generator };
+  }
+  if (sourceChain.length >= 16)
+    fail('EFFECT_CHAIN_LIMIT', 'The selected audition already contains 16 effect stages.', 'Start a fresh audition from the raw take.');
+  const effectChain: Lineage['effectChain'] = [...sourceChain, { patch: options.patch, parameters: 'canonical-factory-defaults',
+    inputGain: options.inputGain, outputGain: options.outputGain }];
   const rate = options.source.kind === 'synthetic' ? options.source.rate : decoded?.rate;
   if (rate === undefined) throw new Error('File source must be decoded before rendering.');
   mkdirSync(dirname(options.out), { recursive: true });
@@ -214,9 +274,13 @@ export function audition(options: AuditionOptions) {
       { label: 'B', role: 'processed', pcm: b, stats: wetStats },
       { label: 'C', role: 'duplicate-of-B', pcm: b, stats: wetStats },
     ];
-    const wavSource = encodeWave(mono, rate, 1); writeFileSync(join(staging, 'source.wav'), wavSource);
+    const lineage = { version: 1, originalSource } as const;
+    const wavSource = encodeWave(mono, rate, 1, { ...lineage, clip: 'source', effectChain: sourceChain });
+    writeFileSync(join(staging, 'source.wav'), wavSource);
     const clips = rendered.map(clip => {
-      const file = `${clip.label}.wav`, bytes = encodeWave(clip.pcm, rate, 2);
+      const file = `${clip.label}.wav`;
+      const bytes = encodeWave(clip.pcm, rate, 2, clip.role === 'dry'
+        ? { ...lineage, clip: 'dry', effectChain: sourceChain } : { ...lineage, clip: 'processed', effectChain });
       writeFileSync(join(staging, file), bytes);
       return { label: clip.label, role: clip.role, file, frames, channels: 2, sha256: sha(bytes), pcmSha256: sha(clip.pcm), ...clip.stats };
     });
@@ -225,6 +289,7 @@ export function audition(options: AuditionOptions) {
         encoding: decoded?.encoding ?? 'synthetic-float32', frames: sourceFrames, downmix: 'arithmetic-channel-mean',
         monoFile: 'source.wav', monoSha256: sha(wavSource), ...sourceStats },
       patch: { type: options.patch, descriptor, parameters: 'canonical-factory-defaults' },
+      originalSource, effectChain,
       gains: { input: options.inputGain, output: options.outputGain, units: 'linear', normalization: 'none', limiter: 'none' },
       renderer: { sourceSha256: sourceHash.digest('hex'), toolSha256: sha(readFileSync(fileURLToPath(import.meta.url))), flags },
       release: { frames: frames - sourceFrames, mode: 'zero-source-through-shared-effect-tail-bound' },
@@ -257,7 +322,7 @@ if (process.argv[1] && existsSync(process.argv[1])
     else {
       const options = parseArguments(args), manifest = audition(options);
       process.stdout.write(json ? JSON.stringify({ schemaVersion: 1, status: 'ready', directory: options.out, manifest }) + '\n'
-        : `Audition ready: ${options.out}\nA: dry · B: ${options.patch} · C: exact B duplicate\n`);
+        : `Audition ready: ${options.out}\nSource: ${manifest.source.baseline}\nA: baseline · B: ${manifest.effectChain.map(stage => stage.patch).join(' → ')} · C: exact B duplicate\n`);
     }
   } catch (error) {
     const failure = auditionFailure(error);

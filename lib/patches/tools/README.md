@@ -8,9 +8,13 @@ node --import tsx scripts/audition-patches.ts \
   --input-gain 1 --output-gain 1 --out /tmp/guitar-audition
 ```
 
-For an explicitly selected file, replace `--source synthetic --rate 48000` with `--input INPUT.wav`. The file keeps its sample rate. Supported input is a nonempty standard RIFF WAV with one or two channels, PCM16 or float32 samples, and a rate of 44,100 or 48,000 Hz. Input is limited to 30 seconds and 16 MiB. The reader opens a nonblocking descriptor, requires a regular file, and bounds reads to its admitted size plus one byte. Growth, mutation, or replacement during the read rejects the input. Compressed audio, extended WAV encodings, and other rates fail with a conversion next step. No decoder, resampler, or substitute source runs automatically.
+Use `--input RAW_TAKE.wav` for a take from the operator. For a follow-up after a patch was rejected, keep the original take and pass its recorded SHA-256 with `--input-sha256`. Pinning the take also detects substitutions made outside this tool.
 
-The native adapter calls the existing shared C++ factories for `tribulations-guitar`, `slapback`, or `chorus`. All use their canonical factory defaults. It averages stereo source channels arithmetically, applies the declared input gain, processes the effect, then applies the declared output gain. Both gains are required linear values from zero through sixteen. The dry control receives the same gains. Rendering supplies zero source through the effect's full declared release bound.
+Use `--from-processed B.wav` only when the operator selects a previous audition as the baseline. The processed WAV carries its source and effect chain, so renaming it does not make it eligible as a raw take. An exported clip from another tool may lack this metadata. The command cannot infer the origin of an unmarked WAV.
+
+The selected file keeps its sample rate. Supported input is a nonempty standard RIFF WAV with one or two channels, PCM16 or float32 samples, and a rate of 44,100 or 48,000 Hz. Input is limited to 30 seconds and 16 MiB. The reader opens a nonblocking descriptor, requires a regular file, and bounds reads to its admitted size plus one byte. Growth, mutation, or replacement during the read rejects the input. Compressed audio, extended WAV encodings, and other rates fail with a conversion next step. No decoder, resampler, or substitute source runs automatically.
+
+The native adapter calls the shared C++ factory named by `--patch`. Each factory uses its canonical defaults. The adapter averages stereo source channels, including a selected processed baseline. It applies the input gain, processes the effect, then applies the output gain. Both gains are required linear values from zero through sixteen. The dry control receives the same gains. Rendering supplies zero source through the effect's full declared release bound.
 
 The command creates one fresh output directory containing:
 
@@ -18,7 +22,7 @@ The command creates one fresh output directory containing:
 - `A.wav`, the dry control with gains and a zero suffix matching the processed duration.
 - `B.wav`, the selected patch output.
 - `C.wav`, an exact byte duplicate of B.
-- `manifest.json`, the declared labels, gains, source and renderer hashes, frame counts, PCM hashes, sample peaks, and RMS values.
+- `manifest.json`, the input and original source, ordered effect chain with gains, renderer and PCM hashes, frame counts, sample peaks, and RMS values.
 - `provenance.json`, compiler, Node, platform, architecture, and the optional input filename.
 
 Output uses stereo float32 WAV. The source copy is mono float32. The labels reveal each clip's identity, so this is not a blinded comparison. No loudness matching, automatic gain, limiter, playback, microphone access, or external upload occurs. Peak and RMS describe digital samples, not perceived loudness or true peaks. Overloaded or nonfinite output blocks publication and asks for revised gains. Existing output directories and source files are never overwritten.
