@@ -85,6 +85,7 @@ class Program {
   int beats_per_bar() const noexcept { return beats_; }
   int bars() const noexcept { return bars_; }
   int end_bar() const noexcept { return end_; }
+  bool in_tail(int bar) const noexcept { return tail_bar_ > 0 && bar == tail_bar_; }
   double initial_bpm() const noexcept { return bpm_; }
   int error() const noexcept { return error_; }
   void clear_error() noexcept { error_ = PF_OK; }
@@ -146,6 +147,7 @@ class Program {
   };
   std::unique_ptr<KnobCue[]> knob_cues_;
   int knob_count_ = 0, tail_bar_ = 0;
+  bool tail_stops_backing_ = false;
   void apply_bar_actions(int bar) noexcept;
   void apply_knob_cue(KnobCue& cue) noexcept;
   void set_backing_voice(int voice, bool resume) noexcept;

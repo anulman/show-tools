@@ -277,15 +277,39 @@ void final_printed_one_shot_drains_into_the_song_capture() {
   until(engine, 4, 4); ok(engine, press(engine, 0)); render(engine, 4096, 0);
   require(state(engine)[PF_PHASE] == PF_ENDED && !pf_audio_needed(engine), "a short practice range ends at its boundary");
 
-  auto explicit_tail = song;
-  explicit_tail.insert(explicit_tail.end(), {PF_COMPILED_TAIL_MAGIC, 1, 5});
-  ok(engine, pf_configure_compiled(engine, explicit_tail.data(), explicit_tail.size()));
-  ok(engine, pf_start(engine, 120, 1, 1, 5, 0, 0));
-  until(engine, 1); render(engine, 32032);
-  pf_stop(engine);
-  ok(engine, pf_start(engine, 120, 0, 4, 5, 0, 0));
-  until(engine, 4, 4); ok(engine, press(engine, 0)); until(engine, 5);
-  require(render(engine, 32, 0).left.front() == 0, "explicit Tail stop-all still cuts a playing one-shot");
+  for (bool stop_backing : {true, false}) {
+    auto with_tail = song;
+    with_tail.insert(with_tail.end(), {PF_COMPILED_TAIL_MAGIC, double(stop_backing), 5});
+    ok(engine, pf_configure_compiled(engine, with_tail.data(), with_tail.size()));
+    ok(engine, pf_start(engine, 120, 1, 1, 5, 0, 0));
+    until(engine, 1); render(engine, 32032);
+    pf_stop(engine);
+    ok(engine, pf_set_click(engine, 1));
+    ok(engine, pf_set_click_gain(engine, 1));
+    ok(engine, pf_start(engine, 120, 1, 4, 5, 1, 0));
+    until(engine, 4, 4);
+    ok(engine, press(engine, 0));
+    std::array<float, 32> song_click{};
+    ok(engine, pf_process_stems_with_song_span(engine, nullptr, nullptr, nullptr,
+      nullptr, nullptr, song_click.data(), song_click.size(), &offset, &frames));
+    require(std::any_of(song_click.begin(), song_click.end(), [](float value) { return value != 0; }),
+      "click is audible on the final numbered beat");
+    for (int beat = 1; beat <= 4; ++beat) {
+      until(engine, 5, beat);
+      std::array<float, 32> sample{}, tail_click{};
+      ok(engine, pf_process_stems_with_song_span(engine, nullptr, sample.data(), nullptr,
+        nullptr, nullptr, tail_click.data(), tail_click.size(), &offset, &frames));
+      require(std::all_of(tail_click.begin(), tail_click.end(), [](float value) { return value == 0; })
+        && !state(engine)[PF_CLICK_ENABLED], "the separate click output is silent on every Tail beat");
+      if (beat == 1) require(sample.front() == (stop_backing ? 0 : .25f),
+        "the chart's backing playback rule still applies in Tail");
+    }
+    until(engine, 4);
+    require(state(engine)[PF_CLICK_ENABLED] && render(engine, 32, 0).left.front() != 0,
+      "the click resumes when the practice loop wraps back to a numbered bar");
+    pf_stop(engine);
+    ok(engine, pf_set_click_gain(engine, 0));
+  }
 }
 void written_backing_follows_sample_boundaries_and_resume() {
   const std::vector<double> song{

@@ -30,7 +30,9 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const kinds: Record<CompiledSong['cues'][number]['kind'], number> = { arm: PF.ARM, commit: PF.COMMIT, 'commit-arm': PF.COMMIT_ARM, stop: PF.STOP, play: PF.PLAY };
   const profileRows = song.takes.flatMap((take, index) => take.profile === undefined || take.profile === indexOf(voices, take.voiceId) ? [] : [index, take.profile]);
   const profiles = profileRows.length ? [PF.COMPILED_PROFILES_MAGIC, profileRows.length / PF.COMPILED_PROFILES_FIELDS, ...profileRows] : [];
-  const legacy = song.inputBindings === undefined && !song.releaseCapturePairs?.length && !song.playbackPairs?.length && !profileRows.length && !song.readyLayerAnchorIds?.length && song.notationVersion === 'dyc-v1' && !song.externalSamples?.length && !song.noteBanks?.length && !song.knobCues?.length && !song.preflight && !song.tail && song.cues.every(cue =>
+  const tailBar = song.chart.bars.at(-1);
+  const tail = tailBar?.label === 'Tail' ? [PF.COMPILED_TAIL_MAGIC, song.tail ? 1 : 0, tailBar.bar] : [];
+  const legacy = song.inputBindings === undefined && !song.releaseCapturePairs?.length && !song.playbackPairs?.length && !profileRows.length && !song.readyLayerAnchorIds?.length && song.notationVersion === 'dyc-v1' && !song.externalSamples?.length && !song.noteBanks?.length && !song.knobCues?.length && !song.preflight && !tail.length && song.cues.every(cue =>
     !cue.captureReplacement && !cue.guaranteedStop && cue.launchPolicy === 'autoplay' && cue.playbackMode === 'loop' && cue.groupId === null && cue.sourceName === null
     && (cue.execution.kind !== 'beat' || !cue.execution.barOffset));
   const cueFields = legacy ? PF.COMPILED_LEGACY_CUE_FIELDS : PF.COMPILED_CUE_FIELDS;
@@ -121,7 +123,6 @@ function encodeProgram(song: CompiledSong): Float64Array {
       cue.voiceIds.reduce((mask, id) => mask | (1 << indexOf(voices, id)), 0),
       cue.action === 'resume' ? 1 : 0, { now: 0, 'next-bar': 1, 'guaranteed-next-bar': 2 }[cue.execution],
     ])] : [];
-  const tail = song.tail ? [PF.COMPILED_TAIL_MAGIC, 1, song.tail.bar] : [];
   const preflight = song.preflight ? [PF.COMPILED_PREFLIGHT_MAGIC, song.preflight.cues.length, song.preflight.referenceMidi ?? -1,
     ...song.preflight.cues.map(cue => indexOf(takes, cue.takeId))] : [];
   const followModes = Boolean(song.loopFollowTracks?.length || song.rhythmFollowTracks?.length);

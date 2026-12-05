@@ -206,7 +206,10 @@ bool disjoint_audio(const float* const* spans, unsigned count, uint32_t frames) 
 }
 bool click_enabled(const pf_engine* engine) {
   if (gesture_preflight_button(engine) >= 0) return false;
-  return engine->mode == PF_PRACTICE ? engine->phase == PF_COUNT_IN || (engine->phase == PF_PLAYING && engine->song_click) : engine->generic_click;
+  if (engine->mode != PF_PRACTICE) return engine->generic_click;
+  if (engine->phase == PF_COUNT_IN) return true;
+  return engine->phase == PF_PLAYING && engine->song_click
+    && (!engine->compiled || !engine->compiled->in_tail(engine->bar));
 }
 const Cue& current_cue(const pf_engine* engine, int id) {
   static const Cue none;
