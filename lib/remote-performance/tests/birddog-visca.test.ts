@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer, type Socket as TcpSocket } from 'node:net';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { BirdDogMotion, BirdDogReadError } from '../birddog-motion.js';
+import { BirdDogCommandError, BirdDogMotion, BirdDogReadError } from '../birddog-motion.js';
 import { BirdDogVisca } from '../birddog-visca.js';
 
 const loopback = '127.0.0.1';
@@ -175,7 +175,7 @@ async function tcpFixture(t: TestContext) {
       socket.on('data', read);
     });
   });
-  return { port, next, sockets };
+  return { port, next, sockets, server, address };
 }
 
 test('raw TCP position handles split and joined frames on a separate connection per inquiry', { timeout: 3000 }, async t => {
@@ -273,3 +273,85 @@ test('raw TCP distinguishes a malformed inquiry reply from EOF without reply', {
   socket.end(Buffer.from('90500000000000000010ff', 'hex'));
   await reading;
 });
+
+test('raw TCP recognizes terminal camera errors for the current socket', { timeout: 3000 }, async t => {
+  const { port, next } = await tcpFixture(t);
+  const replies = [
+    { wire: '906002ff', reason: 'syntax-error' },
+    { wire: '906003ff', reason: 'buffer-full' },
+    { wire: '906041ff', reason: 'not-executable' },
+    { wire: '9042ff906204ff', reason: 'canceled' },
+  ];
+  for (const { wire, reason } of replies) {
+    const request = next();
+    const rejected = assert.rejects(port.recall(9, t.signal),
+      error => error instanceof BirdDogCommandError && error.reason === reason);
+    const { socket, payload } = await request;
+    assert.equal(payload, '8101043f0209ff');
+    socket.end(Buffer.from(wire, 'hex'));
+    await rejected;
+  }
+});
+
+for (const failure of ['not executable', 'not sent', 'unmatched error'] as const) {
+  test(`raw TCP recall ${failure} preserves the correct motion interlock`, { timeout: 3500 }, async t => {
+    const { port, next, server, address } = await tcpFixture(t);
+    const axis = { minimum: -2000, maximum: 2000, step: 1 };
+    const motion = new BirdDogMotion({
+      port, presets: [{ id: 'stage', label: 'Stage', slot: 9 }],
+      trim: { pan: axis, tilt: axis, zoom: { ...axis, minimum: 0 } },
+    });
+    t.after(() => motion.close());
+    const warnings = t.mock.method(console, 'warn', () => {});
+    const position = async (zoom = '905000040d02ff') => {
+      const panTilt = await next();
+      assert.equal(panTilt.payload, '81090612ff');
+      const zoomRequest = next();
+      panTilt.socket.write(Buffer.from('90500f0e0d0d00020304ff', 'hex'));
+      const response = await zoomRequest;
+      assert.equal(response.payload, '81090447ff');
+      response.socket.write(Buffer.from(zoom, 'hex'));
+    };
+    const failed = failure === 'unmatched error' ? /completion is unknown/
+      : failure === 'not executable' ? /rejected the preset recall/ : /not sent/;
+    const recalling = assert.rejects(motion.run({ kind: 'recall', preset: 'stage' }, t.signal), failed);
+    if (failure === 'not sent') {
+      const panTilt = await next();
+      assert.equal(panTilt.payload, '81090612ff');
+      const zoomRequest = next();
+      panTilt.socket.write(Buffer.from('90500f0e0d0d00020304ff', 'hex'));
+      const zoom = await zoomRequest;
+      assert.equal(zoom.payload, '81090447ff');
+      const stopped = once(server, 'close');
+      server.close();
+      zoom.socket.write(Buffer.from('905000040d02ff', 'hex'));
+      await recalling;
+      await stopped;
+      server.listen(address.port, loopback);
+      await once(server, 'listening');
+    } else {
+      await position();
+      const recall = await next();
+      assert.equal(recall.payload, '8101043f0209ff');
+      recall.socket.end(Buffer.from(failure === 'not executable' ? '9041ff906241ff906141ff' : '9041ff906241ff', 'hex'));
+      await recalling;
+    }
+
+    const reason = failure === 'not executable' ? 'not-executable' : failure === 'not sent' ? 'not-sent' : 'exchange-failed';
+    assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [
+      ['BirdDog PTZ unconfirmed', { action: 'recall', stage: 'command', reason }],
+    ]);
+    const action = { kind: 'nudge', pan: 0, tilt: 0, zoom: 1 } as const;
+    if (failure === 'unmatched error') {
+      await assert.rejects(motion.run(action, t.signal), /completion is unknown/);
+      return;
+    }
+    const nudging = motion.run(action, t.signal);
+    for (let sample = 0; sample < 3; sample++) await Promise.race([position(), nudging]);
+    const nudge = await Promise.race([next(), nudging.then(() => assert.fail('Missing zoom command'))]);
+    assert.equal(nudge.payload, '8101044700040d03ff');
+    nudge.socket.write(Buffer.from('9042ff9052ff', 'hex'));
+    await Promise.race([position('905000040d03ff'), nudging]);
+    await nudging;
+  });
+}

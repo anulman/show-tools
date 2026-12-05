@@ -1,6 +1,6 @@
 import { createSocket, type RemoteInfo, type Socket as DatagramSocket } from 'node:dgram';
 import { createConnection, isIPv4 } from 'node:net';
-import { BirdDogReadError, type BirdDogPort, type BirdDogPosition } from './birddog-motion.js';
+import { BirdDogCommandError, BirdDogReadError, type BirdDogPort, type BirdDogPosition } from './birddog-motion.js';
 import type { BirdDogProtocol } from './birddog-schema.js';
 
 // X-Series framed commands: https://birddog.tv/x1-series-visca-over-ip-commands/
@@ -59,8 +59,21 @@ function readReply(request: Request) {
   return (payload: Buffer) => {
     if (payload.length < 3 || payload[0] !== 0x90 || payload[payload.length - 1] !== 0xff) return;
     const status = payload[1];
-    if (payload.length === 4 && status >= 0x60 && status <= 0x62)
-      throw new Error(`BirdDog VISCA error 0x${payload[2].toString(16).padStart(2, '0')}`);
+    if (payload.length === 4 && status >= 0x60 && status <= 0x62) {
+      const socket = status & 0xf;
+      const code = payload[2];
+      const message = `BirdDog VISCA error 0x${code.toString(16).padStart(2, '0')}`;
+      if (request.kind === 'command') {
+        // Socket zero rejects a command before its ACK. Once an ACK assigns a
+        // socket, only a terminal reply for that same socket settles the command.
+        if (socket !== acknowledgedSocket) return;
+        if (code === 0x41) throw new BirdDogCommandError('not-executable', message);
+        if (socket === 0 && code === 0x02) throw new BirdDogCommandError('syntax-error', message);
+        if (socket === 0 && code === 0x03) throw new BirdDogCommandError('buffer-full', message);
+        if (socket !== 0 && code === 0x04) throw new BirdDogCommandError('canceled', message);
+      }
+      throw new Error(message);
+    }
     if (request.kind === 'inquiry') {
       const data = payload.subarray(2, -1);
       if (status === 0x50 && data.length === request.replyDataBytes && data.every(byte => byte <= 0xf)) return data;
@@ -243,6 +256,7 @@ export class BirdDogVisca implements BirdDogPort {
       // An unframed reply carries no sequence number. Give each exchange its own connection.
       const socket = createConnection({ host: this.host, port: this.port, family: 4 });
       let settled = false;
+      let dispatched = false;
       let bytesReceived = 0;
       let pending = Buffer.alloc(0);
       const finish = () => {
@@ -253,7 +267,12 @@ export class BirdDogVisca implements BirdDogPort {
         socket.destroy();
         return true;
       };
-      const fail = (error: unknown) => { if (finish()) reject(error); };
+      const fail = (error: unknown) => {
+        if (!finish()) return;
+        reject(request.kind === 'command' && !dispatched
+          ? new BirdDogCommandError('not-sent', 'BirdDog VISCA command was not sent', { cause: error })
+          : error);
+      };
       const onAbort = () => fail(signal.reason);
       const failReply = (reason: BirdDogReadError['reason'], message: string) => fail(request.kind === 'inquiry'
         ? new BirdDogReadError(bytesReceived ? 'invalid-reply' : reason, message) : new Error(message));
@@ -272,6 +291,7 @@ export class BirdDogVisca implements BirdDogPort {
         if (performance.now() >= deadline) return onTimeout();
         if (socket.remoteAddress !== this.host || socket.remotePort !== this.port)
           return fail(new Error('BirdDog VISCA connected to an unexpected peer'));
+        dispatched = true;
         socket.write(Buffer.from(request.payload), error => { if (error) onSocketError(error); });
       });
       socket.on('data', (chunk: Buffer) => {
