@@ -894,7 +894,7 @@ test('canonical Drunk Girls pickup loop restarts in 0.8 and crosses numbered one
   } finally { native.dispose(); }
 });
 
-test('All I Want trims both pickup takes and follows the grid on half-beat late presses', async () => {
+test('All I Want preserves full pickup takes and follows their written playback targets', async () => {
   const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/all-i-want.musicxml', import.meta.url), 'utf8'));
   const native = engine(Array.from(encodeCompiledProgram(song)));
   const cue = (name: string, kind: string) => {
@@ -923,23 +923,36 @@ test('All I Want trims both pickup takes and follows the grid on half-beat late 
     advance(first, 2); native.control({ id: 'R1' });
     advance(cue('lead', 'commit').bar, 2); native.control({ id: 'R1' });
     advance(cue('lead', 'play').bar, 2.375); native.control({ id: 'R1' });
-    advance(cue('ahoh', 'commit').bar, 2.125); native.control({ id: 'R1' });
+    advance(cue('ahoh', 'commit').bar, 2.75); native.control({ id: 'R1' });
     advance(cue('lala', 'arm').bar, 2.75); native.control({ id: 'R2' });
-    advance(cue('lala', 'commit').bar, 2.75); native.control({ id: 'R2' });
-    advance(cue('lala', 'commit').bar, 3.125);
-    assert.equal(take('ahoh').frames, 30000);
-    assert.equal(take('lala').frames, 32000);
+    advance(cue('lala', 'commit').bar, 3.25); native.control({ id: 'R2' });
+    advance(cue('lala', 'commit').bar, 3.625);
+    assert.equal(take('ahoh').frames, 32000);
+    assert.equal(take('lala').frames, 34000);
     input = 0;
-    for (const [name, late] of [['ahoh', .5], ['lala', .6]] as const) {
+    for (const [name, target] of [['ahoh', 2.5], ['lala', 3]] as const) {
       const play = cue(name, 'play');
+      assert.equal(play.cueBeat, target, name);
+      advance(play.bar, target - .125);
+      native.control({ id: play.buttonId });
+      advance(play.bar, target - .025);
+      assert.equal(take(name).selectionIndex, null, `${name} queues until its target`);
+      advance(play.bar, target);
+      assert(render(native, 64, 0).some(sample => sample > .1), name);
+      elapsed += 64;
+      assert(Math.abs(take(name).phase - 64) <= 2, `${name} starts at the first source frame`);
+    }
+    const later = (name: string) => song.cues.filter(item => item.sourceName === name && item.kind === 'play')[1];
+    for (const [name, late] of [['ahoh', .5], ['lala', .6]] as const) {
+      const play = later(name);
       assert(play.cueBeat !== null);
       advance(play.bar, play.cueBeat + late);
       native.control({ id: play.buttonId });
       assert(render(native, 64, 0).some(sample => sample > .1), name);
       elapsed += 64;
-      assert(Math.abs(take(name).phase - (late * 4000 + 64)) <= 2, name);
+      assert(Math.abs(take(name).phase - (late * 4000 + 64)) <= 2, `${name} skips the elapsed source frames`);
     }
-    advance(cue('lala', 'play').bar + 3, 0);
+    advance(later('lala').bar + 3, 0);
     assert.equal(take('ahoh').selectionIndex, null);
     assert.equal(take('lala').selectionIndex, null);
   } finally { native.dispose(); }
