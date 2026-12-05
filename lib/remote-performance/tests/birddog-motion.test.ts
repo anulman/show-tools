@@ -274,6 +274,24 @@ test('a timed out command latches the fence even if completion arrives late', { 
   assert.deepEqual(port.saves, []);
 });
 
+test('confirmed completion at the deadline leaves position recovery available', async t => {
+  const port = new SimulatedBirdDog();
+  const motion = new BirdDogMotion({ port, presets, trim });
+  t.after(() => motion.close());
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  port.finishRecall = async () => {
+    port.position = presetFraming;
+    now += 5001;
+  };
+
+  await assert.rejects(motion.run(recallStage, signal), /Desk could not verify its position/);
+  assert.equal(port.reads, 1);
+  await motion.run(saveWide, signal);
+  assert.deepEqual(port.recalls, [9]);
+  assert.deepEqual(port.saves, [4]);
+});
+
 test('a save without confirmed completion blocks repeat saves and recalls', async t => {
   const port = new SimulatedBirdDog();
   const motion = new BirdDogMotion({ port, presets, trim });
