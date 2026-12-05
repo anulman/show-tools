@@ -1,6 +1,6 @@
 # Render live voice and replay processed takes
 
-This standalone C++17 module renders ordered, full-output effects. Slapback and Chorus are prepared effect types. The fixed [Tribulations guitar](TRIBULATIONS.md) factory preserves the approved Legato fuzz instrument without adding production voice bindings. A take stores the exact processed live PCM for playback and auxiliary original source PCM for evolving effect history. Cached audio never enters its baked effects stack again.
+This standalone C++17 module renders ordered, full-output effects. Slapback, Chorus, and Hall Reverb are prepared effect types. The fixed [Tribulations guitar](TRIBULATIONS.md) factory preserves the approved Legato fuzz instrument without adding production voice bindings. A take stores the exact processed live PCM for playback and auxiliary original source PCM for evolving effect history. Cached audio never enters its baked effects stack again.
 
 The performance engine owns routing, effect activation, capture admission and recording boundaries. This module supplies prepared racks, capture storage and evolving playback; it does not select musical controls or schedule captures. The Performance Desk is the supported browser UI. Native/WASM fixtures do not establish physical device latency.
 
@@ -65,6 +65,8 @@ Effect descriptors declare parameter metadata, latency, a finite maximum release
 A type implements complete `process`, `reset`, `snapshot`, compatibility, state-copy, and memory accounting operations. Compatibility includes every fixed parameter and resource dimension needed for a valid copy. State-copy must succeed for a compatible pair and must not allocate or free. The rack checks all stage compatibility before changing any state. The interface does not assume a wet parameter, unity dry gain, a delay ring, or a particular stereo interaction. Tests use independent gain and nonlinear stages to prove order.
 
 All `create`, `make_slapback`, `snapshot`, and destructor calls belong outside audio processing. They allocate or reclaim memory. The prepared processing, capture, start, stop, reset, and state-copy operations allocate and free nothing. State copies and resets still copy or clear entire prepared buffers. Loop wraps only rewind the source cursor; they never copy or reset the rack. No callback deadline or hardware realtime claim follows from the allocation test.
+
+Hall Reverb adds a stereo return with a 35 ms pre-delay and a nominal 2.45 s feedback decay. Its wet knob scales the return while the direct signal stays at unity. The Someone Great Sweep Synth uses it for both Low and High. It is prepared outside the callback and snapshots all delay and filter state so the tail continues across captured loop boundaries.
 
 ## Capture the live result once
 

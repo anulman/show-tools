@@ -1,3 +1,4 @@
+import { voiceEffectWire, writeVoiceEffect } from './voice-effect-wire.js';
 import { SampleEngine, SampleRecorder } from '../sampler/wasm-sampler.js';
 import { AudioSequenceEngine } from '../sequencer/wasm-sequencer.js';
 import { CONTROL_IDS } from './model.js';
@@ -235,15 +236,7 @@ export class NativePerformance {
     for (const configuration of configurations) {
       if (!configuration || !Number.isInteger(configuration.profile) || configuration.profile < 0 || configuration.profile >= PF.VOICE_PROFILES
         || profiles.has(configuration.profile) || !Array.isArray(configuration.effects) || configuration.effects.length > PF.MAX_LIVE_EFFECTS) throw new Error('Invalid voice effects configuration');
-      for (const effect of configuration.effects) {
-        if (!effect || typeof effect !== 'object' || !Number.isFinite(effect.wet) || effect.wet < 0 || effect.wet > 1) throw new Error('Invalid voice effect');
-        if (effect.kind === 'slapback') {
-          if (!Number.isFinite(effect.delayMs) || effect.delayMs < 40 || effect.delayMs > 250 || !Number.isFinite(effect.feedback) || effect.feedback < 0 || effect.feedback > .7) throw new Error('Invalid slapback effect');
-        } else if (effect.kind === 'chorus') {
-          if (!Number.isFinite(effect.rateHz) || effect.rateHz < .05 || effect.rateHz > 5 || !Number.isFinite(effect.depthMs) || effect.depthMs < 0 || effect.depthMs > 9
-            || !Number.isFinite(effect.baseDelayMs) || effect.baseDelayMs < 10 || effect.baseDelayMs > 40) throw new Error('Invalid chorus effect');
-        } else throw new Error('Unsupported voice effect');
-      }
+      for (const effect of configuration.effects) voiceEffectWire(effect);
       profiles.set(configuration.profile, configuration.effects);
     }
     const old = this.voiceEffects();
@@ -256,24 +249,15 @@ export class NativePerformance {
       if (!effects) throw new Error('Missing voice profile');
       const unchanged = previous.prepared && effects.length === previous.effects.length && effects.every((effect, index) => {
         const before = previous.effects[index];
-        return before?.kind === effect.kind && effect.wet === before.wet && (effect.kind === 'slapback' && before.kind === 'slapback'
-          ? effect.delayMs === before.delayMs && effect.feedback === before.feedback
-          : effect.kind === 'chorus' && before.kind === 'chorus' && effect.rateHz === before.rateHz && effect.depthMs === before.depthMs && effect.baseDelayMs === before.baseDelayMs);
+        if (!before) return false;
+        const current = voiceEffectWire(effect);
+        const prior = voiceEffectWire(before);
+        return current.every((value, field) => value === prior[field]);
       });
       if (!unchanged && previous.revision >= 4294967295) throw new Error('Voice effect revision limit reached. Reload practice.');
       allUnchanged &&= unchanged;
       counts[previous.profile] = effects.length; revisions[previous.profile] = unchanged ? Math.max(1, previous.revision) : previous.revision + 1;
-      for (const effect of effects) {
-        const offset = stage++ * PF.EFFECT_BYTES;
-        view.setUint32(offset + PF.EFFECT_TYPE_OFFSET, effect.kind === 'slapback' ? PF.EFFECT_SLAPBACK : PF.EFFECT_CHORUS, true);
-        view.setUint32(offset + PF.EFFECT_VERSION_OFFSET, 1, true);
-        if (effect.kind === 'slapback') {
-          view.setFloat64(offset + PF.EFFECT_DELAY_OFFSET, effect.delayMs, true); view.setFloat64(offset + PF.EFFECT_FEEDBACK_OFFSET, effect.feedback, true); view.setFloat64(offset + PF.EFFECT_WET_OFFSET, effect.wet, true);
-        } else {
-          view.setFloat64(offset + PF.EFFECT_CHORUS_RATE_OFFSET, effect.rateHz, true); view.setFloat64(offset + PF.EFFECT_CHORUS_DEPTH_OFFSET, effect.depthMs, true);
-          view.setFloat64(offset + PF.EFFECT_CHORUS_DELAY_OFFSET, effect.baseDelayMs, true); view.setFloat64(offset + PF.EFFECT_CHORUS_WET_OFFSET, effect.wet, true);
-        }
-      }
+      for (const effect of effects) writeVoiceEffect(view, stage++ * PF.EFFECT_BYTES, effect);
     }
     const phase = this.decode(Array.from(this.query('pf_snapshot'))).phase;
     if (allUnchanged && (phase === 'playing' || phase === 'count-in')) return old;

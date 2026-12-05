@@ -38,6 +38,8 @@ std::unique_ptr<Effect> make_slapback(double sample_rate, SlapbackParameters par
 struct ChorusParameters { double rate_hz = .8, depth_ms = 5, base_delay_ms = 20, wet = .35; };
 std::unique_ptr<Effect> make_chorus(double sample_rate, ChorusParameters parameters = {}) noexcept;
 
+std::unique_ptr<Effect> make_hall_reverb(double sample_rate, double wet = .51) noexcept;
+
 class Rack {
  public:
   static std::unique_ptr<Rack> create(std::unique_ptr<Effect>* stages, size_t count) noexcept;

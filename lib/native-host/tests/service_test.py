@@ -44,19 +44,20 @@ try:
  struct.pack_into('<d',changed,len(changed)-24,2)
  installed=snapshot(); assert struct.unpack_from('<I',installed,16)[0]==len(manifest)
  generation=inputs(installed)[0]; assert generation>=1
- profiles=struct.pack('<I6I6I',1,1,0,0,0,0,0,2,1,1,1,1,1)+struct.pack('<II4d',1,1,100,.2,.5,0)
+ profiles=struct.pack('<I6I6I',2,2,0,0,0,0,0,2,1,1,1,1,1)+struct.pack('<II4dII4d',1,1,100,.2,.5,0,3,1,.51,0,0,0)
  send(3,2,ident+struct.pack('<H',10)+profiles); assert result(2)[0]==0
  assert struct.unpack_from('<I',snapshot(),16)[0]==0, 'steady-state publication repeated the entire song manifest'
- stale=struct.pack('<I6I6I',1,1,0,0,0,0,0,2,1,1,1,1,1)+struct.pack('<II4d',1,1,200,.2,.5,0)
+ stale=profiles[:-32]+struct.pack('<4d',.4,0,0,0)
  send(3,3,ident+struct.pack('<H',10)+stale); assert result(3)[0]!=0
- send(3,4,ident+struct.pack('<H6d',1,120,1,1,4,0,0)); assert result(4)[0]==0
- send(3,5,ident+struct.pack('<H2d',3,0,0)); assert result(5)[0]==0
- send(3,6,ident+struct.pack('<H6d',14,3,5000000,generation,0,3,0)); assert result(6)[0]==0
+ send(3,4,ident+struct.pack('<H',10)+profiles); assert result(4)[0]==0
+ send(3,5,ident+struct.pack('<H6d',1,120,1,1,4,0,0)); assert result(5)[0]==0
+ send(3,6,ident+struct.pack('<H2d',3,0,0)); assert result(6)[0]==0
+ send(3,7,ident+struct.pack('<H6d',14,3,5000000,generation,0,3,0)); assert result(7)[0]==0
  routing=inputs(snapshot()); assert routing[1:4]==(1,5000000,2 | (1 << 5)) and routing[4:10]==(3,5000000,0,3,0,0) and not any(routing[10:])
- send(3,7,ident+struct.pack('<H6d',16,3,5000000,generation,100,0,1)); assert result(7)[0]==0
+ send(3,8,ident+struct.pack('<H6d',16,3,5000000,generation,100,0,1)); assert result(8)[0]==0
  assert inputs(snapshot())[9]==100
- send(3,8,ident+struct.pack('<H6d',16,3,5000000,generation,100,0,1)); assert result(8)[0]!=0
- send(3,9,ident+struct.pack('<H2d',17,3,4999999)); assert result(9)[0]!=0
+ send(3,9,ident+struct.pack('<H6d',16,3,5000000,generation,100,0,1)); assert result(9)[0]!=0
+ send(3,10,ident+struct.pack('<H2d',17,3,4999999)); assert result(10)[0]!=0
  assert inputs(snapshot())[1]==1
  s.close(); time.sleep(.1)
  s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(path); t,q,hello2=recv(); assert hello2[:16]==ident[:16] and hello2[16:32]!=ident[16:32]; send(2,0); t,q,b=recv(); assert t==5 and struct.unpack_from('<Q',b,8)[0]==1 and struct.unpack_from('<I',b,16)[0]==2; offset=20+2+32

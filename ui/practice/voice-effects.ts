@@ -1,16 +1,22 @@
 import { dismissOnBackdrop } from './dialog.js';
 import { createEffectKnob } from './effect-knob.js';
-import { applyBackupVocalWetMix, chorus, fullyWetEffects, initialVoiceEffects, slapback } from '../../lib/performance/vocal-effects.js';
+import { applyBackupVocalWetMix, chorus, hallReverb, fullyWetEffects, initialVoiceEffects, slapback } from '../../lib/performance/vocal-effects.js';
 import type { LiveEffectDefinition, VoiceEffectConfiguration, VoiceEffectsState } from '../../lib/performance/model.js';
 
 type Voice = { id: string; name: string; profile: number };
 type Knob = ReturnType<typeof createEffectKnob> & { value: () => number };
 type Footer = { titles: HTMLButtonElement[]; edit?: () => void; voice: Voice; root: HTMLElement; editor: HTMLDialogElement; editorBody: HTMLElement; open: HTMLButtonElement; controls: HTMLInputElement[]; buttons: HTMLButtonElement[]; knobs: Knob[]; apply?: HTMLButtonElement };
 const dryDefaults = initialVoiceEffects();
+export const effectNames = { slapback: 'Slapback', chorus: 'Chorus', 'hall-reverb': 'Hall Reverb' } satisfies Record<LiveEffectDefinition['kind'], string>;
 export function effectSummary(effects: readonly LiveEffectDefinition[]): string {
-  return effects.map(effect => effect.kind === 'slapback'
-    ? `Slapback · ${effect.delayMs} ms · ${Math.round(effect.wet * 100)}%`
-    : `Chorus · ${effect.rateHz} Hz · ${Math.round(effect.wet * 100)}%`).join(' → ') || 'Dry';
+  return effects.map(effect => {
+    const amount = Math.round(effect.wet * 100) + '%';
+    switch (effect.kind) {
+      case 'slapback': return `Slapback · ${effect.delayMs} ms · ${amount}`;
+      case 'chorus': return `Chorus · ${effect.rateHz} Hz · ${amount}`;
+      case 'hall-reverb': return `Hall Reverb · ${amount}`;
+    }
+  }).join(' → ') || 'Dry';
 }
 export function createVoiceEffectsEditor(onApply: (profile: number) => void, onChange?: (profile: number) => void) {
   let baseline: readonly VoiceEffectConfiguration[] = dryDefaults;
@@ -71,7 +77,7 @@ export function createVoiceEffectsEditor(onApply: (profile: number) => void, onC
     }
     for (const [index, effect] of effects.entries()) {
       const stage = document.createElement('div'); stage.className = 'fx-stage';
-      const name = effect.kind === 'slapback' ? 'Slapback' : 'Chorus';
+      const name = effectNames[effect.kind];
       const stageName = `${index + 1}. ${name}`;
       stage.setAttribute('role', 'group'); stage.setAttribute('aria-label', stageName);
       const title = document.createElement('button'); title.type = 'button'; title.className = 'fx-title'; title.textContent = name;
@@ -82,7 +88,7 @@ export function createVoiceEffectsEditor(onApply: (profile: number) => void, onC
       footer.titles.push(title);
       stage.dataset.effect = effect.kind; stage.append(title);
       const knobs = document.createElement('div'); knobs.className = 'fx-knobs';
-      knobs.style.setProperty('--knob-count', String(effect.kind === 'slapback' ? 3 : 4)); stage.append(knobs);
+      knobs.style.setProperty('--knob-count', String(effect.kind === 'hall-reverb' ? 1 : effect.kind === 'slapback' ? 3 : 4)); stage.append(knobs);
       const fullyWet = fullyWetProfiles.has(footer.voice.profile);
       function field(label: string, read: () => number, min: number, max: number, step: number, format: (value: number) => string, update: (value: number) => void) {
         const knob = createEffectKnob({ label, accessibleName: `${footer.voice.name}, ${stageName}, ${label}`,
@@ -97,11 +103,14 @@ export function createVoiceEffectsEditor(onApply: (profile: number) => void, onC
         field('Delay', () => { const old = current(); return old?.kind === 'slapback' ? old.delayMs : effect.delayMs; }, 40, 250, 1, ms, value => { const old = current(); if (old?.kind === 'slapback') replace(index, { ...old, delayMs: value }); });
         field('Feedback', () => { const old = current(); return old?.kind === 'slapback' ? old.feedback : effect.feedback; }, 0, .7, .01, percent, value => { const old = current(); if (old?.kind === 'slapback') replace(index, { ...old, feedback: value }); });
         field('Wet', () => current()?.wet ?? effect.wet, 0, 1, .01, percent, value => { const old = current(); if (old?.kind === 'slapback') replace(index, { ...old, wet: value }); });
-      } else {
+      } else if (effect.kind === 'chorus') {
         field('Rate', () => { const old = current(); return old?.kind === 'chorus' ? old.rateHz : effect.rateHz; }, .05, 5, .05, value => `${value} Hz`, value => { const old = current(); if (old?.kind === 'chorus') replace(index, { ...old, rateHz: value }); });
         field('Depth', () => { const old = current(); return old?.kind === 'chorus' ? old.depthMs : effect.depthMs; }, 0, 9, .1, ms, value => { const old = current(); if (old?.kind === 'chorus') replace(index, { ...old, depthMs: value }); });
         field('Delay', () => { const old = current(); return old?.kind === 'chorus' ? old.baseDelayMs : effect.baseDelayMs; }, 10, 40, .1, ms, value => { const old = current(); if (old?.kind === 'chorus') replace(index, { ...old, baseDelayMs: value }); });
         field('Wet', () => current()?.wet ?? effect.wet, 0, 1, .01, percent, value => { const old = current(); if (old?.kind === 'chorus') replace(index, { ...old, wet: value }); });
+      }
+      if (effect.kind === 'hall-reverb') {
+        field('Wet', () => current()?.wet ?? effect.wet, 0, 1, .01, percent, wet => replace(index, { ...effect, wet }));
       }
       if (!footer.edit) {
         const row = document.createElement('div'); row.className = 'fx-editor-row';
@@ -126,7 +135,7 @@ export function createVoiceEffectsEditor(onApply: (profile: number) => void, onC
     }
     if (!footer.edit) {
       const additions = document.createElement('div'); additions.className = 'fx-editor-add';
-      for (const [label, factory] of [['Add Slapback', slapback], ['Add Chorus', chorus]] satisfies readonly [string, () => LiveEffectDefinition][]) {
+      for (const [label, factory] of [['Add Slapback', slapback], ['Add Chorus', chorus], ['Add Hall Reverb', hallReverb]] satisfies readonly [string, () => LiveEffectDefinition][]) {
         additions.append(action(label, () => {
           setProfileEffects(footer.voice.profile, [...draft(footer.voice.profile), factory()]);
           onChange?.(footer.voice.profile);

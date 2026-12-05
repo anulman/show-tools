@@ -4,6 +4,7 @@ import { keyboardFocusBlocksShortcut } from '../keyboard-focus.js';
 import { effectSummary } from '../voice-effects.js';
 import { applyBackupVocalWetMix, backupVocalProfiles, initialVoiceEffects } from '../../../lib/performance/vocal-effects.js';
 import song from '../../../songs/dance-yrself-clean.js';
+import someoneGreat from '../../../songs/someone-great.js';
 import { DEFAULT_LIVE_PROFILE, ROTATION_LIVE_PROFILE, VOICE_PROFILE_COUNT } from '../../../lib/performance/model.js';
 
 test('Space leaves focused disclosures, actions and links to their native keyboard behavior', () => {
@@ -25,6 +26,17 @@ test('capture voices start dry while live vocals retain their approved independe
   const main = configurations.find(configuration => configuration.profile === DEFAULT_LIVE_PROFILE);
   assert.deepEqual(main?.effects, [{ kind: 'slapback', delayMs: 100, feedback: 0, wet: .25 }]);
   assert.notEqual(main?.effects[0], backup?.effects[0], 'live profiles do not share mutable stage objects');
+});
+
+test('Someone Great applies hall reverb to both Sweep Synth takes only', () => {
+  const compiled = someoneGreat.compiled;
+  assert(compiled);
+  const sweep = compiled.takes.filter(take => take.voiceId === 'sweep-synth');
+  assert.deepEqual(sweep.map(take => take.sourceName), ['low', 'high']);
+  assert.equal(sweep[0].profile, sweep[1].profile);
+  const effected = initialVoiceEffects(compiled).filter(configuration => configuration.effects.length);
+  assert.deepEqual(effected, [{ profile: sweep[0].profile, effects: [{ kind: 'hall-reverb', wet: .51 }] }]);
+  assert.equal(effectSummary(effected[0].effects), 'Hall Reverb · 51%');
 });
 
 test('saved backup vocal settings keep their other parameters with a fully wet mix', () => {

@@ -28,6 +28,7 @@ std::unique_ptr<patches::Effect> prepare(double rate, const char* patch) {
     return patches::make_drunk_girls_rock_guitar(rate, patches::RockGuitarArticulation::held_note);
   if (std::strcmp(patch, "slapback") == 0) return patches::make_slapback(rate);
   if (std::strcmp(patch, "chorus") == 0) return patches::make_chorus(rate);
+  if (std::strcmp(patch, "hall-reverb") == 0) return patches::make_hall_reverb(rate);
   return nullptr;
 }
 

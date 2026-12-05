@@ -27,6 +27,7 @@ static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
 static_assert(sizeof(pf_effect_definition) == PF_EFFECT_BYTES);
 static_assert(offsetof(pf_effect_definition, type) == PF_EFFECT_TYPE_OFFSET);
 static_assert(offsetof(pf_effect_definition, version) == PF_EFFECT_VERSION_OFFSET);
+static_assert(offsetof(pf_effect_definition, parameters) == PF_EFFECT_HALL_REVERB_WET_OFFSET);
 static_assert(offsetof(pf_effect_definition, parameters) + offsetof(pf_slapback_parameters, delay_ms) == PF_EFFECT_DELAY_OFFSET);
 static_assert(offsetof(pf_effect_definition, parameters) + offsetof(pf_slapback_parameters, feedback) == PF_EFFECT_FEEDBACK_OFFSET);
 static_assert(offsetof(pf_effect_definition, parameters) + offsetof(pf_slapback_parameters, wet) == PF_EFFECT_WET_OFFSET);
@@ -157,6 +158,10 @@ void clear_live(pf_engine* engine) {
 }
 bool valid_effect(const pf_effect_definition& effect) {
   if (effect.version != 1) return false;
+  if (effect.type == PF_EFFECT_HALL_REVERB) {
+    const double wet = effect.parameters.hall_reverb_wet;
+    return std::isfinite(wet) && wet >= 0 && wet <= 1;
+  }
   if (effect.type == PF_EFFECT_SLAPBACK) {
     const auto& p = effect.parameters.slapback;
     return std::isfinite(p.delay_ms) && p.delay_ms >= 40 && p.delay_ms <= 250 && std::isfinite(p.feedback) && p.feedback >= 0 && p.feedback <= .7 && std::isfinite(p.wet) && p.wet >= 0 && p.wet <= 1;
@@ -169,6 +174,7 @@ bool valid_effect(const pf_effect_definition& effect) {
 }
 bool same_effect(const pf_effect_definition& left, const pf_effect_definition& right) {
   if (left.type != right.type || left.version != right.version) return false;
+  if (left.type == PF_EFFECT_HALL_REVERB) return left.parameters.hall_reverb_wet == right.parameters.hall_reverb_wet;
   if (left.type == PF_EFFECT_CHORUS) {
     const auto& a = left.parameters.chorus; const auto& b = right.parameters.chorus;
     return a.rate_hz == b.rate_hz && a.depth_ms == b.depth_ms && a.base_delay_ms == b.base_delay_ms && a.wet == b.wet;
@@ -182,6 +188,8 @@ std::unique_ptr<patches::Rack> prepare_rack(double rate, const pf_effect_definit
     if (effects[index].type == PF_EFFECT_SLAPBACK) {
       const auto& p = effects[index].parameters.slapback;
       stages[index] = patches::make_slapback(rate, {p.delay_ms, p.feedback, p.wet});
+    } else if (effects[index].type == PF_EFFECT_HALL_REVERB) {
+      stages[index] = patches::make_hall_reverb(rate, effects[index].parameters.hall_reverb_wet);
     } else {
       const auto& p = effects[index].parameters.chorus;
       stages[index] = patches::make_chorus(rate, {p.rate_hz, p.depth_ms, p.base_delay_ms, p.wet});
@@ -1176,6 +1184,8 @@ void pf_voice_effect_info(const pf_engine* engine, uint32_t profile, uint32_t st
   if (effect.type == PF_EFFECT_SLAPBACK) {
     const auto& p = effect.parameters.slapback;
     out[PF_VOICE_EFFECT_PARAMETER_0] = p.delay_ms; out[PF_VOICE_EFFECT_PARAMETER_1] = p.feedback; out[PF_VOICE_EFFECT_PARAMETER_2] = p.wet;
+  } else if (effect.type == PF_EFFECT_HALL_REVERB) {
+    out[PF_VOICE_EFFECT_PARAMETER_0] = effect.parameters.hall_reverb_wet;
   } else {
     const auto& p = effect.parameters.chorus;
     out[PF_VOICE_EFFECT_PARAMETER_0] = p.rate_hz; out[PF_VOICE_EFFECT_PARAMETER_1] = p.depth_ms; out[PF_VOICE_EFFECT_PARAMETER_2] = p.base_delay_ms; out[PF_VOICE_EFFECT_PARAMETER_3] = p.wet;

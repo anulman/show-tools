@@ -19,6 +19,7 @@ const control = Schema.Union([Schema.Struct({ id: Schema.Literals(['L1', 'L2', '
 export const VoiceEffectDefinitionSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('slapback'), delayMs: finite, feedback: finite, wet: finite }),
   Schema.Struct({ kind: Schema.Literal('chorus'), rateHz: finite, depthMs: finite, baseDelayMs: finite, wet: finite }),
+  Schema.Struct({ kind: Schema.Literal('hall-reverb'), wet: finite }),
 ]);
 const light = Schema.Union([Schema.Struct({ kind: Schema.Literals(['off', 'cue', 'steady']) }), Schema.Struct({ kind: Schema.Literal('releasing'), remainingMs: finite })]);
 const voiceEffectConfiguration = {

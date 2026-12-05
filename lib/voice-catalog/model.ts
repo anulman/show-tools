@@ -5,6 +5,7 @@ const bounded = (minimum: number, maximum: number) => Schema.Number.check(Schema
 export const LiveEffectDefinitionSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('slapback'), delayMs: bounded(40, 250), feedback: bounded(0, .7), wet: bounded(0, 1) }),
   Schema.Struct({ kind: Schema.Literal('chorus'), rateHz: bounded(.05, 5), depthMs: bounded(0, 9), baseDelayMs: bounded(10, 40), wet: bounded(0, 1) }),
+  Schema.Struct({ kind: Schema.Literal('hall-reverb'), wet: bounded(0, 1) }),
 ]);
 export const VoiceSchema = Schema.Struct({
   id: Schema.NonEmptyString,

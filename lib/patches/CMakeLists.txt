@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(show_tools_patches LANGUAGES CXX)
-add_library(patch_engine src/patch_engine.cpp src/tribulations_guitar.cpp src/drunk_girls_rock_guitar.cpp
+add_library(patch_engine src/patch_engine.cpp src/hall_reverb.cpp src/tribulations_guitar.cpp src/drunk_girls_rock_guitar.cpp
   src/tribulations_string.cpp src/tribulations_filter.cpp src/tribulations_amp.cpp src/shake_percussion.cpp)
 target_include_directories(patch_engine PUBLIC include)
 target_compile_features(patch_engine PUBLIC cxx_std_17)
