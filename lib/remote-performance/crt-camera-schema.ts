@@ -1,4 +1,5 @@
 import { Schema } from 'effect';
+import { BirdDogProfile, BirdDogVisible } from './birddog-schema.js';
 
 const cameraId = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,47}$/)).pipe(Schema.brand('CrtCameraId'));
 const displayText = Schema.NonEmptyString.check(
@@ -12,7 +13,7 @@ const obsUrl = Schema.NonEmptyString.check(Schema.isMaxLength(2048), Schema.make
   } catch { return false; }
 }));
 const cameraFields = { id: cameraId, label: displayText };
-const visibleCamera = Schema.Struct({ ...cameraFields, previewEnabled: Schema.optionalKey(Schema.Boolean) });
+const visibleCamera = Schema.Struct({ ...cameraFields, previewEnabled: Schema.optionalKey(Schema.Boolean), ptz: Schema.optionalKey(BirdDogVisible) });
 const previewPath = Schema.String.check(Schema.isMaxLength(256), Schema.isPattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/));
 const preview = Schema.Struct({
   baseUrl: Schema.String.check(Schema.isMaxLength(2048), Schema.makeFilter(value => {
@@ -41,6 +42,7 @@ const uniqueCameraIds = Schema.makeFilter<readonly (typeof visibleCamera.Type)[]
 const groupProfile = Schema.Struct({
   ...profileFields,
   mode: Schema.optionalKey(Schema.Never),
+  birdDog: Schema.optionalKey(Schema.Never),
   group: displayText,
   cameras: Schema.Array(Schema.Struct({ ...cameraProfileFields, sourceName: displayText })).check(
     cameraCount, maxCameraCount, uniqueCameraIds,
@@ -51,6 +53,7 @@ const programScenesProfile = Schema.Struct({
   ...profileFields,
   mode: Schema.Literal('program-scenes'),
   group: Schema.optionalKey(Schema.Never),
+  birdDog: Schema.optionalKey(BirdDogProfile),
   cameras: Schema.Array(Schema.Struct({ ...cameraProfileFields, sceneName: displayText })).check(
     cameraCount, maxCameraCount, uniqueCameraIds,
     Schema.makeFilter(cameras => new Set(cameras.map(entry => entry.sceneName)).size === cameras.length || 'OBS scene names must be unique'),
@@ -59,6 +62,8 @@ const programScenesProfile = Schema.Struct({
 export const CrtCameraProfileSchema = Schema.Union([groupProfile, programScenesProfile]).check(Schema.makeFilter(profile => {
   const paths = profile.cameras.flatMap(camera => camera.previewPath === undefined ? [] : [camera.previewPath]);
   if ((profile.preview !== undefined) !== (paths.length > 0)) return 'CRT camera previews require an upstream and explicit camera paths';
+  if (profile.birdDog && !profile.cameras.some(camera => camera.id === profile.birdDog?.cameraId && camera.previewPath))
+    return 'BirdDog PTZ requires a configured camera with its own preview path';
   return new Set(paths).size === paths.length || 'CRT camera preview paths must be unique';
 }));
 

@@ -3,6 +3,8 @@ import { basename, dirname, resolve, sep } from 'node:path';
 import { createGateway } from './gateway.js';
 import { CrtCameras } from './crt-cameras.js';
 import { CrtCameraPreviews } from './crt-camera-previews.js';
+import { BirdDogMotion } from './birddog-motion.js';
+import { BirdDogVisca } from './birddog-visca.js';
 import { PersistentDesk } from './controller.js';
 import { SongBindingAuthority, prepareSongBindings } from './song-bindings.js';
 import { loadInstalledSongCatalog } from './song-catalog.js';
@@ -63,7 +65,9 @@ export async function serveProfile(input: SessionProfile) {
   } catch (error) { bindings.close(); throw error; }
   const controller = new PersistentDesk(profile, initial.installed, { catalog, bindings, charts, chartPreviews, initialChart: initial.chart });
   const previews = profile.crtCameras?.preview && previewPassword ? new CrtCameraPreviews(profile.crtCameras, previewPassword) : undefined;
-  const crtCameras = profile.crtCameras && new CrtCameras(profile.crtCameras, obsPassword, previews);
+  const ptz = profile.crtCameras?.birdDog;
+  const birdDog = ptz && previews && new BirdDogMotion({ ...ptz, port: new BirdDogVisca(ptz.host, { protocol: ptz.protocol }) });
+  const crtCameras = profile.crtCameras && new CrtCameras(profile.crtCameras, obsPassword, previews, birdDog);
   const server = createGateway({ host: profile.host, port: profile.port, origin: profile.origin,
     token: Buffer.from(tokenFile.toString('utf8').trim()), staticRoot: root, tls, peripheralProfile: profile.peripheralProfile, crtCameras }, controller, {
       choices: () => controller.songChoices(), preview: id => controller.songPreview(id),
@@ -75,7 +79,7 @@ export async function serveProfile(input: SessionProfile) {
     });
   try {
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(profile.port, profile.host, () => { server.removeListener('error', reject); resolve(); }); });
-  } catch (error) { try { await controller.close(); } finally { bindings.close(); } throw error; }
+  } catch (error) { try { await controller.close(); } finally { crtCameras?.close(); bindings.close(); } throw error; }
   controller.recordingArchive?.startRetention();
   let shutdown: Promise<void> | undefined;
   return { server, controller, close() {

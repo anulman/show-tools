@@ -2,6 +2,8 @@ import { Schema } from 'effect';
 import type { CrtCameraId, CrtCameraProfile, OfflineCrtCameras, ReadyCrtCameras } from './crt-camera-schema.js';
 import type { CrtCameraPreviews } from './crt-camera-previews.js';
 import { ObsCrtConnection, ObsCrtError, obsSceneUuid, type ObsCrtRequest } from './obs-crt-connection.js';
+import { BirdDogMotionError, type BirdDogMotion } from './birddog-motion.js';
+import type { BirdDogAction } from './birddog-schema.js';
 
 const collection = Schema.decodeUnknownSync(Schema.Struct({ currentSceneCollectionName: Schema.String }));
 const sceneItem = Schema.Struct({
@@ -41,12 +43,17 @@ export class CrtCameras {
   private tail = Promise.resolve();
   private reading: Promise<ReadyCrtCameras | OfflineCrtCameras> | undefined;
   private pendingCuts = 0;
+  private framing = false;
   private startingRecording?: Promise<void>;
 
   constructor(private readonly profile: CrtCameraProfile, private readonly password: string | undefined,
-    readonly previews?: CrtCameraPreviews) {
-    this.offline = { kind: 'offline', cameras: profile.cameras.map(({ id, label }) =>
-      previews?.enabled(id) ? { id, label, previewEnabled: true } : { id, label }) };
+    readonly previews?: CrtCameraPreviews, private readonly birdDog?: BirdDogMotion) {
+    this.offline = { kind: 'offline', cameras: profile.cameras.map(({ id, label }) => {
+      const preview = previews?.enabled(id);
+      const ptz = preview && birdDog && profile.birdDog?.cameraId === id
+        ? { presets: profile.birdDog.presets.map(({ id, label }) => ({ id, label })), offAir: false } : undefined;
+      return { id, label, ...(preview ? { previewEnabled: true } : {}), ...(ptz ? { ptz } : {}) };
+    }) };
   }
 
   snapshot() {
@@ -62,8 +69,32 @@ export class CrtCameras {
       return Promise.resolve({ kind: 'invalid', error: 'Unknown CRT camera' });
     if (this.pendingCuts >= MAX_PENDING_CUTS)
       return Promise.resolve({ kind: 'busy', error: 'Another CRT camera cut is pending' });
+    if (this.framing && cameraId === this.profile.birdDog?.cameraId)
+      return Promise.resolve({ kind: 'busy', error: 'Wait for BirdDog framing to finish before taking it to CRT' });
     this.pendingCuts++;
     return this.enqueue(cameraId).finally(() => { this.pendingCuts--; });
+  }
+
+  controlBirdDog(cameraId: string, action: BirdDogAction, signal: AbortSignal) {
+    const birdDog = this.birdDog;
+    if (!birdDog || this.profile.birdDog?.cameraId !== cameraId || !this.previews?.enabled(cameraId))
+      return Promise.resolve({ status: 404, error: 'BirdDog framing is unavailable for this camera' });
+    if (this.framing || this.pendingCuts)
+      return Promise.resolve({ status: 409, error: 'Another camera action is pending' });
+    this.framing = true;
+    return this.queue(async deadline => {
+      try {
+        await birdDog.run(action, async () => {
+          if (signal.aborted) return false;
+          const current = await this.run(deadline, undefined, false);
+          return !signal.aborted && current.kind === 'applied' &&
+            current.snapshot.cameras.some(camera => camera.id === cameraId && camera.ptz?.offAir);
+        });
+        return { status: 204 };
+      } catch (error) {
+        return { status: 409, error: error instanceof BirdDogMotionError ? error.message : 'BirdDog action was not confirmed. Check framing before trying again.' };
+      }
+    }).finally(() => { this.framing = false; });
   }
 
   ensureRecording() {
@@ -88,10 +119,17 @@ export class CrtCameras {
     this.closed = true;
     this.connection?.close();
     this.previews?.close();
+    this.birdDog?.close();
   }
 
   private enqueue(selected: CrtCameraId | undefined): Promise<CameraCut> {
-    return this.queue(deadline => this.run(deadline, selected));
+    return this.queue(async deadline => {
+      if (selected !== undefined && selected === this.profile.birdDog?.cameraId &&
+        (!this.birdDog || !await this.birdDog.confirmSettled())) {
+        return { kind: 'busy', error: 'BirdDog position is unconfirmed. Keep the current CRT source and check framing.' };
+      }
+      return this.run(deadline, selected);
+    });
   }
 
   private queue<T>(operation: (deadline: number) => Promise<T>): Promise<T> {
@@ -115,17 +153,21 @@ export class CrtCameras {
     }
   }
 
-  private async run(deadline: number, selected: CrtCameraId | undefined): Promise<CameraCut> {
+  private async run(deadline: number, selected: CrtCameraId | undefined, includeRecording = selected === undefined): Promise<CameraCut> {
     try {
       const profile = this.profile;
-      const selectedId = await this.withConnection(deadline, request => profile.mode === 'program-scenes'
+      const program = await this.withConnection(deadline, async request => profile.mode === 'program-scenes'
         ? this.runProgramScenes({ profile, request, selected })
-        : this.runGroup({ profile, request, selected }));
-      const recording = selected === undefined
+        : { selectedId: await this.runGroup({ profile, request, selected }), programUuid: null });
+      const offAir = program.programUuid !== null && program.selectedId !== profile.birdDog?.cameraId &&
+        (profile.birdDog?.offAirSceneUuids.some(uuid => uuid.toLowerCase() === program.programUuid?.toLowerCase()) ?? false);
+      const cameras = offAir ? this.offline.cameras.map(camera =>
+        camera.ptz ? { ...camera, ptz: { ...camera.ptz, offAir: true } } : camera) : this.offline.cameras;
+      const recording = includeRecording
         ? await this.withConnection(deadline, async request =>
           recordingStatus(await request({ requestType: 'GetRecordStatus' })).outputActive).catch(() => undefined)
         : undefined;
-      return { kind: 'applied', snapshot: { kind: 'ready', cameras: this.offline.cameras, selectedId,
+      return { kind: 'applied', snapshot: { kind: 'ready', cameras, selectedId: program.selectedId,
         ...(recording === undefined ? {} : { recording }) } };
     } catch (error) {
       const target = this.profile.mode === 'program-scenes' ? 'Program scenes' : 'camera group';
@@ -141,7 +183,7 @@ export class CrtCameras {
 
   private async runProgramScenes({ profile, request, selected }: {
     profile: ProgramScenesProfile; request: ObsCrtRequest; selected: CrtCameraId | undefined;
-  }): Promise<CrtCameraId | null> {
+  }) {
     const readProgram = async () => {
       await this.checkCollection(request);
       // Omitting canvasUuid selects the main canvas, where OBS publishes Program.
@@ -172,7 +214,7 @@ export class CrtCameras {
           throw new ObsCrtError('OBS did not confirm the CRT camera Program cut');
       }
     }
-    return allowed.find(camera => camera.sceneUuid === programUuid)?.id ?? null;
+    return { selectedId: allowed.find(camera => camera.sceneUuid === programUuid)?.id ?? null, programUuid };
   }
 
   private async runGroup({ profile, request, selected }: {

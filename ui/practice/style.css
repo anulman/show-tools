@@ -222,6 +222,26 @@
 .crt-camera-pad[aria-disabled=true][aria-pressed=true]{background:#8d3e29;opacity:1}
 .crt-camera-key{flex:none;min-width:1.5em;padding:.1em .25em;border:1px solid currentColor;border-radius:4px;font:inherit;font-size:.8em}
 .crt-camera-live{flex:none;font-size:.73em;letter-spacing:.04em}
+.crt-camera-pads:has(.birddog-camera)>.crt-camera-pad{align-self:start}
+.birddog-camera{grid-column:span 2;min-width:0;display:grid;align-content:start;gap:8px;padding:8px;border:1px solid var(--line);border-radius:6px;background:#f6f8f0}
+.birddog-camera .crt-camera-preview{justify-self:center;width:min(100%,480px)}
+.birddog-camera video{pointer-events:auto}
+.birddog-camera .birddog-gestures-ready{cursor:grab}
+.birddog-camera .birddog-gestures-ready:active{cursor:grabbing}
+.birddog-controls{display:grid;gap:6px;font-size:12px}
+.birddog-controls button{min-height:44px;padding:6px 9px}
+.birddog-controls button[aria-disabled=true]{cursor:default;opacity:.45}
+.birddog-controls button[aria-disabled=true]:hover{background:#f6f8f0}
+.birddog-presets,.birddog-save{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.birddog-presets button{min-width:64px;max-width:100%;overflow-wrap:anywhere}
+.birddog-confirmation{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px;border:1px solid #d8b88a;border-radius:4px}
+.birddog-confirmation :is(select,span){flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
+.birddog-confirmation select{min-height:44px;padding:6px;background:var(--paper)}
+.birddog-trim summary{display:list-item;cursor:pointer;padding:11px 0;min-height:44px}
+.birddog-nudges{display:flex;flex-wrap:wrap;gap:4px}
+.birddog-nudges button{width:44px;font-size:16px;line-height:1}
+.birddog-status,.birddog-dirty{margin:0;color:var(--muted);overflow-wrap:anywhere}
+.birddog-dirty,.birddog-status-error{color:#854b3c}
 @media(max-width:700px){
   .crt-cameras{margin-bottom:12px;padding:12px}
   .crt-camera-pads{grid-template-columns:repeat(2,minmax(0,1fr))}
