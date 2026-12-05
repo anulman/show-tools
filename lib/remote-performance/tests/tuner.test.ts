@@ -1,3 +1,4 @@
+import { plainTransportChart } from './session-fixture.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -28,12 +29,13 @@ test('stopped native tuner publishes telemetry and Panic clears tuning and fence
       if (host.exitCode !== null) throw new Error('Native host exited');
       try { await stat(socket); break; } catch { await delay(10); }
     }
-    assert.ok(song.compiled);
-    const packet = Buffer.from(compiledProgramBytes(song.compiled));
+    const compiled = plainTransportChart();
+    assert.ok(compiled);
+    const packet = Buffer.from(compiledProgramBytes(compiled));
     const profiles = Array.from({ length: 6 }, (_, profile) => ({ profile, effects: [] }));
     const hash = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
-    const manifest = Buffer.from(JSON.stringify({ id: song.id, description: song.description, compiled: song.compiled, practice: song.practice,
-      takeCount: song.compiled.takes.length, packetSha256: hash(packet), profilesSha256: hash(encodeInitialProfiles(profiles)) }));
+    const manifest = Buffer.from(JSON.stringify({ id: song.id, description: song.description, compiled: compiled, practice: song.practice,
+      takeCount: compiled.takes.length, packetSha256: hash(packet), profilesSha256: hash(encodeInitialProfiles(profiles)) }));
     await prepareHost(socket, manifest, packet, profiles);
     const connected = new NativeInstrument(socket);
     instrument = connected;
@@ -105,7 +107,7 @@ test('the loaded chart starts a recording scale through the native remote utilit
       try { await stat(socket); break; } catch { await delay(10); }
     }
     const capture = { profile: 0, slots: [0, 1, 2, 3, 4, 5, 6, 7], target: { root: 52, scale: 'major' } };
-    const compiled = decodeCompiledSong({ ...song.compiled, noteBanks: [{
+    const compiled = decodeCompiledSong({ ...plainTransportChart(), noteBanks: [{
       buttonId: 'R2', toleranceMs: 100, notes: [{ slot: 0, at: { bar: 1, beat: 0 } }],
       capture: { ...capture, requiredBeforeStart: true },
     }] });

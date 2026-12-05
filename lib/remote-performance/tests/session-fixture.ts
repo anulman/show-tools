@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import song from '../../../songs/dance-yrself-clean.js';
@@ -6,10 +7,18 @@ import type { VoiceEffectConfiguration } from '../../performance/model.js';
 import { encodeInitialProfiles } from '../commands.js';
 import { validateInstalledPackage } from '../prepare.js';
 import { decodeSessionProfile } from '../session-profile.js';
-import { NativeTargetSchema, DeskViewSchema, type DeskController } from '../session-schema.js';
+import { NativeTargetSchema, DeskViewSchema, type DeskController, type NativeTarget } from '../session-schema.js';
 import { Schema } from 'effect';
+import { PF } from '../../performance/wasm-abi.js';
 
-export function installedPackage(compiled = song.compiled,
+export function plainTransportChart() {
+  const compiled = song.compiled;
+  if (!compiled || compiled.preflight?.cues.length !== 0) return compiled;
+  const { preflight, ...withoutReference } = compiled;
+  return withoutReference;
+}
+
+export function installedPackage(compiled = plainTransportChart(),
   configurations: readonly VoiceEffectConfiguration[] = Array.from({ length: 6 }, (_, profile) => ({ profile, effects: [] }))) {
   if (!compiled) throw new Error('Missing compiled song');
   const packet = Buffer.from(compiledProgramBytes(compiled));
@@ -34,4 +43,27 @@ export function deskFixture(overrides: Partial<DeskController> = {}): DeskContro
 export async function until<T>(read: () => T | undefined, message: string | (() => string) = 'condition timed out'): Promise<T> {
   for (let count = 0; count < 800; count++) { const value = read(); if (value !== undefined) return value; await new Promise(resolve => setTimeout(resolve, 10)); }
   throw new Error(typeof message === 'string' ? message : message());
+}
+
+export async function finishChartReference(controller: DeskController, target: NativeTarget) {
+  const state = () => {
+    const audio = controller.snapshot().audio;
+    return audio.kind === 'ready' ? audio.performance.state : undefined;
+  };
+  const routing = (await until(() => state()?.preflightStage === 1 ? state() : undefined)).inputRouting;
+  assert(routing);
+  const input = { producer: 3, session: routing.sessionHighWatermark + 1, bindingGeneration: routing.bindingGeneration };
+  assert.equal((await controller.command(target, { command: 'inputAttach',
+    args: { ...input, kind: 'pointer', releasedMask: 16, heldMask: 0 } })).outcome, 'applied');
+  let sequence = 0;
+  const press = async () => {
+    for (const value of [1, 0])
+      assert.equal((await controller.command(target, { command: 'inputEvent',
+        args: { ...input, sequence: ++sequence, input: 4, value } })).outcome, 'applied');
+  };
+  await press();
+  await until(() => state()?.preflightStage === PF.PREFLIGHT_AWAITING_START ? true : undefined);
+  await press();
+  assert.equal((await controller.command(target, { command: 'inputRevoke',
+    args: { producer: input.producer, session: input.session } })).outcome, 'applied');
 }

@@ -10,7 +10,7 @@ import { DEFAULT_BUTTON_BINDINGS } from '../../performance/input-bindings.js';
 import { serveProfile } from '../server.js';
 import { decodeSessionProfile } from '../session-profile.js';
 import { withPeripheralMaintenance } from '../../peripherals/maintenance.js';
-import { sessionProfile, until } from './session-fixture.js';
+import { finishChartReference, sessionProfile, until } from './session-fixture.js';
 
 const ids = ['dance-yrself-clean', 'drunk-girls', 'tribulations'];
 
@@ -65,7 +65,7 @@ test('packaged catalog supports named publication without disturbing the loaded 
       assert.deepEqual(await named(ids[1]), original);
     });
     const attempts = await Promise.all([put(ids[1], '\uFEFF' + a, original.chartVersion), put(ids[1], '\uFEFF' + b, original.chartVersion)]);
-    assert.deepEqual(attempts.map(res => res.status).sort(), [200, 409]);
+    assert.deepEqual(attempts.map(res => res.status).sort(), [200, 409], (await Promise.all(attempts.map(res => res.clone().text()))).join("\n"));
     const winner = await attempts.find(res => res.status === 200)!.json();
     assert.deepEqual(await named(ids[1]), winner);
     assert.deepEqual(await named(ids[2]), untouched);
@@ -114,6 +114,7 @@ test('packaged catalog supports named publication without disturbing the loaded 
     const target = { attempt: ready.attempt, hostEpoch: ready.performance.hostEpoch };
     assert.equal((await controller.command(target, { command: 'start',
       args: { bpm: 144, countInBars: 0, startBar: 1, endBar: 8, loop: true } })).outcome, 'applied');
+    await finishChartReference(controller, target);
     const playing = await until(() => {
       const now = performance();
       return now?.performance.state.phase === 'playing' ? now : undefined;
