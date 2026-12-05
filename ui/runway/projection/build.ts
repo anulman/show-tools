@@ -92,11 +92,17 @@ async function canonicalChart(id: string, xml: string) {
       || source.spreadsheetId !== song.chart.spreadsheetId || mapping.spreadsheetId !== source.spreadsheetId) {
     throw new Error(`Worksheet archive and chart identity disagree for ${id}`);
   }
-  const binding = bindingsFor(source, mapping, song);
+  const rows = [...source.values];
+  const barRow = rows[mapping.barRow - 1];
+  if (barRow?.[0] === 'Lead-in') rows[mapping.barRow - 1] = ['Bar', ...barRow.slice(1)];
+  for (const { buttonId, cueRow } of mapping.controls) {
+    const cells = rows[cueRow - 1];
+    if (cells?.[0] === 'follow') rows[cueRow - 1] = [buttonId, ...cells.slice(1)];
+  }
+  const binding = bindingsFor({ ...source, values: rows }, mapping, song);
   const phone = binding.defaults.Phone;
   const pitchedGlockenspiel = phone && source.values[phone.arrangementRow - 1]?.[0]?.trim() === 'AF - Glockenspiel'
     && song.externalSamples?.some(sample => sample.voiceId === 'glockenspiel' && sample.slot === PITCHED_MOTION_SLOT && !sample.asset);
-  const rows = [...source.values];
   if (pitchedGlockenspiel) {
     const authored = rows[phone.cueRow - 1];
     const glockenspiel = rows[phone.arrangementRow - 1];

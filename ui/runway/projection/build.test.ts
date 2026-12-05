@@ -33,6 +33,11 @@ test('hosted score preserves the browsing set and maps all registered Desk chart
   assert.equal(someoneGreat?.title, 'Someone Great');
   assert.equal(someoneGreat?.live?.columns.length, 179);
   assert.equal(someoneGreat?.live?.songId, 'someone-great');
+  const sweepIndex = someoneGreat.lanes.findIndex(lane => lane.label === 'Sweep Synth');
+  assert.ok(sweepIndex >= 0);
+  assert.deepEqual(someoneGreat.lanes[sweepIndex].controlIds, ['R2']);
+  assert.deepEqual(someoneGreat.bars.filter(bar => ['BO', 'BP', 'BQ', 'BR', 'BS', 'BT', 'BU', 'BV'].includes(bar.column))
+    .map(bar => bar.cells[sweepIndex]?.text), Array(8).fill("-'"));
   const glockenspiel = someoneGreat?.lanes.find(lane => lane.label === 'Glockenspiel');
   assert.ok(glockenspiel);
   assert.deepEqual(glockenspiel.controlIds, ['Phone']);
