@@ -894,6 +894,57 @@ test('canonical Drunk Girls pickup loop restarts in 0.8 and crosses numbered one
   } finally { native.dispose(); }
 });
 
+test('All I Want trims both pickup takes and follows the grid on half-beat late presses', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/all-i-want.musicxml', import.meta.url), 'utf8'));
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const cue = (name: string, kind: string) => {
+    const action = song.cues.find(item => item.sourceName === name && item.kind === kind);
+    assert(action);
+    return action;
+  };
+  const take = (name: string) => native.compiledTake(song.takes.findIndex(item => item.sourceName === name));
+  const first = cue('lead', 'arm').bar;
+  let elapsed = 0;
+  let input = .25;
+  const advance = (bar: number, beat: number) => {
+    const target = ((bar - first) * 4 + beat + 1) * 4000;
+    assert(elapsed <= target);
+    while (elapsed < target) {
+      const count = Math.min(256, target - elapsed);
+      render(native, count, input);
+      native.events();
+      elapsed += count;
+    }
+  };
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'pickup-cuts', bpm: 120, countInBars: 0, startBar: first });
+    advance(first, 2); native.control({ id: 'R1' });
+    advance(cue('lead', 'commit').bar, 2); native.control({ id: 'R1' });
+    advance(cue('lead', 'play').bar, 2.375); native.control({ id: 'R1' });
+    advance(cue('ahoh', 'commit').bar, 2.125); native.control({ id: 'R1' });
+    advance(cue('lala', 'arm').bar, 2.75); native.control({ id: 'R2' });
+    advance(cue('lala', 'commit').bar, 2.75); native.control({ id: 'R2' });
+    advance(cue('lala', 'commit').bar, 3.125);
+    assert.equal(take('ahoh').frames, 30000);
+    assert.equal(take('lala').frames, 32000);
+    input = 0;
+    for (const [name, late] of [['ahoh', .5], ['lala', .6]] as const) {
+      const play = cue(name, 'play');
+      assert(play.cueBeat !== null);
+      advance(play.bar, play.cueBeat + late);
+      native.control({ id: play.buttonId });
+      assert(render(native, 64, 0).some(sample => sample > .1), name);
+      elapsed += 64;
+      assert(Math.abs(take(name).phase - (late * 4000 + 64)) <= 2, name);
+    }
+    advance(cue('lala', 'play').bar + 3, 0);
+    assert.equal(take('ahoh').selectionIndex, null);
+    assert.equal(take('lala').selectionIndex, null);
+  } finally { native.dispose(); }
+});
+
 test('canonical All I Want follows the written backing without vocal preflight', async () => {
   const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/all-i-want.musicxml', import.meta.url), 'utf8'));
   assert(song.executable);
