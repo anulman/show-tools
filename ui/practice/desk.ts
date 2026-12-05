@@ -1084,7 +1084,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
           return first === last ? first : `${first}–${last}`;
         });
         const singleBar = ranges.length === 1 && source.begin.bar + 1 === source.end.bar;
-        hint.textContent = `Chart shake plays in ${singleBar ? 'bar' : 'bars'} ${ranges.join(', ')}`;
+        const wholeSong = ranges.length === 1 && source.begin.bar === 1
+          && source.end.bar === currentChart.annotatedThroughBar + 1;
+        hint.textContent = wholeSong ? 'Chart shake plays throughout the song'
+          : `Chart shake plays in ${singleBar ? 'bar' : 'bars'} ${ranges.join(', ')}`;
         group.append(hint);
       }
     }

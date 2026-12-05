@@ -18,6 +18,12 @@
     <div class="controls">
       <p id="shake-status" role="status"></p>
       <button id="shake-action" type="button" disabled>Connect to Desk</button>
+      <div class="secondary-actions">
+        <button id="shake-recalibrate" type="button" disabled>Recalibrate</button>
+        <button id="shake-copy-log" type="button" disabled>Copy last run log</button>
+      </div>
+      <p id="shake-copy-status" role="status"></p>
+      <textarea id="shake-log" aria-label="Phone shake run log" readonly hidden></textarea>
     </div>
   </main>
   <script type="module" src="./app.js"></script>

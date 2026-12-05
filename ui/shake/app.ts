@@ -9,8 +9,14 @@ const statusText = document.getElementById('shake-status');
 const action = document.getElementById('shake-action');
 if (!songTitle || !instrumentName || !statusText || !(action instanceof HTMLButtonElement)) throw new Error('Phone shake page is incomplete.');
 
+const recalibrate = document.querySelector<HTMLButtonElement>('#shake-recalibrate');
+const copy = document.querySelector<HTMLButtonElement>('#shake-copy-log');
+const copyStatus = document.getElementById('shake-copy-status');
+const logOutput = document.querySelector<HTMLTextAreaElement>('#shake-log');
+if (!recalibrate || !copy || !copyStatus || !logOutput) throw new Error('Phone shake diagnostics are incomplete.');
+
 const auth = createHardwareAuth({ endpoint: new URL('/api/session', location.href).href });
-const elements = { songTitle, instrumentName, statusText, action };
+const elements = { songTitle, instrumentName, statusText, action, copy, recalibrate };
 let desk: RemoteDesk | undefined;
 let view: DeskView | undefined;
 let instrument: ReturnType<typeof shakeInstrument>;
@@ -26,6 +32,9 @@ function showStatus(message: string, label: string, disabled = false) {
 }
 
 function render() {
+  elements.copy.disabled = !motion.hasLog();
+  elements.recalibrate.disabled = desk?.connection.kind !== 'connected' || !instrument
+    || view?.audio.kind !== 'ready' || motionStatus.kind === 'enabling';
   const title = view?.song.chart.title ?? '';
   const name = instrument?.name ?? '';
   if (elements.songTitle.textContent !== title) elements.songTitle.textContent = title;
@@ -58,11 +67,12 @@ function observe(currentDesk: RemoteDesk, next: DeskView) {
   view = next;
   if (currentDesk.connection.kind === 'connected' && instrument && next.audio.kind === 'ready') {
     const session = currentDesk.performance();
-    const { phase, runId, preflightStage } = next.audio.performance.state;
+    const { phase, runId, preflightStage, bar, beat } = next.audio.performance.state;
     motion.observe({
       scope: session.inputScope,
       instrument,
       runId: !preflightStage && (phase === 'playing' || phase === 'count-in') ? runId : undefined,
+      position: { bar, beat, playing: phase === 'playing' },
       send: (slot, ids) => session.control({ id: 'external', slot }, ids),
     });
   } else motion.observe(undefined);
@@ -102,6 +112,23 @@ async function connect(allowPrompt: boolean) {
 elements.action.addEventListener('click', () => {
   if (desk?.connection.kind === 'connected') void motion.enable();
   else void connect(true);
+});
+recalibrate.addEventListener('click', () => { void motion.enable(true); });
+copy.addEventListener('click', async () => {
+  const text = motion.logText();
+  if (!text) return;
+  logOutput.hidden = true;
+  try {
+    await navigator.clipboard.writeText(text);
+    copyStatus.textContent = 'Copied.';
+  } catch {
+    logOutput.value = text;
+    logOutput.hidden = false;
+    logOutput.focus();
+    logOutput.select();
+    logOutput.setSelectionRange(0, text.length);
+    copyStatus.textContent = 'Log selected. Use your phone’s Copy command.';
+  }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) motion.suspend(); });
 window.addEventListener('pagehide', () => {

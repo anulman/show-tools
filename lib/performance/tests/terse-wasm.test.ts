@@ -11,6 +11,7 @@ import { readMusicXmlSong } from '../musicxml-song.js';
 import { NativePerformance } from '../wasm-performance.js';
 import { PF } from '../wasm-abi.js';
 import { TunerStateSchema } from '../../tuner/schema.js';
+import christmas from '../../../songs/christmas.js';
 import tribulations from '../../../songs/tribulations.js';
 
 const module = await WebAssembly.compile(await readFile(new URL('../../../ui/practice/wasm/manual-clock.wasm', import.meta.url)));
@@ -100,6 +101,32 @@ test('external sample triggers overlap inside the canonical window and stop on t
     native.stop(); assert(render(native, 100).every(value => value === 0));
     assert.throws(() => native.prepareExternalSample(0, new Float32Array([NaN])));
   } finally { native.dispose(); }
+});
+
+test('the two live phone instruments sound in previously excluded bars', async () => {
+  for (const [entry, voiceId, bars] of [
+    [christmas, 'sleigh-bells', [1, 20, 55, 109]],
+    [tribulations, 'tambourine', [1, 60, 136, 160]],
+  ] as const) {
+    const song = entry.compiled;
+    assert(song);
+    const native = engine(Array.from(encodeCompiledProgram(song)), undefined, 48000);
+    try {
+      const assets = await prepareDeclaredExternalAssets(song.externalSamples?.filter(sample => sample.voiceId === voiceId) ?? []);
+      assert(assets.length);
+      for (const { slot, bytes } of assets) native.prepareExternalWav(slot, bytes);
+      native.prepareLiveEffects([]);
+      for (const bar of bars) {
+        native.start({ runId: `whole-song-motion-${bar}`, bpm: 120, countInBars: 0, startBar: bar, endBar: bar });
+        until(native, bar);
+        native.triggerExternal(assets[0].slot);
+        assert(render(native, 512, 0).some(value => Math.abs(value) > 1e-6), `${voiceId} at bar ${bar}`);
+        native.stop();
+      }
+    } finally {
+      native.dispose();
+    }
+  }
 });
 
 test('manual per-note instrument hits select supplied order, skip missed notes and never autoplay', () => {
@@ -993,7 +1020,7 @@ test('Tribulations uses the same four recorded samples for Audition and chart pl
   assert(tribulations.compiled);
   const native = engine(Array.from(encodeCompiledProgram(tribulations.compiled)), undefined, 48000);
   try {
-    const samples = await prepareDeclaredExternalAssets(tribulations.compiled.externalSamples);
+    const samples = await prepareDeclaredExternalAssets(tribulations.compiled.externalSamples?.filter(sample => sample.voiceId === 'tambourine'));
     assert.deepEqual(samples.map(sample => sample.slot), [0, 1, 2, 3]);
     for (const { slot, bytes } of samples) native.prepareExternalWav(slot, bytes);
     const auditions: Float32Array[] = [];
@@ -1011,13 +1038,10 @@ test('Tribulations uses the same four recorded samples for Audition and chart pl
       native.auditionTambourine(0);
     }
 
-    native.start({ runId: 'outside-window', bpm: 120, countInBars: 0, startBar: 1, endBar: 1 });
+    native.start({ runId: 'early-chart-motion', bpm: 120, countInBars: 0, startBar: 1, endBar: 1 });
     until(native, 1);
     native.control({ id: 'external', slot: 0 });
-    assert(render(native, 2048, 0).every(value => value === 0), 'chart input outside the window is silent');
-    native.auditionTambourine(0);
-    native.auditionTambourine(127, 0);
-    assert.deepEqual(render(native, 2048, 0), auditions[0], 'running audition bypasses only the chart window');
+    assert.deepEqual(render(native, 2048, 0), auditions[0], 'chart motion sounds on the opening bar');
     native.stop();
     assert.throws(() => native.auditionTambourine(127, 0), 'Stop disarms audition');
 
