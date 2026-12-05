@@ -232,7 +232,9 @@
 .birddog-controls button[aria-disabled=true]{cursor:default;opacity:.45}
 .birddog-controls button[aria-disabled=true]:hover{background:#f6f8f0}
 .birddog-presets,.birddog-save{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.birddog-presets button{min-width:64px;max-width:100%;overflow-wrap:anywhere}
+.birddog-presets :is(button,.birddog-name-editor){min-width:64px;max-width:100%;overflow-wrap:anywhere}
+.birddog-name-editor{min-height:44px;padding:12px 9px;border:1px solid var(--line);border-radius:4px;background:var(--paper);cursor:text}
+.birddog-name-editor:focus{outline:2px solid currentColor;outline-offset:-2px}
 .birddog-confirmation{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px;border:1px solid #d8b88a;border-radius:4px}
 .birddog-confirmation :is(select,span){flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
 .birddog-confirmation select{min-height:44px;padding:6px;background:var(--paper)}

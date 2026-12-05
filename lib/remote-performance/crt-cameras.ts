@@ -3,7 +3,8 @@ import type { CrtCameraId, CrtCameraProfile, OfflineCrtCameras, ReadyCrtCameras 
 import type { CrtCameraPreviews } from './crt-camera-previews.js';
 import { ObsCrtConnection, ObsCrtError, obsSceneUuid, type ObsCrtRequest } from './obs-crt-connection.js';
 import { BirdDogMotionError, type BirdDogMotion } from './birddog-motion.js';
-import type { BirdDogAction } from './birddog-schema.js';
+import type { BirdDogAction, BirdDogRename } from './birddog-schema.js';
+import type { BirdDogPresetNames } from './birddog-preset-names.js';
 
 const collection = Schema.decodeUnknownSync(Schema.Struct({ currentSceneCollectionName: Schema.String }));
 const sceneItem = Schema.Struct({
@@ -36,7 +37,8 @@ type CameraCut =
   | { kind: 'unavailable'; error: string; snapshot: OfflineCrtCameras };
 
 export class CrtCameras {
-  private readonly offline: OfflineCrtCameras;
+  private readonly baseCameras: OfflineCrtCameras['cameras'];
+  private presetLabels: NonNullable<OfflineCrtCameras['cameras'][number]['ptz']>['presets'] = [];
   private connection: ObsCrtConnection | undefined;
   private retryAt = 0;
   private closed = false;
@@ -46,19 +48,38 @@ export class CrtCameras {
   private startingRecording?: Promise<void>;
 
   constructor(private readonly profile: CrtCameraProfile, private readonly password: string | undefined,
-    readonly previews?: CrtCameraPreviews, private readonly birdDog?: BirdDogMotion) {
-    this.offline = { kind: 'offline', cameras: profile.cameras.map(({ id, label }) => {
+    readonly previews?: CrtCameraPreviews, private readonly birdDog?: BirdDogMotion,
+    private readonly presetNames?: BirdDogPresetNames) {
+    const ptz = profile.birdDog;
+    if (ptz) this.presetLabels = (presetNames?.read(ptz.cameraId, ptz.presets) ?? ptz.presets).map(({ id, label }) => ({ id, label }));
+    this.baseCameras = profile.cameras.map(({ id, label }) => {
       const preview = previews?.enabled(id);
       const ptz = preview && birdDog && profile.birdDog?.cameraId === id
-        ? { presets: profile.birdDog.presets.map(({ id, label }) => ({ id, label })), offAir: false } : undefined;
+        ? { presets: this.presetLabels, offAir: false } : undefined;
       return { id, label, ...(preview ? { previewEnabled: true } : {}), ...(ptz ? { ptz } : {}) };
-    }) };
+    });
+  }
+
+  private cameraList(offAir: boolean): OfflineCrtCameras['cameras'] {
+    if (!this.profile.birdDog) return this.baseCameras;
+    return this.baseCameras.map(camera =>
+      camera.ptz ? { ...camera, ptz: { presets: this.presetLabels, offAir } } : camera);
+  }
+
+  renameBirdDogPreset(command: BirdDogRename): ReturnType<BirdDogPresetNames["rename"]> {
+    const ptz = this.profile.birdDog;
+    if (!this.presetNames || !ptz || ptz.cameraId !== command.cameraId)
+      return { status: 404, error: 'Preset naming is unavailable for this camera.' };
+    const result = this.presetNames.rename(command, ptz.presets);
+    if (result.status === 204) this.presetLabels = result.presets.map(({ id, label }) => ({ id, label }));
+    return result;
   }
 
   snapshot() {
     if (!this.reading) {
       this.reading = this.enqueue(undefined).then(result =>
-        result.kind === 'applied' ? result.snapshot : this.offline).finally(() => { this.reading = undefined; });
+        result.kind === 'applied' || result.kind === 'unavailable' ? result.snapshot
+          : { kind: 'offline', cameras: this.cameraList(false) } satisfies OfflineCrtCameras).finally(() => { this.reading = undefined; });
     }
     return this.reading;
   }
@@ -103,7 +124,9 @@ export class CrtCameras {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
+    this.presetNames?.close();
     this.connection?.close();
     this.previews?.close();
     this.birdDog?.close();
@@ -143,17 +166,15 @@ export class CrtCameras {
       // Older open Desk tabs still decode the tally for their framing controls.
       const offAir = program.programUuid !== null && program.selectedId !== profile.birdDog?.cameraId &&
         (profile.birdDog?.offAirSceneUuids?.some(uuid => uuid.toLowerCase() === program.programUuid?.toLowerCase()) ?? false);
-      const cameras = offAir ? this.offline.cameras.map(camera =>
-        camera.ptz ? { ...camera, ptz: { ...camera.ptz, offAir: true } } : camera) : this.offline.cameras;
       const recording = selected === undefined
         ? await this.withConnection(deadline, async request =>
           recordingStatus(await request({ requestType: 'GetRecordStatus' })).outputActive).catch(() => undefined)
         : undefined;
-      return { kind: 'applied', snapshot: { kind: 'ready', cameras, selectedId: program.selectedId,
+      return { kind: 'applied', snapshot: { kind: 'ready', cameras: this.cameraList(offAir), selectedId: program.selectedId,
         ...(recording === undefined ? {} : { recording }) } };
     } catch (error) {
       const target = this.profile.mode === 'program-scenes' ? 'Program scenes' : 'camera group';
-      return { kind: 'unavailable', snapshot: this.offline, error: error instanceof ObsCrtError ? error.message : 'Cannot read the configured OBS ' + target };
+      return { kind: 'unavailable', snapshot: { kind: 'offline', cameras: this.cameraList(false) }, error: error instanceof ObsCrtError ? error.message : 'Cannot read the configured OBS ' + target };
     }
   }
 

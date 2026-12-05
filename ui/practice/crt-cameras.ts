@@ -4,7 +4,7 @@ import type { RemoteDesk } from './remote-session.js';
 import { mountBirdDogPanel } from './birddog-panel.js';
 import { mountCameraPreview } from './crt-camera-preview.js';
 
-type CameraDesk = Pick<RemoteDesk, 'cameraSnapshot' | 'cutCamera' | 'openCameraPreview' | 'controlBirdDog'>;
+type CameraDesk = Pick<RemoteDesk, 'cameraSnapshot' | 'cutCamera' | 'openCameraPreview' | 'controlBirdDog' | 'renameBirdDogPreset'>;
 type Connection = { desk: CameraDesk; lifetime: AbortController };
 type CameraPad = {
   camera: CrtCamera;
@@ -15,7 +15,7 @@ type CameraPad = {
 const hasPreview = (camera: CrtCamera) => 'previewEnabled' in camera && camera.previewEnabled === true;
 type CameraView = CrtCameraSnapshot | { kind: 'unavailable'; cameras: readonly CrtCamera[] };
 const POLL_INTERVAL_MS = 1500;
-const CAMERA_SHORTCUTS = ['1', '2', '3'];
+const CAMERA_SHORTCUTS = ['8', '9', '0'];
 
 export function mountCrtCameras(elements: {
   panel: HTMLElement;
@@ -88,6 +88,16 @@ export function mountCrtCameras(elements: {
               video: preview.video,
               signal,
               control: action => controlFraming(current, camera, action, signal),
+              rename: async command => {
+                try {
+                  await current.desk.renameBirdDogPreset({ cameraId: camera.id, ...command }, signal);
+                } finally {
+                  if (!signal.aborted && connection === current && !pendingCut) {
+                    cancelPoll();
+                    void refresh(current);
+                  }
+                }
+              },
             });
           }
           preview.frame.append(live);

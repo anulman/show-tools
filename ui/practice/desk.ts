@@ -1537,13 +1537,14 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }, { signal: mountSignal });
   for (const element of [elements['count-in'], elements['end-bar']]) element.addEventListener('change', () => render(state), { signal: mountSignal });
 
+  const textEntry = 'input,select,textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
   window.addEventListener('wheel', event => {
     if (!acceptsRouteInput() || !inputPolicy.allowsDomInput() || !audio || !isRunning() || (!song?.compiled?.rotation && !song?.compiled?.knobCues?.length) || !Number.isFinite(event.deltaY) || event.deltaY === 0
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('input,select,textarea,[contenteditable=true],details[open]')
+    if (target?.closest(textEntry + ',details[open]')
       || document.querySelector('dialog[open]')
-      || document.activeElement?.closest('input,select,textarea,[contenteditable=true]')) return;
+      || document.activeElement?.closest(textEntry)) return;
     event.preventDefault(); void act(() => rotate(event.deltaY, 'keyboard'));
   }, { passive: false, signal: mountSignal });
 
@@ -1561,7 +1562,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     }
     const target = event.target instanceof Element ? event.target : null;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-      || keyboardFocusBlocksShortcut(event.code, Boolean(target?.closest('input,select,textarea,[contenteditable=true]')), Boolean(target?.closest('button,summary,a,[role=button]')))) return;
+      || keyboardFocusBlocksShortcut(event.code, Boolean(target?.closest(textEntry)), Boolean(target?.closest('button,summary,a,[role=button]')))) return;
     const control = CONTROLS.find(control => control.key === event.code);
     if (!control && event.code !== 'Space') return;
     event.preventDefault(); heldKeys.add(event.code);
