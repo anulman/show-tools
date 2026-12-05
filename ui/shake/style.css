@@ -4,19 +4,26 @@
   background: #141613;
 }
 
-body { margin: 0; }
+html, body {
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+}
 
 main {
   box-sizing: border-box;
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  gap: clamp(1.5rem, 6vh, 3rem);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: clamp(.5rem, 2dvh, 1.5rem);
   width: min(100%, 32rem);
-  min-height: 100vh;
-  min-height: 100svh;
+  height: 100vh;
+  height: 100dvh;
   margin-inline: auto;
-  padding: max(1.75rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
-    max(1.75rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+  padding: calc(env(safe-area-inset-top) + clamp(1rem, 4dvh, 2rem))
+    max(1.25rem, env(safe-area-inset-right))
+    calc(env(safe-area-inset-bottom) + clamp(1rem, 4dvh, 2rem))
+    max(1.25rem, env(safe-area-inset-left));
 }
 
 h1 {
@@ -60,7 +67,6 @@ button {
   font: inherit;
   font-size: 1.125rem;
   font-weight: 700;
-  touch-action: manipulation;
 }
 
 button:disabled {
@@ -91,4 +97,30 @@ button:focus-visible {
 .secondary-actions button:disabled { opacity: .55; }
 #shake-copy-status { margin: .6rem 0 0; }
 #shake-copy-status:empty { display: none; }
-#shake-log { box-sizing: border-box; width: 100%; min-height: 7em; }
+#shake-log {
+  box-sizing: border-box;
+  width: 100%;
+  height: 3.25rem;
+  font-size: 1rem;
+  resize: none;
+}
+
+@media (max-height: 520px) {
+  #shake-song { font-size: clamp(1.5rem, 6vw, 2rem); }
+  #shake-instrument { margin-top: .35rem; font-size: 1rem; }
+  #shake-status { margin-bottom: .5rem; line-height: 1.25; }
+  button { min-height: 3rem; padding-block: .45rem; }
+  .secondary-actions { margin-top: .5rem; }
+  .secondary-actions button { min-height: 2.75rem; }
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  main {
+    width: min(100%, 48rem);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  h1 { grid-column: 1 / -1; }
+  .controls { align-self: end; }
+}
