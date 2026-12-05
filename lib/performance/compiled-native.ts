@@ -32,7 +32,8 @@ function encodeProgram(song: CompiledSong): Float64Array {
   const profiles = profileRows.length ? [PF.COMPILED_PROFILES_MAGIC, profileRows.length / PF.COMPILED_PROFILES_FIELDS, ...profileRows] : [];
   const tailBar = song.chart.bars.at(-1);
   const tail = tailBar?.label === 'Tail' ? [PF.COMPILED_TAIL_MAGIC, song.tail ? 1 : 0, tailBar.bar] : [];
-  const legacy = song.inputBindings === undefined && !song.releaseCapturePairs?.length && !song.playbackPairs?.length && !profileRows.length && !song.readyLayerAnchorIds?.length && song.notationVersion === 'dyc-v1' && !song.externalSamples?.length && !song.noteBanks?.length && !song.knobCues?.length && !song.preflight && !tail.length && song.cues.every(cue =>
+  const muteToggleMask = song.voices.reduce((mask, voice) => voice.muteToggle ? mask | (1 << CONTROL_IDS.indexOf(voice.buttonId)) : mask, 0);
+  const legacy = !muteToggleMask && song.inputBindings === undefined && !song.releaseCapturePairs?.length && !song.playbackPairs?.length && !profileRows.length && !song.readyLayerAnchorIds?.length && song.notationVersion === 'dyc-v1' && !song.externalSamples?.length && !song.noteBanks?.length && !song.knobCues?.length && !song.preflight && !tail.length && song.cues.every(cue =>
     !cue.captureReplacement && !cue.guaranteedStop && cue.launchPolicy === 'autoplay' && cue.playbackMode === 'loop' && cue.groupId === null && cue.sourceName === null
     && (cue.execution.kind !== 'beat' || !cue.execution.barOffset));
   const cueFields = legacy ? PF.COMPILED_LEGACY_CUE_FIELDS : PF.COMPILED_CUE_FIELDS;
@@ -138,7 +139,8 @@ function encodeProgram(song: CompiledSong): Float64Array {
       ...(followModes ? [event.mode] : [])])] : [];
   const readyLayers = song.readyLayerAnchorIds?.length ? [PF.COMPILED_READY_LAYERS_MAGIC, song.readyLayerAnchorIds.length,
     ...song.readyLayerAnchorIds.map(id => indexOf(takes, id))] : [];
-  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...notePress, ...profiles, ...autoSustains, ...knobExpression, ...rockGuitar, ...edges, ...pitches, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...inputs];
+  const muteToggles = muteToggleMask ? [PF.COMPILED_MUTE_TOGGLE_MAGIC, muteToggleMask] : [];
+  const fields = [...header, ...takeRows, ...cueRows, ...members, ...playback, ...rotation, ...windows, ...introLoops, ...external, ...notes, ...notePress, ...profiles, ...autoSustains, ...knobExpression, ...rockGuitar, ...edges, ...pitches, ...knob, ...tail, ...preflight, ...tuning, ...followRows, ...readyLayers, ...muteToggles, ...inputs];
   if (header.length !== PF.COMPILED_HEADER_FIELDS || takeRows.length !== song.takes.length * PF.COMPILED_TAKE_FIELDS
     || cueRows.length !== song.cues.length * cueFields || fields.some(value => !Number.isFinite(value))) throw new Error('Invalid compiled native program layout.');
   if (song.meter.denominator !== (song.meter.numerator === 6 ? 8 : 4)) throw new Error('This native build supports 4/4 and 6/8 compiled programs.');

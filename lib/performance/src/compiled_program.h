@@ -260,6 +260,7 @@ class Program {
   uint64_t input_owner_[PF_CHANNELS]{};
   performance_input::Binding input_bindings_[PF_INPUT_SWITCHES];
   bool button_down_[PF_CHANNELS]{};
+  uint32_t mute_toggle_rows_ = 0;
   bool muted_[PF_CHANNELS]{}, suppressed_[PF_VOICE_PROFILES]{};
   double gain_[PF_CHANNELS]{1, 1, 1, 1};
   uint64_t drain_[PF_VOICE_PROFILES + 2]{};

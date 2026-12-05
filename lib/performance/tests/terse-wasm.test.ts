@@ -1352,7 +1352,7 @@ test('Home replays the captured Cowbell strike at the written subdivisions', asy
   try {
     native.prepareLiveEffects([]);
     native.setMicrophone(true);
-    native.start({ runId: 'home-cowbell-rhythm', bpm: 120, countInBars: 0, startBar: 16, endBar: 21 });
+    native.start({ runId: 'home-cowbell-rhythm', bpm: 120, countInBars: 0, startBar: 16, endBar: 22 });
     until(native, 16);
     const origin = native.processedFrames;
     function to(bar: number, beat = 0, input = 0) {
@@ -1374,5 +1374,50 @@ test('Home replays the captured Cowbell strike at the written subdivisions', asy
     assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1), '20 retains the first strike');
     to(20, .77);
     assert(render(native, 128, 0).every(sample => sample === 0), '20 omits the second strike');
+    to(20, 2.5);
+    assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1), '20 retains the final strike');
+    native.control({ id: 'R1' });
+    assert(native.state().channels.find(channel => channel.id === 'R1')?.muted);
+    assert(render(native, 128, 0).every(sample => sample === 0), 'toggle mutes the currently ringing strike');
+    to(21, .5);
+    assert(render(native, 128, 0).every(sample => sample === 0), 'the next written Cowbell strike stays muted');
+    to(22);
+    native.control({ id: 'R1' });
+    assert.equal(native.state().channels.find(channel => channel.id === 'R1')?.muted, false);
+    assert(render(native, 128, 0).every(sample => sample === 0), 'unmuting does not add an unwritten hit');
+    to(22, .5);
+    assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1), 'Cowbell resumes at its next written strike');
+  } finally { native.dispose(); }
+});
+
+test('Home can mute Wood Block mid-loop and restore it at the current phase', async () => {
+  const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/home.musicxml', import.meta.url), 'utf8'));
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  try {
+    native.prepareLiveEffects([]);
+    native.setMicrophone(true);
+    native.start({ runId: 'home-wood-block-toggle', bpm: 120, countInBars: 0, startBar: 4, endBar: 12 });
+    until(native, 4);
+    const origin = native.processedFrames;
+    function to(bar: number, input = 0) {
+      const end = origin + (bar - 4) * 16000;
+      while (native.processedFrames < end) render(native, Math.min(512, end - native.processedFrames), input);
+    }
+    native.control({ id: 'L2' });
+    to(5);
+    to(8, .2);
+    native.control({ id: 'L2' });
+    to(9, .2);
+    const block = song.takes.findIndex(take => take.voiceId === 'wood-block');
+    assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1));
+    const phase = native.compiledTake(block).phase;
+    native.control({ id: 'L2' });
+    assert(native.state().channels.find(channel => channel.id === 'L2')?.muted);
+    assert(render(native, 1024, 0).every(sample => sample === 0));
+    assert.equal(native.compiledTake(block).phase, phase + 1024, 'the muted loop advances');
+    native.control({ id: 'L2' });
+    assert.equal(native.state().channels.find(channel => channel.id === 'L2')?.muted, false);
+    assert.equal(native.compiledTake(block).phase, phase + 1024, 'unmuting keeps the loop position');
+    assert(render(native, 128, 0).some(sample => Math.abs(sample) > .1));
   } finally { native.dispose(); }
 });
