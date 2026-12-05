@@ -29,6 +29,7 @@ export function mountBirdDogPanel(options: {
     render();
     select.focus();
   });
+  save.className = 'birddog-save-framing';
   const confirmation = document.createElement('div');
   confirmation.className = 'birddog-confirmation';
   const select = document.createElement('select');
