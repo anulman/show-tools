@@ -182,6 +182,7 @@ class Program {
   void reset_reachable_takes(bool count_in) noexcept;
   int press_buttons(uint32_t rows, uint64_t owner, double frame, double bpm, bool microphone, bool report_rows, uint64_t source) noexcept;
   double playback_target(const Cue& cue) const noexcept;
+  bool one_shot_in_window(const Cue& cue, double at) const noexcept;
   int press_selected(int cue, double frame, double bpm, bool microphone, bool recovering) noexcept;
   bool reservation_available(int take, int button, int committing) const noexcept;
   int available_bank(int take) const noexcept;

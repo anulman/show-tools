@@ -23,7 +23,7 @@ constexpr double individual_word_playback_tolerance = .375;
 constexpr double quantized_one_shot_early = .25;
 constexpr double standalone_one_shot_late = 1.625;
 constexpr double grouped_one_shot_late = .625;
-bool in_quantized_one_shot_window(double offset, bool grouped) noexcept {
+bool in_timed_one_shot_window(double offset, bool grouped) noexcept {
   const double late = grouped ? grouped_one_shot_late : standalone_one_shot_late;
   return offset >= -quantized_one_shot_early - epsilon && offset <= late + epsilon;
 }
@@ -131,7 +131,7 @@ struct Program::Cue {
   int tempo_hint = 0, launch = PF_AUTOPLAY, mode = PF_LOOP_MODE, bar_offset = 0, group = -1;
   bool used = false, replacement_capture = false, announced = false, edge_capture = false, guaranteed_stop = false, immediate_preflight = false;
   double word_window = 0;
-  int target_midi = -1;
+  int target_midi = -1, phrase_take = -1;
   bool playback_intent() const noexcept { return kind == PF_STOP || kind == PF_PLAY; }
   bool recoverable() const noexcept {
     return kind == PF_STOP || (kind == PF_PLAY && (mode == PF_LOOP_MODE || mode == PF_GATED_MODE));
@@ -865,8 +865,12 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     return single_take(selection, voice);
   };
   for (int id = 0; id < program->cue_count_; ++id) {
-    const Cue& cue = program->cues_[id];
-    if ((cue.mode == PF_QUANTIZED_ONESHOT_MODE || cue.immediate_preflight) && full_take(cue.selection, cue.voice) < 0) return nullptr;
+    Cue& cue = program->cues_[id];
+    if (cue.mode == PF_QUANTIZED_ONESHOT_MODE || cue.immediate_preflight) {
+      const int take = full_take(cue.selection, cue.voice);
+      if (take < 0) return nullptr;
+      if (cue.mode == PF_QUANTIZED_ONESHOT_MODE && cue.group < 0) cue.phrase_take = take;
+    }
     if (cue.immediate_preflight) {
       int& previous = program->immediate_preflight_play_[cue.button];
       if (previous >= 0 && program->cues_[previous].selection != cue.selection) return nullptr;
@@ -1451,25 +1455,36 @@ int Program::profile_activity(int profile) const noexcept {
   if (profile == PF_BACKUP_PROFILE) draining = draining || drain_[backup_route];
   return draining ? PF_VOICE_TAIL : PF_VOICE_STANDBY;
 }
+bool Program::one_shot_in_window(const Cue& cue, double at) const noexcept {
+  const double offset = at - playback_target(cue);
+  if (cue.phrase_take < 0) return in_timed_one_shot_window(offset, cue.group >= 0);
+  const auto& take = takes_[cue.phrase_take];
+  return at >= (cue.bar - 1) * beats_ - epsilon && offset < take.end - take.begin - epsilon;
+}
 int Program::resolve(int button, double frame, double bpm) noexcept {
   if (button < 0 || button >= PF_CHANNELS || phase_ == PF_IDLE || phase_ == PF_ENDED) return -PF_INVALID_CHANNEL;
   error_ = PF_OK;
   remember_cues(frame, bpm);
   double best = std::numeric_limits<double>::infinity(); int found = -1; bool tied = false;
+  bool best_needs_phrase_window = true;
   for (int id = 0; id < cue_count_; ++id) {
     const Cue& cue = cues_[id];
-    if (!cue_in_pass(cue) || cue.button != button || cue.edge_capture || cue.bar > run_end_ || (cue.bar != 0 && cue.bar < cue_floor_)
-      || (cue.used && !cue.playback_intent())) continue;
+    const bool phrase = cue.phrase_take >= 0;
+    if (!cue_in_pass(cue) || cue.button != button || cue.edge_capture || cue.bar > run_end_
+      || (!phrase && cue.bar != 0 && cue.bar < cue_floor_) || (cue.used && (phrase || !cue.playback_intent()))) continue;
     double at = cue_frame(cue, bpm), delta = frame - at;
     const double word_offset = query_position_ - ((cue.bar - 1) * beats_ + cue.cue);
     bool applicable = cue.cue < 0 ? cue_on_current_bar(cue) : phase_ == PF_PLAYING && (cue.mode == PF_QUANTIZED_ONESHOT_MODE
-      ? in_quantized_one_shot_window(word_offset, cue.group >= 0)
+      ? one_shot_in_window(cue, query_position_)
       : cue.word_window ? std::abs(word_offset) <= cue.word_window + epsilon
       : delta >= -early_ * rate_ / 1000 - epsilon && delta <= late_ * rate_ / 1000 + epsilon);
     if (!applicable) continue;
+    const bool needs_phrase_window = phrase && !in_timed_one_shot_window(word_offset, false);
+    if (needs_phrase_window && !best_needs_phrase_window) continue;
     double distance = cue.cue < 0 ? 0 : std::abs(delta);
-    if (distance < best - epsilon) { found = id; best = distance; tied = false; }
-    else if (std::abs(distance - best) <= epsilon && !(cue.group >= 0 && found >= 0 && cues_[found].group == cue.group)) tied = true;
+    if (needs_phrase_window != best_needs_phrase_window || distance < best - epsilon) {
+      found = id; best = distance; tied = false; best_needs_phrase_window = needs_phrase_window;
+    } else if (std::abs(distance - best) <= epsilon && !(cue.group >= 0 && found >= 0 && cues_[found].group == cue.group)) tied = true;
   }
   if (tied) return -PF_CUE_AMBIGUOUS;
   if (found >= 0) return found;
@@ -2224,9 +2239,9 @@ int Program::execute(int id, double frame) noexcept {
       if (result != PF_OK) return error_ = result;
     } else if (cue.mode == PF_QUANTIZED_ONESHOT_MODE || cue.immediate_preflight) {
       if (!selection_ready(cue.selection, cue.voice)) return error_ = PF_NO_SAMPLE;
-      const double onset = (cue.bar - 1) * beats_ + cue.execute;
-      const double counts_late = cue.immediate_preflight ? 0 : std::max(0., position(frame, bpm_) - onset);
-      if (!in_quantized_one_shot_window(counts_late, cue.group >= 0)) return error_ = PF_CUE_LATE;
+      const double at = position(frame, bpm_);
+      if (!cue.immediate_preflight && !one_shot_in_window(cue, at)) return error_ = PF_CUE_LATE;
+      const double counts_late = cue.immediate_preflight ? 0 : std::max(0., at - playback_target(cue));
       for (int member = 0; member < member_count_; ++member) if (members_[member].selection == cue.selection) {
         Take& take = takes_[members_[member].take];
         const int bank = take.latest;
@@ -2978,7 +2993,8 @@ VoiceInfo Program::channel_info(int button, double bpm) const noexcept {
     double delta = query_frame_ - cue_frame(cue, bpm);
     const double word_offset = query_position_ - ((cue.bar - 1) * beats_ + cue.cue);
     const bool timed = cue.mode == PF_QUANTIZED_ONESHOT_MODE
-      ? phase_ == PF_PLAYING && in_quantized_one_shot_window(word_offset, cue.group >= 0)
+      ? phase_ == PF_PLAYING && cue_in_pass(cue) && cue.bar <= run_end_
+        && (cue.phrase_take >= 0 || cue.bar >= cue_floor_) && one_shot_in_window(cue, query_position_)
       : cue.word_window ? phase_ == PF_PLAYING && std::abs(word_offset) <= cue.word_window + epsilon
       : delta >= -early_ * rate_ / 1000 && delta <= late_ * rate_ / 1000;
     if ((cue.cue < 0 && cue_on_current_bar(cue)) || (cue.cue >= 0 && timed)) { info.light = PF_CUE; break; }

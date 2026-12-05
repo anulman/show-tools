@@ -174,7 +174,7 @@ void quantized_one_shot_starts_in_phase_and_ends_without_looping() {
     0, 1, 0, 3, 0, 1, 3, 0, 0,
     0, 0, 0, -1, PF_ARM, 1, 0, 0, -1, -1, 0, PF_AUTOPLAY, PF_ONESHOT_MODE, 0, -1, 0,
     0, 0, 2, -1, PF_COMMIT, 1, 0, -1, 0, 0, 0, PF_STORE_ONLY, PF_ONESHOT_MODE, 0, -1, 0,
-    0, 0, 4, 1, PF_PLAY, 2, 1, -1, -1, 0, 0, PF_AUTOPLAY, PF_QUANTIZED_ONESHOT_MODE, 0, -1, 0,
+    0, 0, 4, 3, PF_PLAY, 2, 3, -1, -1, 0, 0, PF_AUTOPLAY, PF_QUANTIZED_ONESHOT_MODE, 0, -1, 0,
     0, 0, 1
   };
   Engine engine;
@@ -186,16 +186,23 @@ void quantized_one_shot_starts_in_phase_and_ends_without_looping() {
   render(engine, 32000, .5f);
   require(take(engine, 0)[PF_TAKE_READY], "counted one-shot test retains a two-bar take");
   pf_stop(engine);
-  ok(engine, pf_start(engine, 120, 0, 4, 8, 0, 0));
-  until(engine, 4); render(engine, 3500, 0);
-  ok(engine, press(engine, 0));
-  require(render(engine, 100, 0).left.front() == 0, "early one-shot waits for the chart onset");
-  until(engine, 4, 2);
-  require(render(engine, 1, 0).left.front() == .125f, "early one-shot starts with first recorded frame");
-  pf_stop(engine);
-  for (int late_frames : {2000, 4000, 6000}) {
+  for (int early_beat : {1, 2}) {
     ok(engine, pf_start(engine, 120, 0, 4, 8, 0, 0));
-    until(engine, 4, 2); render(engine, late_frames, 0);
+    until(engine, 4, early_beat);
+    ok(engine, press(engine, 0));
+    const auto early = render(engine, 100, 0);
+    require(std::all_of(early.left.begin(), early.left.end(), [](float sample) { return sample == 0; }),
+      "early one-shot waits for the chart onset");
+    until(engine, 4, 4);
+    require(render(engine, 1, 0).left.front() == .125f, "early one-shot starts with first recorded frame");
+    const double phase = take(engine, 0)[PF_TAKE_PHASE];
+    press(engine, 0);
+    require(take(engine, 0)[PF_TAKE_PHASE] == phase, "repeat press does not restart the same one-shot");
+    pf_stop(engine);
+  }
+  for (int late_frames : {2000, 4000, 10000, 22000}) {
+    ok(engine, pf_start(engine, 120, 0, 4, 8, 0, 0));
+    until(engine, 4, 4); render(engine, late_frames, 0);
     heap_allocations = heap_frees = 0; watch_heap = true;
     const int late = press(engine, 0);
     watch_heap = false;
@@ -208,13 +215,19 @@ void quantized_one_shot_starts_in_phase_and_ends_without_looping() {
     pf_stop(engine);
   }
   ok(engine, pf_start(engine, 120, 0, 4, 8, 0, 0));
-  until(engine, 4, 2); render(engine, 6600, 0);
+  until(engine, 4, 4); render(engine, 32100, 0);
   press(engine, 0);
   require(render(engine, 1, 0).left.front() == 0 && !take(engine, 0)[PF_TAKE_PLAYBACK_STATE],
     "one-shot cannot recover outside the bounded window");
   pf_stop(engine);
+  ok(engine, pf_start(engine, 120, 0, 5, 8, 0, 0));
+  until(engine, 5);
+  ok(engine, press(engine, 0));
+  require(std::abs(take(engine, 0)[PF_TAKE_PHASE] - 4000) <= 2 && render(engine, 1, 0).left.front() == .5f,
+    "a mid-song start can catch up the retained pickup from the previous bar");
+  pf_stop(engine);
   ok(engine, pf_start(engine, 150, 0, 4, 8, 0, 0));
-  until(engine, 4, 2);
+  until(engine, 4, 4);
   ok(engine, press(engine, 0));
   render(engine, 20000, 0);
   require(take(engine, 0)[PF_TAKE_PLAYBACK_STATE], "faster replay still covers the body of the one-shot");
