@@ -371,14 +371,26 @@ export class PersistentDesk implements DeskController {
     if (this.attempt !== attempt || this.view.audio.kind !== 'ready' || attempt.abort.signal.aborted) throw new Error('Native target changed during download');
     return bytes;
   }
-  async command(target: NativeTarget, input: unknown): Promise<NativeOutcome> {
+  private transportFence = 0;
+
+  async command(target: NativeTarget, input: unknown, beforeStart?: () => Promise<void>): Promise<NativeOutcome> {
     const attempt = this.attempt;
     const audio = this.view.audio;
     if (!attempt?.instrument || attempt.abort.signal.aborted || audio.kind !== 'ready' || target.attempt !== attempt.id || target.hostEpoch !== audio.performance.hostEpoch) return { outcome: 'rejected', error: 'Native target is unavailable or stale' };
     if (this.configuration.kind !== 'idle' && typeof input === 'object' && input !== null && 'command' in input
       && input.command !== 'inputRevoke' && input.command !== 'inputEvent' && !isPriorityCommand(input, audio.performance.state))
       return { outcome: 'rejected', error: 'Wait for song selection to finish before sending this command' };
+    const start = typeof input === 'object' && input !== null && 'command' in input && input.command === 'start';
+    if (start || isPriorityCommand(input, audio.performance.state)) this.transportFence++;
     try {
+      if (start && beforeStart && audio.performance.state.phase !== 'playing' && audio.performance.state.phase !== 'count-in') {
+        const fence = this.transportFence;
+        await beforeStart();
+        if (this.attempt !== attempt || attempt.abort.signal.aborted || this.configuration.kind !== 'idle'
+          || this.transportFence !== fence || this.view.audio.kind !== 'ready'
+          || this.view.audio.performance.state.runId !== audio.performance.state.runId)
+          return { outcome: 'rejected', error: 'Transport changed while preparing the start' };
+      }
       const result = outcome(await attempt.instrument.command(input));
       if (this.attempt !== attempt || this.view.audio.kind !== 'ready' || attempt.abort.signal.aborted) return { outcome: 'unknown' };
       return result;
