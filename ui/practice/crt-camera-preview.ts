@@ -22,7 +22,12 @@ function waitForIce(peer: RTCPeerConnection, signal: AbortSignal) {
   });
 }
 
-export function mountCameraPreview(desk: Pick<RemoteDesk, 'openCameraPreview'>, cameraId: CrtCameraId, lifetime: AbortSignal) {
+export function mountCameraPreview(
+  desk: Pick<RemoteDesk, 'openCameraPreview'>,
+  cameraId: CrtCameraId,
+  lifetime: AbortSignal,
+  onPlayingChange?: (playing: boolean) => void,
+) {
   const frame = document.createElement('span');
   frame.className = 'crt-camera-preview';
   const video = document.createElement('video');
@@ -57,6 +62,7 @@ export function mountCameraPreview(desk: Pick<RemoteDesk, 'openCameraPreview'>, 
     const startup = window.setTimeout(retry, CONNECTION_TIMEOUT_MS);
     let disconnected = 0;
     function close() {
+      onPlayingChange?.(false);
       attempt.abort();
       window.clearTimeout(startup);
       window.clearTimeout(disconnected);
@@ -78,13 +84,24 @@ export function mountCameraPreview(desk: Pick<RemoteDesk, 'openCameraPreview'>, 
         window.clearTimeout(startup);
         status.textContent = '';
         status.hidden = true;
-      }, { signal, once: true });
+        onPlayingChange?.(connection.connectionState === 'connected');
+      }, { signal });
+      for (const event of ['waiting', 'pause', 'emptied', 'error']) {
+        video.addEventListener(event, () => onPlayingChange?.(false), { signal });
+      }
       connection.addEventListener('track', ({ track }) => {
         track.addEventListener('ended', retry, { signal, once: true });
+        track.addEventListener('mute', () => onPlayingChange?.(false), { signal });
+        track.addEventListener('unmute', () => {
+          onPlayingChange?.(connection.connectionState === 'connected' && !video.paused
+            && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
+        }, { signal });
         video.srcObject = new MediaStream([track]);
       }, { signal });
       connection.addEventListener('connectionstatechange', () => {
         window.clearTimeout(disconnected);
+        onPlayingChange?.(connection.connectionState === 'connected' && !video.paused
+          && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
         if (connection.connectionState === 'failed') retry();
         if (connection.connectionState === 'disconnected') {
           disconnected = window.setTimeout(retry, RETRY_INTERVAL_MS);
@@ -110,5 +127,5 @@ export function mountCameraPreview(desk: Pick<RemoteDesk, 'openCameraPreview'>, 
   if (typeof RTCPeerConnection === 'undefined') unavailable();
   else if (!lifetime.aborted) void connect();
   else unavailable();
-  return { frame, description: status.id };
+  return { frame, video, description: status.id };
 }

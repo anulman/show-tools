@@ -16,6 +16,7 @@ import { decodeClientInputCommand, isPriorityCommand, TambourineAudition, type C
 import { InputBindingsSchema, decodeInputBindings, decodeInputAttach, type InputBindings, type InputAttach } from '../performance/input-bindings.js';
 import { decodeRecordingId } from './recording-archive-schema.js';
 import { decodeCrtCameraSelection } from './crt-camera-schema.js';
+import { decodeBirdDogCommand } from './birddog-schema.js';
 import type { CrtCameras } from './crt-cameras.js';
 import { CAMERA_PREVIEW_PATH, CAMERA_SDP_TIMEOUT_MS, CAMERA_SDP_TYPE, MAX_CAMERA_SDP_BYTES, cameraPreviewRoute, decodeCameraSdp, isCameraSdpType } from './crt-camera-previews.js';
 
@@ -483,6 +484,24 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
         }
         response.setHeader('allow', 'GET, POST');
         return json(response, 405, { error: 'Method not allowed' });
+      }
+      if (path === '/api/crt-cameras/ptz') {
+        if (request.headers.origin !== config.origin) return json(response, 403, { error: 'Origin required' });
+        if (request.method !== 'POST') {
+          response.setHeader('allow', 'POST');
+          return json(response, 405, { error: 'Method not allowed' });
+        }
+        const cameras = config.crtCameras;
+        if (!cameras || request.url !== path) return json(response, 404, { error: 'BirdDog controls are disabled' });
+        const client = new AbortController();
+        response.once('close', () => client.abort());
+        let command: ReturnType<typeof decodeBirdDogCommand>;
+        try { command = decodeBirdDogCommand(await readBody(request, 512)); }
+        catch (error) { return json(response, error instanceof BodyTooLarge ? 413 : 400, { error: 'Invalid BirdDog action' }); }
+        const result = await cameras.controlBirdDog(command.cameraId, command.action, client.signal);
+        if (response.destroyed) return;
+        if (result.status !== 204) return json(response, result.status, { error: result.error });
+        return response.writeHead(204, { 'cache-control': 'no-store' }).end();
       }
       if (path.startsWith(CAMERA_PREVIEW_PATH)) {
         if (request.headers.origin !== config.origin) return json(response, 403, { error: 'Origin required' });

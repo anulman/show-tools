@@ -1,9 +1,18 @@
 import type { CrtCamera, CrtCameraSnapshot } from '../../lib/remote-performance/crt-camera-schema.js';
+import type { BirdDogAction } from '../../lib/remote-performance/birddog-schema.js';
 import type { RemoteDesk } from './remote-session.js';
+import { mountBirdDogPanel } from './birddog-panel.js';
 import { mountCameraPreview } from './crt-camera-preview.js';
 
-type CameraDesk = Pick<RemoteDesk, 'cameraSnapshot' | 'cutCamera' | 'openCameraPreview'>;
+type CameraDesk = Pick<RemoteDesk, 'cameraSnapshot' | 'cutCamera' | 'openCameraPreview' | 'controlBirdDog'>;
 type Connection = { desk: CameraDesk; lifetime: AbortController };
+type CameraPad = {
+  camera: CrtCamera;
+  element: HTMLElement;
+  take: HTMLButtonElement;
+  live: HTMLElement;
+  framing?: ReturnType<typeof mountBirdDogPanel>;
+};
 const hasPreview = (camera: CrtCamera) => 'previewEnabled' in camera && camera.previewEnabled === true;
 type CameraView = CrtCameraSnapshot | { kind: 'unavailable'; cameras: readonly CrtCamera[] };
 const POLL_INTERVAL_MS = 1500;
@@ -30,19 +39,21 @@ export function mountCrtCameras(elements: {
   let nextPoll: ReturnType<typeof setTimeout> | undefined;
   let pendingCut: CrtCamera | undefined;
   let failedCut: CrtCamera | undefined;
+  let pendingFraming = false;
   let previewLifetime = new AbortController();
-  let buttons: { camera: CrtCamera; button: HTMLButtonElement; live: HTMLElement }[] = [];
+  let buttons: CameraPad[] = [];
 
   function render() {
     panel.hidden = lifetime.aborted || view.kind === 'disabled';
     const cameras = view.kind === 'disabled' ? [] : view.cameras;
     if (cameras.length !== buttons.length || cameras.some((camera, index) =>
       camera.id !== buttons[index].camera.id || camera.label !== buttons[index].camera.label
-      || hasPreview(camera) !== hasPreview(buttons[index].camera))) {
+      || hasPreview(camera) !== hasPreview(buttons[index].camera)
+      || Boolean(camera.ptz) !== Boolean(buttons[index].camera.ptz))) {
       previewLifetime.abort();
       previewLifetime = new AbortController();
       const current = connection;
-      buttons = cameras.map((camera, index) => {
+      buttons = cameras.map((camera, index): CameraPad => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'crt-camera-pad';
@@ -58,31 +69,50 @@ export function mountCrtCameras(elements: {
           heading.append(key);
         }
         const label = document.createElement('span');
-        label.textContent = camera.label;
+        label.textContent = camera.ptz ? `Take ${camera.label}` : camera.label;
         const live = document.createElement('span');
         live.className = 'crt-camera-live';
         live.textContent = 'LIVE';
         live.setAttribute('aria-hidden', 'true');
         heading.append(label, live);
         button.append(heading);
+        button.addEventListener('click', () => void cut(camera), { signal: previewLifetime.signal });
         if (current && hasPreview(camera)) {
-          const preview = mountCameraPreview(current.desk, camera.id, AbortSignal.any([current.lifetime.signal, previewLifetime.signal]));
+          const signal = AbortSignal.any([current.lifetime.signal, previewLifetime.signal]);
+          if (camera.ptz) {
+            let framing: ReturnType<typeof mountBirdDogPanel> | undefined;
+            const preview = mountCameraPreview(current.desk, camera.id, signal, playing => framing?.setPlaying(playing));
+            framing = mountBirdDogPanel({
+              video: preview.video,
+              signal,
+              control: action => controlFraming(current, camera, action, signal),
+            });
+            const card = document.createElement('div');
+            card.className = 'birddog-camera';
+            card.append(preview.frame, button, framing.controls);
+            return { camera, element: card, take: button, live, framing };
+          }
+          const preview = mountCameraPreview(current.desk, camera.id, signal);
           button.append(preview.frame);
           button.classList.add('crt-camera-pad-preview');
           button.setAttribute('aria-describedby', preview.description);
         }
-        button.addEventListener('click', () => void cut(camera), { signal: lifetime });
-        return { camera, button, live };
+        return { camera, element: button, take: button, live };
       });
-      pads.replaceChildren(...buttons.map(({ button }) => button));
+      pads.replaceChildren(...buttons.map(({ element }) => element));
     }
     const selectedId = connection && view.kind === 'ready' ? view.selectedId : null;
-    const canCut = connection && view.kind === 'ready' && !pendingCut;
-    for (const { camera, button, live } of buttons) {
+    const canCut = connection && view.kind === 'ready' && !pendingCut && !pendingFraming;
+    for (const [index, { take, live, framing }] of buttons.entries()) {
+      const camera = cameras[index];
       const selected = selectedId === camera.id;
-      button.setAttribute('aria-pressed', String(selected));
-      button.setAttribute('aria-disabled', String(!canCut));
+      take.setAttribute('aria-pressed', String(selected));
+      take.setAttribute('aria-disabled', String(!canCut));
       live.hidden = !selected;
+      if (framing && camera.ptz) {
+        const offAir = connection && view.kind === 'ready' && !selected && camera.ptz.offAir;
+        framing.update(camera.ptz.presets, pendingCut ? 'cutting' : offAir ? 'off-air' : 'unconfirmed');
+      }
     }
 
     const selectedCamera = cameras.find(camera => camera.id === selectedId);
@@ -126,7 +156,7 @@ export function mountCrtCameras(elements: {
 
   async function cut(camera: CrtCamera) {
     const current = connection;
-    if (!current || view.kind !== 'ready' || pendingCut) return;
+    if (!current || view.kind !== 'ready' || pendingCut || pendingFraming) return;
     const cameras = view.cameras;
     cancelPoll();
     pendingCut = camera;
@@ -150,6 +180,27 @@ export function mountCrtCameras(elements: {
     }
   }
 
+  async function controlFraming(current: Connection, camera: CrtCamera, action: BirdDogAction, signal: AbortSignal) {
+    if (signal.aborted || connection !== current || view.kind !== 'ready' || pendingCut || pendingFraming
+      || view.selectedId === camera.id || !view.cameras.find(candidate => candidate.id === camera.id)?.ptz?.offAir) {
+      throw new Error('Camera framing is unavailable.');
+    }
+    cancelPoll();
+    pendingFraming = true;
+    render();
+    try {
+      await current.desk.controlBirdDog(camera.id, action, signal);
+    } finally {
+      if (connection === current) {
+        await refresh(current);
+        if (connection === current) {
+          pendingFraming = false;
+          render();
+        }
+      }
+    }
+  }
+
   function setDesk(desk: CameraDesk | undefined) {
     if (lifetime.aborted) desk = undefined;
     if (connection?.desk === desk) return;
@@ -157,6 +208,7 @@ export function mountCrtCameras(elements: {
     cancelPoll();
     pendingCut = undefined;
     failedCut = undefined;
+    pendingFraming = false;
     connection = desk ? { desk, lifetime: new AbortController() } : undefined;
     if (connection) {
       view = { kind: 'disabled' };
@@ -166,7 +218,7 @@ export function mountCrtCameras(elements: {
   }
 
   window.addEventListener('keydown', event => {
-    if (!connection || view.kind !== 'ready' || pendingCut || event.defaultPrevented
+    if (!connection || view.kind !== 'ready' || pendingCut || pendingFraming || event.defaultPrevented
       || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const camera = view.cameras[CAMERA_SHORTCUTS.indexOf(event.key)];
     if (!camera || document.querySelector('dialog[open]')) return;

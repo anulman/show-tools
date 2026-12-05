@@ -20,3 +20,11 @@ Open both previews in the Desk and check each camera with the corresponding devi
 Close the previews and look for `runOnDemand command stopped: not needed by anyone` in `camera-preview.log`. For a network check, inspect the browser's selected WebRTC candidate pair. The remote candidate should be the Mac LAN address on UDP port 8189. The Mac and the viewing browser must be able to reach each other on that network.
 
 To stop the preview service, run `launchctl bootout "gui/$(id -u)/com.show-tools.camera-preview"`. Use the same command before replacing the installed worker or binary. The preview service sends read requests to OBS and keeps its own process and configuration.
+
+## Frame a BirdDog from the Desk
+
+Keep a separate camera on the CRT while you frame BirdDog. Recall a named shot from its preview card. Drag the picture to pan or tilt, or scroll or pinch over the picture to zoom. Use **Trim controls** for single-step buttons. To store a change, open **Save…**, choose the destination, and confirm the overwrite. **Take BirdDog** cuts the feed to CRT after the Desk verifies the camera has settled.
+
+Qualify the physical camera before adding `crtCameras.birdDog` to the installed Program-scene profile. Record the model and firmware. Verify preset recall and save, absolute pan and tilt, optical zoom, and fresh position inquiries. The `visca-x-series` adapter uses framed VISCA over UDP port 52381. Set `cameraId` to the corresponding camera ID with a working WHEP preview. Set `host` to the camera's private IPv4 address, `presets` to the verified names and slots, and `trim` to the measured movement bounds and steps. Include only OBS Program scene UUIDs you verified leave BirdDog off air in `offAirSceneUuids`. Recheck those scenes after changing their composition.
+
+If the Desk cannot confirm a write, cut to another camera and verify BirdDog framing locally before restarting the Desk. The interlock applies to Desk controls. Coordinate with anyone using an external OBS or camera controller.
