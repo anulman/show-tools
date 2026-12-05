@@ -233,8 +233,9 @@
 .birddog-controls button[aria-disabled=true]:hover{background:#f6f8f0}
 .birddog-presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .birddog-presets :is(button,.birddog-name-editor){min-width:64px;max-width:100%;overflow-wrap:anywhere}
-.birddog-confirmation{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.birddog-confirmation select{max-width:100%;min-height:44px;padding:6px 9px;background:var(--paper)}
+.birddog-save-framing{display:inline-grid;place-content:center;margin-inline-start:auto}
+.birddog-save-framing span{grid-area:1/1}
+.birddog-save-framing:not([data-choosing]) span:last-child,.birddog-save-framing[data-choosing] span:first-child{visibility:hidden}
 .birddog-name-editor{min-height:44px;padding:12px 9px;border:1px solid var(--line);border-radius:4px;background:var(--paper);cursor:text}
 .birddog-name-editor:focus{outline:2px solid currentColor;outline-offset:-2px}
 .birddog-status{margin:0;color:var(--muted);overflow-wrap:anywhere}
