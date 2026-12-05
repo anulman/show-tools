@@ -33,6 +33,7 @@ const RECONNECT_DELAY_MS = 1000;
 
 type CameraCut =
   | { kind: 'applied'; snapshot: ReadyCrtCameras }
+  | { kind: 'locked'; error: string; snapshot: ReadyCrtCameras }
   | { kind: 'unavailable'; error: string; snapshot: OfflineCrtCameras };
 type CutAdmissionFailure = { kind: 'invalid' | 'busy'; error: string };
 type StudioRead = Extract<StudioSnapshot, { kind: 'ready' }>;
@@ -187,8 +188,10 @@ export class CrtCameras {
     try {
       const profile = this.profile;
       const program = await this.withConnection(deadline, async request => profile.mode === 'program-scenes'
-        ? this.runProgramScenes({ configured: profile.cameras, request, selected, description: 'CRT camera' })
-        : { selectedId: await this.runGroup({ profile, request, selected }), program: null });
+        ? this.runProgramScenes({
+          configured: profile.cameras, request, selected, description: 'CRT camera', requireLiveCamera: this.studioEnabled,
+        })
+        : { selectedId: await this.runGroup({ profile, request, selected }), program: null, locked: false });
       const programUuid = program.program?.sceneUuid;
       // Older open Desk tabs still decode the tally for their framing controls.
       const offAir = programUuid !== undefined && program.selectedId !== profile.birdDog?.cameraId &&
@@ -197,8 +200,11 @@ export class CrtCameras {
         ? await this.withConnection(deadline, async request =>
           recordingStatus(await request({ requestType: 'GetRecordStatus' })).outputActive).catch(() => undefined)
         : undefined;
-      return { kind: 'applied', snapshot: { kind: 'ready', cameras: this.cameraList(offAir), selectedId: program.selectedId,
-        ...(recording === undefined ? {} : { recording }) } };
+      const snapshot: ReadyCrtCameras = { kind: 'ready', cameras: this.cameraList(offAir), selectedId: program.selectedId,
+        ...(recording === undefined ? {} : { recording }) };
+      return program.locked
+        ? { kind: 'locked', error: 'Camera takes are locked until OBS returns to live cameras.', snapshot }
+        : { kind: 'applied', snapshot };
     } catch (error) {
       const target = this.profile.mode === 'program-scenes' ? 'Program scenes' : 'camera group';
       return { kind: 'unavailable', snapshot: { kind: 'offline', cameras: this.cameraList(false) }, error: error instanceof ObsCrtError ? error.message : 'Cannot read the configured OBS ' + target };
@@ -226,12 +232,13 @@ export class CrtCameras {
     }
   }
 
-  private async runProgramScenes<Id extends string>({ configured, request, selected, description, signal }: {
+  private async runProgramScenes<Id extends string>({ configured, request, selected, description, signal, requireLiveCamera = false }: {
     configured: readonly { id: Id; sceneName: string }[];
     request: ObsCrtRequest;
     selected: Id | undefined;
     description: string;
     signal?: AbortSignal;
+    requireLiveCamera?: boolean;
   }) {
     const readProgram = async () => {
       await this.checkCollection(request);
@@ -254,17 +261,20 @@ export class CrtCameras {
 
     let { allowed, program } = await readProgram();
     if (selected !== undefined) {
+      if (requireLiveCamera && !allowed.some(entry => entry.sceneUuid === program.sceneUuid))
+        return { selectedId: null, program, locked: true };
       const target = allowed.find(entry => entry.id === selected);
       if (!target) throw new ObsCrtError('The ' + description + ' Program scene is missing');
       if (target.sceneUuid !== program.sceneUuid) {
         if (signal?.aborted) throw new ObsCrtError('The Studio cue request was canceled');
-        await request({ requestType: 'SetCurrentProgramScene', requestData: { sceneUuid: target.sceneUuid } });
+        await request({ requestType: 'SetCurrentProgramScene', requestData: { sceneUuid: target.sceneUuid } },
+          { requireUnchangedProgram: requireLiveCamera });
         ({ allowed, program } = await readProgram());
         if (program.sceneUuid !== target.sceneUuid || !allowed.some(entry => entry.id === selected && entry.sceneUuid === program.sceneUuid))
           throw new ObsCrtError('OBS did not confirm the ' + description + ' Program cut');
       }
     }
-    return { selectedId: allowed.find(entry => entry.sceneUuid === program.sceneUuid)?.id ?? null, program };
+    return { selectedId: allowed.find(entry => entry.sceneUuid === program.sceneUuid)?.id ?? null, program, locked: false };
   }
 
   private async runGroup({ profile, request, selected }: {

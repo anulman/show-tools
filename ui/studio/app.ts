@@ -39,7 +39,7 @@ type Connection = { desk: RemoteDesk; key: string; lifetime: AbortController };
 
 const auth = createHardwareAuth({ endpoint: new URL('/api/session', location.href).href });
 const page = new AbortController();
-const setCameraDesk = mountCrtCameras({ panel: cameraPanel, pads: cameraPads, status: cameraStatus }, page.signal);
+const setCameraDesk = mountCrtCameras({ panel: cameraPanel, pads: cameraPads, status: cameraStatus }, page.signal, { requireLiveCamera: true });
 
 let connection: Connection | undefined;
 let attempt: AbortController | undefined;
