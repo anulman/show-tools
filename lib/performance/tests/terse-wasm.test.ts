@@ -664,6 +664,9 @@ test('press-driven tuned pads sound off-grid and use only the preceding pad for 
     const pcm = render(native, 2000, 0);
     const crossings = pcm.reduce((count, sample, frame) => count + Number(frame > 0 && pcm[frame - 1] < 0 && sample >= 0), 0);
     assert(Math.abs(crossings - frequency(midi) / 4) < 1.25, `${id} should play MIDI ${midi}, heard ${crossings} cycles`);
+    const rms = Math.sqrt(pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length);
+    const capturedRms = Math.hypot(.2, .07, .04) / Math.sqrt(2);
+    assert(Math.abs(rms / capturedRms - .8) < .015, `${id} playback gain was ${rms / capturedRms}`);
   };
   try {
     native.prepareLiveEffects([]);

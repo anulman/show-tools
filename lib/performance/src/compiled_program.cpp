@@ -225,13 +225,20 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
         || !whole(data[cursor + 1], data[8]) || data[cursor + 1] < 1 || !whole(data[cursor + 2] + 1, 116)) return nullptr;
       preflight_offset = cursor; preflight_count = int(data[cursor + 1]); preflight_midi = int(data[cursor + 2]);
       cursor += 3 + uint64_t(preflight_count);
-    } else if (data[cursor] == PF_COMPILED_TUNING_MAGIC) {
+    } else if (data[cursor] == PF_COMPILED_TUNING_MAGIC || data[cursor] == PF_COMPILED_TUNING_GAIN_MAGIC) {
+      const bool has_gain = data[cursor] == PF_COMPILED_TUNING_GAIN_MAGIC;
       if (tuning_setup.count || data[1] != PF_COMPILED_VERSION || fields - cursor < 5
         || !whole(data[cursor + 2], PF_VOICE_PROFILES - 1) || !whole(data[cursor + 3], 115)
         || !whole(data[cursor + 4], 2)) return nullptr;
       const int scale = int(data[cursor + 4]);
       const uint32_t count = scale == 2 ? 13 : 8;
-      if (data[cursor + 1] != count || fields - cursor < 5 + count) return nullptr;
+      const uint32_t tuning_fields = 5 + count + uint32_t(has_gain);
+      if (data[cursor + 1] != count || fields - cursor < tuning_fields) return nullptr;
+      if (has_gain) {
+        const double gain = data[cursor + 5 + count];
+        if (!std::isfinite(gain) || gain < 0 || gain > 1) return nullptr;
+        tuning_setup.playback_gain = gain;
+      }
       tuning_setup.profile = uint32_t(data[cursor + 2]);
       tuning_setup.root = int(data[cursor + 3]);
       tuning_setup.scale = scale;
@@ -243,7 +250,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
         seen |= uint64_t(1) << uint32_t(slot);
         tuning_setup.slots[step] = slot;
       }
-      cursor += 5 + count;
+      cursor += tuning_fields;
     } else if (data[cursor] == PF_COMPILED_WAH_BEND_MAGIC) {
       if (wah_bend_offset || fields - cursor < 2 || !whole(data[cursor + 1], PF_COMPILED_MAX_TAKES)
         || data[cursor + 1] < 1) return nullptr;
@@ -1679,7 +1686,7 @@ int Program::press_buttons(uint32_t rows, uint64_t owner, double frame, double b
     const bool gated = note_slots[button] < 0 && gated_[button] >= 0;
     int code = PF_OK;
     if (note_slots[button] >= 0) {
-      code = launch_external(note_slots[button]);
+      code = launch_external(note_slots[button], false, float(tuning_setup_.playback_gain));
       if (auto* note = due_notes[button]) {
         if (code == PF_OK) note->played = true;
       } else {
@@ -2708,8 +2715,8 @@ void Program::render(const float* input, float* left, float* right, float* live_
     for (auto& voice : external_playback_) if (voice.slot >= 0) {
       const auto& sample = external_samples_[voice.slot];
       const auto& value = sample.pcm[voice.frame++];
-      if (left) left[offset] += value.left;
-      if (right) right[offset] += value.right;
+      if (left) left[offset] += value.left * voice.gain;
+      if (right) right[offset] += value.right * voice.gain;
       if (voice.frame >= sample.frames) voice = {};
     }
     if (live_left) live_left[offset] += monitor.left;
@@ -2891,9 +2898,9 @@ bool Program::external_audition_active() const noexcept {
   for (const auto& voice : external_playback_) if (voice.audition) return true;
   return false;
 }
-int Program::launch_external(uint32_t slot, bool audition) noexcept {
+int Program::launch_external(uint32_t slot, bool audition, float gain) noexcept {
   if (!external_samples_[slot].pcm || !external_samples_[slot].frames) return PF_NO_SAMPLE;
-  for (auto& voice : external_playback_) if (voice.slot < 0) { voice = {int(slot), 0, audition}; return PF_OK; }
+  for (auto& voice : external_playback_) if (voice.slot < 0) { voice = {int(slot), 0, audition, gain}; return PF_OK; }
   return PF_TAKE_UNAVAILABLE;
 }
 void Program::set_channel(int button, double gain, bool muted) noexcept {

@@ -52,6 +52,7 @@ enum { PF_COMPILED_PREFLIGHT_MAGIC = 0x50465631 };
 /* [magic, slot count, voice profile, root MIDI, tuner scale, ordered slots]. */
 enum { PF_COMPILED_TUNING_MAGIC = 0x50464e32, PF_PREFLIGHT_TUNING = 67, PF_TUNER_AWAITING_DISMISSAL = 68,
   PF_PREFLIGHT_AWAITING_START = 69 };
+enum { PF_COMPILED_TUNING_GAIN_MAGIC = 0x50464e34 };
 enum { PF_COMPILED_NOTE_PRESS_MAGIC = 0x50464e33, PF_COMPILED_NOTE_PRESS_FIELDS = 4 };
 /* [magic, count, ...[bar, beat, voice, selection or -1]]. */
 enum { PF_COMPILED_FOLLOW_MAGIC = 0x50464631, PF_COMPILED_FOLLOW_FIELDS = 4 };

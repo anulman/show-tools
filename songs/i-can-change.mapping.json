@@ -21,7 +21,7 @@
     { "buttonId": "R2", "voiceId": "tuned-b3", "cueRow": 23, "arrangementRow": 23, "nameNoteCell": "A23" }
   ],
   "tunedNotes": {
-    "capture": { "profile": 1, "slots": [0, 1, 2, 3, 4, 5, 6, 7], "root": 52, "scale": "major", "requiredBeforeStart": true },
+    "capture": { "profile": 1, "slots": [0, 1, 2, 3, 4, 5, 6, 7], "root": 52, "scale": "major", "requiredBeforeStart": true, "playbackGain": 0.8 },
     "toleranceMs": 100,
     "onPress": [
       { "buttonId": "L2", "slot": 0, "after": { "buttonId": "L1", "slot": 2 } },

@@ -77,8 +77,11 @@ function encodeProgram(song: CompiledSong): Float64Array {
   ] : []);
   const notePress = notePressRows.length ? [PF.COMPILED_NOTE_PRESS_MAGIC, notePressRows.length / PF.COMPILED_NOTE_PRESS_FIELDS, ...notePressRows] : [];
   const requiredBank = song.noteBanks?.find(bank => bank.capture?.requiredBeforeStart)?.capture;
-  const tuning = requiredBank?.target ? [PF.COMPILED_TUNING_MAGIC, requiredBank.slots.length, requiredBank.profile,
-    requiredBank.target.root, { major: 0, 'natural-minor': 1, chromatic: 2 }[requiredBank.target.scale], ...requiredBank.slots] : [];
+  const tuningGain = requiredBank?.playbackGain;
+  const tuning = requiredBank?.target ? [tuningGain === undefined ? PF.COMPILED_TUNING_MAGIC : PF.COMPILED_TUNING_GAIN_MAGIC,
+    requiredBank.slots.length, requiredBank.profile, requiredBank.target.root,
+    { major: 0, 'natural-minor': 1, chromatic: 2 }[requiredBank.target.scale], ...requiredBank.slots,
+    ...(tuningGain === undefined ? [] : [tuningGain])] : [];
   const sustains = song.selections.flatMap((selection, index) => selection.window.kind === 'sustain' ? [index] : []);
   const autoSustains = sustains.length ? [PF.COMPILED_SUSTAIN_MAGIC, sustains.length, ...sustains] : [];
   const expressed = song.selections.flatMap((selection, index) =>
