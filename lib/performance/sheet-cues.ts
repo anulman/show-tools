@@ -79,8 +79,8 @@ export function parseSheetCues(text: string, beatsPerBar = 4): CueParse {
         actions.push({ operation: op, pressBeat, sourceName: names.join('+'), execution });
         continue;
       }
-      if (op === 'ru' && (pressBeat === null || execution.kind !== 'now' || names.length !== 1 || names[0] === null))
-        return { kind: 'invalid', token, message: 'Use a release count and one name, for example 4ru(drunk).' };
+      if (op === 'ru' && (execution.kind !== 'now' || names.length !== 1 || names[0] === null))
+        return { kind: 'invalid', token, message: 'Use one name and an optional release count, for example ru(ahoh) or 4ru(drunk).' };
       if (names.length > 1 && op !== 'x') return { kind: 'invalid', token, message: 'A source list is supported only for stop.' };
       for (const sourceName of names) actions.push({ operation: op, pressBeat, sourceName, execution, ...(padToBarEnd ? { padToBarEnd: true } : {}), ...(repeatBars ? { repeatBars } : {}), ...(playbackPhrases ? { playbackPhrases } : {}), ...(grouped ? { group } : {}) });
     }

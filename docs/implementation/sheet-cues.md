@@ -66,6 +66,12 @@ Signed rotation velocity is measured in native frame time relative to the baseli
 
 A periodic source can set `knobExpression: 'wah-bend'` for its `g` cues. Drunk Girls uses it for the L2 Guitar gates. Each press starts at the recorded pitch with the wah centered. Clockwise rotation raises pitch and the wah center frequency. Counterclockwise rotation lowers both. The bend affects the whole note and stops at three semitones in either direction. The wah uses a 30% wet mix. Release ends the note and the next press starts centered.
 
+## Standalone release recording
+
+Write `ru(ahoh)` and a later `cx(ahoh)` on the same one-shot pad row. Hold the pad in the arm bar, release as you begin singing, and press to save the take. A count such as `4&ru(ahoh)` supplies a narrower arming guide. The release and save use your actual gestures. An uncounted `cx` saves on a press or, if missed, two counts past the end of its bar. A counted `cx` uses its count as the guide plus two counts of grace. Multiple pads can have their own sequences, with one microphone capture active at a time.
+
+Use `p(lead)3&+ru(ahoh)` to play an earlier named one-shot on the opening press while arming the new recording. The release starts the new take. Use the named `p(ahoh)` in later bars to play it on hit.
+
 ## Release-to-record word pairs
 
 Use this pattern on one cue row with two named one-shot sources:
