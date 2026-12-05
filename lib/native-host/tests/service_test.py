@@ -87,6 +87,32 @@ try:
  stopped=snapshot(); offset=20+struct.unpack_from('<I',stopped,16)[0]+32
  assert struct.unpack_from('<d',stopped,offset+4)[0]==0
  print('identified inputs retain watermarks, reject stale ownership, and preserve failed preparation')
+ def run_phase(b):
+  phase_offset=20+struct.unpack_from('<I',b,16)[0]+32+4
+  return struct.unpack_from('<Q',b,8)[0],struct.unpack_from('<d',b,phase_offset)[0]
+ def external(seq, run, expected_status):
+  send(3,seq,ident+struct.pack('<H2dQ',3,16,0,run))
+  assert result(seq)[0]==expected_status
+  return run_phase(snapshot())
+ stopped_run,phase=run_phase(stopped)
+ assert phase==0 and external(11,stopped_run,4)==(stopped_run,0)
+ send(3,12,ident+struct.pack('<H6d',1,120,1,1,4,0,0)); assert result(12)[0]==0
+ assert run_phase(snapshot())==(stopped_run+1,1)
+ assert external(13,stopped_run,4)==(stopped_run+1,1)
+ assert external(14,stopped_run+1,0)==(stopped_run+1,1)
+ send(3,15,ident+struct.pack('<H',2)); assert result(15)[0]==0
+ assert run_phase(snapshot())==(stopped_run+1,0)
+ assert external(16,stopped_run+1,4)==(stopped_run+1,0)
+ send(3,17,ident+struct.pack('<H6d',1,240,0,1,1,0,0)); assert result(17)[0]==0
+ last_run=stopped_run+2
+ assert run_phase(snapshot())==(last_run,2)
+ assert external(18,stopped_run+1,4)==(last_run,2)
+ assert external(19,last_run,0)==(last_run,2)
+ deadline=time.monotonic()+5
+ while run_phase(snapshot())!=(last_run,3):
+  assert time.monotonic()<deadline, 'the short run did not complete'
+ assert external(20,last_run,4)==(last_run,3)
+ print('native guarded external controls reject stopped, replaced and naturally completed runs')
  s.close(); time.sleep(.1)
  s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(path); t,q,b=recv(); assert t==1; send(2,0)
  assert inputs(snapshot())[1]==0, 'closing the native connection revokes its lease after same-binding replacement'

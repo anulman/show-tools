@@ -377,7 +377,10 @@ export class RemoteSession {
   auditionTambourine(velocity: number, slot?: number) { return this.command('auditionTambourine', { velocity, slot }); }
   audition(profile: number | null) { return this.command('audition', { profile }); }
   recordDemo(recording: boolean) { return this.command('recordDemo', { recording }); }
-  control(control: Control, options: { commandId?: string } | string = {}) { return this.command('control', { control, commandId: typeof options === 'string' ? options : options.commandId }); }
+  control(control: Control, options: { commandId?: string; expectedRunId?: string } | string = {}) {
+    const { commandId, expectedRunId } = typeof options === 'string' ? { commandId: options, expectedRunId: undefined } : options;
+    return this.command('control', { control, commandId, expectedRunId });
+  }
   private receiptMatches(receipt: InputLeaseReceipt, args: InputAttachArgs) {
     return receipt.target.attempt === this.target.attempt && receipt.target.hostEpoch === this.target.hostEpoch
       && receipt.kind === args.kind && receipt.bindingGeneration === args.bindingGeneration;

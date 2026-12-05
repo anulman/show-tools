@@ -45,7 +45,16 @@ const Commands = Schema.Union([
 	Schema.Struct({ command: Schema.Literal('recordDemo'), args: Schema.Struct({ recording: Schema.Boolean }) }),
 	Schema.Struct({ command: Schema.Literal('auditionTambourine'), args: TambourineAudition }),
 	Schema.Struct({ command: Schema.Literal('audition'), args: Schema.Struct({ profile: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 }))) }) }),
-	Schema.Struct({ command: Schema.Literal('control'), args: Schema.Struct({ control: Schema.Union([Schema.Struct({ id: Schema.Literals(['L1', 'L2', 'R1', 'R2']), edge: Schema.optionalKey(Schema.Literal('release')) }), Schema.Struct({ id: Schema.Literals(['mushroom', 'tempo']) }), Schema.Struct({ id: Schema.Literal('knob'), value: Finite }), Schema.Struct({ id: Schema.Literal('cueButton'), value: Schema.Literals([0, 1]) }), Schema.Struct({ id: Schema.Literal('external'), slot: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 63 })) })]), commandId: Schema.optionalKey(Schema.String) }) }),
+	Schema.Struct({ command: Schema.Literal('control'), args: Schema.Union([
+		Schema.Struct({ control: Schema.Union([
+			Schema.Struct({ id: Schema.Literals(['L1', 'L2', 'R1', 'R2']), edge: Schema.optionalKey(Schema.Literal('release')) }),
+			Schema.Struct({ id: Schema.Literals(['mushroom', 'tempo']) }),
+			Schema.Struct({ id: Schema.Literal('knob'), value: Finite }),
+			Schema.Struct({ id: Schema.Literal('cueButton'), value: Schema.Literals([0, 1]) }),
+		]), commandId: Schema.optionalKey(Schema.String) }),
+		Schema.Struct({ control: Schema.Struct({ id: Schema.Literal('external'), slot: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 63 })) }),
+			commandId: Schema.optionalKey(Schema.String), ...transportRun }),
+	]) }),
 	Schema.Struct({ command: Schema.Literal('selectChannel'), args: Schema.Struct({ channelId: Channel }) }),
 	Schema.Struct({ command: Schema.Literal('setChannel'), args: Schema.Struct({ channelId: Channel, settings: Schema.Struct({ gain: Schema.optionalKey(Finite), muted: Schema.optionalKey(Schema.Boolean) }) }) }),
 	Schema.Struct({ command: Schema.Literal('setClick'), args: Schema.Struct({ enabled: Schema.Boolean }) }),
@@ -173,7 +182,8 @@ export function encodeCommand(input: unknown, state: PracticeState, songId?: str
 			const control = command.args.control;
 			const id = control.id === 'external' ? control.slot + 16 : 'edge' in control && control.edge === 'release' ? CONTROL_IDS.indexOf(control.id) + 8
         : ['L1', 'L2', 'R1', 'R2', 'mushroom', 'knob', 'tempo', 'cueButton'].indexOf(control.id);
-			return numeric(3, [id, control.id === 'knob' || control.id === 'cueButton' ? control.value : 0]);
+			const operation = numeric(3, [id, control.id === 'knob' || control.id === 'cueButton' ? control.value : 0]);
+			return transport(operation, 'expectedRunId' in command.args ? command.args.expectedRunId : undefined);
 		}
 		case 'selectChannel': return numeric(4, [CONTROL_IDS.indexOf(command.args.channelId)]);
 		case 'setChannel': {

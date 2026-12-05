@@ -253,9 +253,14 @@ If the short test passes, start the full practice range. Then repeat the short t
 
 For Drunk Girls, check the eight-bar pickup loop before the later sustained-sample passages. For Tribulations, check replacement guitar layers and the prepared tambourine sample. Musical cues come from the canonical chart. A missed play or stop remains missed. Only authored commit operations auto-complete.
 
-To use Tribulations' phone tambourine, open the same hardware desk on the phone, select **Enable shake** for its displayed voice, and grant motion permission. Test during that voice's written playing window. Stop disables shake input; enable it again before the next run. Phone motion and audible playback require a physical check on that phone.
-
 During a song, any configured button with an LED still reaches full brightness while held, including an unassigned musical button. Release restores the sequenced level. Recording pulses take priority over the playing level, which is at most 70%.
+
+## Play phone percussion
+
+1. On the phone, open `/shake` on the same HTTPS address as the Hardware Desk. You can also open **Phone Shake** from Hardware settings. Enter the Desk key if prompted.
+2. On the main Desk, select **Tribulations** for tambourine or **Christmas Will Break Your Heart** for sleigh bells. Enable Hardware audio.
+3. On the phone, tap **Enable shake**, grant motion permission, and follow the calibration prompts. Use **Resume shake** if you switch away from the page and return.
+4. Start the song on the main Desk. Test the written shake cues on the phone before performing.
 
 ## Download a practice demo
 

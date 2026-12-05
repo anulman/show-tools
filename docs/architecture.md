@@ -175,6 +175,8 @@ In the EliteDesk desk, enabling hardware audio opens ALSA and monitors the prepa
 
 In Hardware mode, the EliteDesk emits native performance events on its authenticated `GET /api/events` stream whenever the native engine is active. Connected clients receive these events independently of the browser Desk. [Rhythm Runway](../ui/runway/README.md) opens at `/runway/` on the same Hardware Desk origin. It reads chart data and native observations with the Desk key, verifies the exact loaded chart version, and animates the display in the browser. During a pedal bar preview, the transport reports the sounding bar and the preview target separately.
 
+[Phone Shake](practice-quickstart.md#play-phone-percussion) opens at `/shake` on the Hardware Desk origin. It uses the authenticated event stream to follow the selected song and sends calibrated gestures as external controls. The native audio owner checks the run and transport phase before admitting each hit.
+
 The [relay](../lib/relay/README.md) is another separate component. It can forward versioned events and simulated controls for a future hardware producer. It stores no audio. Its default port is 8082; managed practice previews use reserved ports in 20000–29999. The current practice page does not connect to it, and the native producer does not exist yet.
 
 Hardware mode uses the gateway as an alternate control surface for the native host. Browser mode uses local WASM and remains independent on an HTTPS static host. The [native-host handoff](operations/elitedesk-handoff.md) records deployment and verification gates.

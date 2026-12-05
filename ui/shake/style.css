@@ -1,0 +1,75 @@
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: #f1f4eb;
+  background: #141613;
+}
+
+body { margin: 0; }
+
+main {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: clamp(1.5rem, 6vh, 3rem);
+  width: min(100%, 32rem);
+  min-height: 100vh;
+  min-height: 100svh;
+  margin-inline: auto;
+  padding: max(1.75rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
+    max(1.75rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
+.song { align-self: center; }
+.song p:empty { display: none; }
+
+#shake-song {
+  margin: 0;
+  font-size: clamp(2rem, 9vw, 4rem);
+  font-weight: 720;
+  letter-spacing: -.035em;
+  line-height: 1.04;
+  overflow-wrap: anywhere;
+}
+
+#shake-instrument {
+  margin: .7rem 0 0;
+  color: #c5d0bb;
+  font-size: 1.25rem;
+}
+
+#shake-status {
+  margin: 0 0 .8rem;
+  color: #e0e8d8;
+  line-height: 1.5;
+}
+
+button {
+  width: 100%;
+  min-height: 4rem;
+  padding: .75rem 1rem;
+  border: 1px solid transparent;
+  border-radius: .8rem;
+  color: #1a2611;
+  background: #d2f2ae;
+  font: inherit;
+  font-size: 1.125rem;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  border-color: #697760;
+  color: #d2dfc8;
+  background: #252c23;
+}
+
+button:focus-visible {
+  outline: 2px solid #f1f4eb;
+  outline-offset: 4px;
+}

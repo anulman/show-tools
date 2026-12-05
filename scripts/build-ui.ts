@@ -52,6 +52,14 @@ await build({
 });
 execFileSync(process.execPath, [resolve(runway, 'shell/build.mjs'), runway, '-',
   resolve(output, 'runway/index.html'), '--hosted']);
+await build({
+  absWorkingDir: root,
+  entryPoints: ['ui/shake/app.ts'],
+  outfile: resolve(output, 'shake/app.js'),
+  bundle: true, format: 'esm', target: 'es2022',
+});
+for (const file of ['index.html', 'style.css'])
+  await cp(resolve(root, 'ui/shake', file), resolve(output, 'shake', file));
 
 await cp(resolve(root, 'ui/tuner/panel.css'), resolve(output, 'ui/practice/tuner.css'));
 const index = resolve(output, 'ui/practice/index.html');

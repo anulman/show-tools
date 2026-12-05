@@ -1,19 +1,22 @@
 import type { TambourineTrace } from './phone-motion.js';
 
-const DEFAULT_ACCENT_THRESHOLD = .8;
+export const DEFAULT_WRIST_ACCENT = .8;
 const ACCENT_KEY = 'show-tools.tambourine-accent.v1';
 
 export function fitWristAccent(strength: number): number | undefined {
   if (Number.isFinite(strength) && strength >= .5) return Math.min(3, Math.max(.35, strength * .72));
 }
 
-export function createWristAccent(openAudition?: () => Promise<boolean>) {
-  let savedAccent: number | undefined;
-  let accent = DEFAULT_ACCENT_THRESHOLD;
+export function readSavedWristAccent(): number | undefined {
   try {
     const stored = Number(localStorage.getItem(ACCENT_KEY));
-    if (Number.isFinite(stored) && stored >= .35 && stored <= 3) savedAccent = accent = stored;
+    if (Number.isFinite(stored) && stored >= .35 && stored <= 3) return stored;
   } catch { /* The trace-based default is still available. */ }
+}
+
+export function createWristAccent(openAudition?: () => Promise<boolean>) {
+  let savedAccent = readSavedWristAccent();
+  let accent = savedAccent ?? DEFAULT_WRIST_ACCENT;
 
   const root = document.createElement('div');
   root.className = 'tambourine-calibration';

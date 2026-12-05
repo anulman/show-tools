@@ -725,8 +725,8 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 			}
 			return json(response, 404, { error: 'Not found' });
 		}
-    if (path === '/runway' && (request.method === 'GET' || request.method === 'HEAD')) {
-      response.writeHead(308, { location: '/runway/' + url.search, 'cache-control': 'no-store' });
+    if ((path === '/runway' || path === '/shake') && (request.method === 'GET' || request.method === 'HEAD')) {
+      response.writeHead(308, { location: path + '/' + url.search, 'cache-control': 'no-store' });
       return response.end();
     }
 		if (request.method !== 'GET' && request.method !== 'HEAD') return json(response, 405, { error: 'Method not allowed' });
