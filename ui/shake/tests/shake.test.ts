@@ -133,3 +133,46 @@ test('suspending while permission is pending cancels the old attempt and require
   f.motion.suspend();
   assert.equal(f.listening(), false);
 });
+
+test('both song instruments span every playable bar, including formerly unmarked verses', () => {
+  for (const [song, voiceId] of [[christmas, 'sleigh-bells'], [tribulations, 'tambourine']] as const) {
+    assert(song.compiled);
+    const samples = song.compiled.externalSamples?.filter(sample => sample.voiceId === voiceId) ?? [];
+    assert(samples.length >= 3);
+    for (const sample of samples) {
+      assert.deepEqual(sample.begin, { bar: 1, beat: 0 });
+      assert.deepEqual(sample.end, { bar: song.compiled.chart.annotatedThroughBar + 1, beat: 0 });
+      assert.equal(sample.additionalWindows, undefined);
+    }
+  }
+});
+
+test('recalibrating bypasses the saved fit, pauses sends, and logs the resumed hit and acknowledgment', async t => {
+  const f = fixture(t);
+  f.save(bells.id);
+  const target = f.target(bells, 'host:1');
+  f.motion.observe({ ...target, position: { bar: 20, beat: 2, playing: false } });
+  await f.motion.enable();
+  f.read(0, 0);
+  f.read(18, 170);
+  assert.equal(f.hits.length, 0);
+  f.motion.observe({ ...target, position: { bar: 20, beat: 2, playing: true } });
+  const refit = f.motion.enable(true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.statuses.at(-1)?.kind, 'enabling');
+  for (const time of [200, 260, 320, 380, 420, 480, 520]) f.read(0, time);
+  f.read(10, 560);
+  for (const time of [600, 660, 730]) f.read(0, time);
+  await refit;
+  assert.equal(f.hits.length, 0, 'calibration does not play samples');
+  assert.equal(readPhoneShakeCalibration(bells.id, TAMBOURINE_DEFAULTS)?.tuning.shake, 5.5);
+  f.read(0, 800);
+  f.read(18, 1000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.hits.length, 1);
+  f.motion.observe(f.target(bells));
+  assert.match(f.motion.logText() ?? '', /skipped: count-in/);
+  assert.match(f.motion.logText() ?? '', /Recalibration requested/);
+  assert.match(f.motion.logText() ?? '', /slot=2 bar=20 beat=2/);
+  assert.match(f.motion.logText() ?? '', /Desk acknowledged/);
+});

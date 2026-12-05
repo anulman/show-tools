@@ -28,7 +28,7 @@ const mapping: SongMapping = {
   sectionRow: 6, barRow: 7, leadInColumn: 2, startBar: 1, endBar: christmas ? 104 : 156,
   meter: { numerator: 6, denominator: 8 }, controls: [], capturePolicies: [], cueWindow: { earlyMs: 25, lateMs: 25, ties: 'reject' },
   layerGroups: [], variantRules: [], variantReuses: [], overrides: [], liveParts: [{ id: 'vocals', labelCell: 'A10', role: 'default-live' }],
-  deferredRows: christmas ? [{ row: 25, reason: 'Phone figures describe the manual Sleigh bells part and mark its eligible bars.' }] : [],
+  deferredRows: christmas ? [{ row: 25, reason: 'Phone figures guide the manual Sleigh bells part.' }] : [],
   ...(christmas ? {
     prelude: ['0.1', '0.2', '0.3', '0.4'].map(label => ({ label, counts: 6 })),
     tail: { barCell: 'DG7' },
@@ -47,21 +47,13 @@ else {
   const mappedColumns = new Set(song.chart.bars.map(bar => bar.column));
   const unbound = source.values[24].findIndex((text, index) => index > 0 && text.trim() && !mappedColumns.has(index + 1));
   if (unbound >= 0) throw new Error(`Phone cue ${columnName(unbound)}25 has no playable bar.`);
-  const spans: { begin: { bar: number; beat: number }; end: { bar: number; beat: number } }[] = [];
-  for (const bar of song.chart.bars) {
-    if (!source.values[24][bar.column - 1]?.trim()) continue;
-    const previous = spans.at(-1);
-    const end = { bar: bar.bar + 1, beat: 0 };
-    if (previous?.end.bar === bar.bar) previous.end = end;
-    else spans.push({ begin: { bar: bar.bar, beat: 0 }, end });
-  }
-  const [first, ...additionalWindows] = spans;
-  if (!first) throw new Error('Christmas Phone row needs a playable bar.');
+  const begin = { bar: 1, beat: 0 };
+  const end = { bar: song.chart.annotatedThroughBar + 1, beat: 0 };
   const externalSamples = await Promise.all(instrument.samples.map(async ({ file, ...metadata }, slot) => {
     const bytes = await readFile(new URL(`../assets/instruments/motion/${file}`, import.meta.url));
     const asset = { ...metadata, uri: `data:audio/wav;base64,${bytes.toString('base64')}` };
     await verifyExternalSampleAsset(asset);
-    return { voiceId: instrument.id, slot, asset, ...first, additionalWindows };
+    return { voiceId: instrument.id, slot, asset, begin, end };
   }));
   const compiled = decodeCompiledSong({ ...song, externalSamples });
   const result = await writeMusicXmlSong({ song: compiled, report, source, mapping, voices: voices ?? undefined });

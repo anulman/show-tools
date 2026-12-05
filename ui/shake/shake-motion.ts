@@ -3,6 +3,7 @@ import { chartMotionInstrument } from '../practice/chart-motion-instrument.js';
 import { calibratePhoneShake, readPhoneShakeCalibration, savePhoneShakeCalibration, type PhoneShakeCalibration } from '../practice/phone-calibration.js';
 import { enablePhoneMotion, type MotionSurface } from '../practice/phone-motion.js';
 import { readTambourineSettings } from '../practice/tambourine-tuning.js';
+import { savedShakeRunLog, ShakeRunLog } from './run-log.js';
 import { DEFAULT_WRIST_ACCENT, readSavedWristAccent } from '../practice/wrist-accent.js';
 
 export function shakeInstrument(song: DeskView['song']) {
@@ -18,6 +19,7 @@ type ShakeTarget = {
   readonly scope: string;
   readonly instrument: ShakeInstrument;
   readonly runId: string | undefined;
+  readonly position?: { bar: number | null; beat: number | null; playing: boolean };
   send(slot: number, ids: { commandId: string; expectedRunId: string }): Promise<unknown>;
 };
 export type ShakeMotionStatus =
@@ -29,6 +31,8 @@ export function createShakeMotion({ changed, surface }: {
   changed(status: ShakeMotionStatus): void;
   surface?: MotionSurface;
 }) {
+  const lastSavedLog = savedShakeRunLog();
+  let log: ShakeRunLog | undefined;
   let target: ShakeTarget | undefined;
   let status: ShakeMotionStatus = { kind: 'paused', resume: false };
   let active: {
@@ -44,6 +48,8 @@ export function createShakeMotion({ changed, surface }: {
   function suspend(message?: string) {
     if (status.kind === 'paused' && message === undefined) return;
     const resume = status.kind !== 'paused' || status.resume;
+    if (active && target?.runId === log?.id) log?.note(message ?? 'Motion suspended');
+    log?.save();
     active?.cancel.abort();
     active = undefined;
     publish({ kind: 'paused', resume, message });
@@ -51,9 +57,19 @@ export function createShakeMotion({ changed, surface }: {
 
   return {
     suspend,
+    hasLog: () => Boolean(log || lastSavedLog),
+    logText: () => log?.text() ?? lastSavedLog,
     observe(next: ShakeTarget | undefined) {
       const previous = target;
       target = next;
+      if (previous?.runId && previous.runId !== next?.runId) {
+        log?.note('Desk left run');
+        log?.save();
+      }
+      if (next?.runId && next.runId !== log?.id) {
+        log = new ShakeRunLog(next.runId, next.instrument.name);
+        if (active?.calibration) log.note(`Calibration ${JSON.stringify(active.calibration)}`);
+      }
       if (!active || !previous) return;
       if (!next || previous.scope !== next.scope) {
         suspend();
@@ -73,15 +89,17 @@ export function createShakeMotion({ changed, surface }: {
         if (status.kind === 'enabled' && status.message) publish({ kind: 'enabled' });
       }
     },
-    async enable() {
-      if (!target || status.kind !== 'paused') return;
+    async enable(recalibrate = false) {
+      if (!target || status.kind === 'enabling' || (status.kind === 'enabled' && !recalibrate)) return;
+      if (recalibrate && active) suspend();
+      if (recalibrate && target.runId === log?.id) log?.note('Recalibration requested');
       const { instrument } = target;
       const settings = readTambourineSettings();
       const direction = settings.mode === 'gravity' ? 'gravity' : settings.mode === 'wrist' ? settings.axis : undefined;
       const accent = readSavedWristAccent() ?? DEFAULT_WRIST_ACCENT;
       const attempt: NonNullable<typeof active> = {
         cancel: new AbortController(),
-        calibration: readPhoneShakeCalibration(instrument.id, settings.tuning),
+        calibration: recalibrate ? undefined : readPhoneShakeCalibration(instrument.id, settings.tuning),
       };
       active = attempt;
       const { signal } = attempt.cancel;
@@ -100,19 +118,33 @@ export function createShakeMotion({ changed, surface }: {
           tambourineDirection: () => attempt.calibration ? attempt.calibration.direction : direction,
           wristAccentThreshold: () => attempt.calibration?.wristAccent ?? accent,
           tambourineCalibration: calibration?.read,
-          tambourineTrace: calibration?.observe,
+          tambourineTrace(entry) {
+            calibration?.observe(entry);
+            if (target?.runId === log?.id) log?.motion(entry);
+          },
           hit(stroke) {
             const playing = target;
             if (!current() || status.kind !== 'enabled' || !playing?.runId || !sessionId) return;
+            const trace = log?.id === playing.runId ? log : undefined;
             const slot = playing.instrument.slots[stroke];
-            if (slot === undefined) return;
+            if (slot === undefined || playing.position?.playing === false) {
+              trace?.note(`Stroke ${stroke} skipped: ${slot === undefined ? 'no slot' : 'count-in'}`);
+              return;
+            }
             if (attempt.calibration?.wristAccent !== undefined) {
               if (stroke < 2) heardDownstroke = true;
-              else if (!heardDownstroke) return;
+              else if (!heardDownstroke) {
+                trace?.note(`Stroke ${stroke} skipped: awaiting first downstroke`);
+                return;
+              }
             }
             const expectedRunId = playing.runId;
             const sentSequence = ++sequence;
-            void playing.send(slot, { commandId: `phone-motion/${sessionId}/${sentSequence}`, expectedRunId }).catch(error => {
+            trace?.note(`Hit ${sentSequence} · stroke=${stroke} slot=${slot} bar=${playing.position?.bar ?? '-'} beat=${playing.position?.beat ?? '-'}`);
+            void playing.send(slot, { commandId: `phone-motion/${sessionId}/${sentSequence}`, expectedRunId }).then(() => {
+              trace?.note(`Hit ${sentSequence} · Desk acknowledged`);
+            }, error => {
+              trace?.note(`Hit ${sentSequence} · Desk error: ${error instanceof Error ? error.message : String(error)}`);
               if (current() && status.kind === 'enabled' && target?.runId === expectedRunId && sentSequence === sequence) {
                 publish({ kind: 'enabled', message: error instanceof Error ? error.message : 'The Desk could not play the shake.' });
               }
@@ -130,6 +162,7 @@ export function createShakeMotion({ changed, surface }: {
         if (!current()) return;
         attempt.resetStroke = () => { heardDownstroke = false; motion.reset(); };
         attempt.resetStroke();
+        if (target?.runId === log?.id) log?.note(`Motion enabled · ${JSON.stringify(attempt.calibration)}`);
         publish({ kind: 'enabled' });
       } catch (error) {
         if (current()) suspend(error instanceof Error ? error.message : 'Motion could not start.');

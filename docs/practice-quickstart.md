@@ -262,6 +262,8 @@ During a song, any configured button with an LED still reaches full brightness w
 3. On the phone, tap **Enable shake**, grant motion permission, and follow the calibration prompts. Use **Resume shake** if you switch away from the page and return.
 4. Start the song on the main Desk. Test the written shake cues on the phone before performing.
 
+Tambourine and sleigh bells respond throughout their songs. The chart’s Phone row shows the written part. On **Phone Shake**, use **Recalibrate** to fit a fresh shake for the selected instrument. **Copy last run log** copies the recent motion readings, detected strokes, and Desk replies from the current or most recent run in the phone tab.
+
 ## Download a practice demo
 
 **Start** records a stereo demo after count-in. Press **Stop** to finish both practice and the demo. Press **Finish take** to save the demo and keep playing. When **WAV ready** appears, **Download take** still saves the latest completed take.

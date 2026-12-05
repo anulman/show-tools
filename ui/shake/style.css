@@ -73,3 +73,22 @@ button:focus-visible {
   outline: 2px solid #f1f4eb;
   outline-offset: 4px;
 }
+
+.secondary-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+  margin-top: .65rem;
+}
+.secondary-actions button {
+  min-height: 3rem;
+  padding: .55rem;
+  background: #252c23;
+  border-color: #697760;
+  color: #e0e8d8;
+  font-size: 1rem;
+}
+.secondary-actions button:disabled { opacity: .55; }
+#shake-copy-status { margin: .6rem 0 0; }
+#shake-copy-status:empty { display: none; }
+#shake-log { box-sizing: border-box; width: 100%; min-height: 7em; }

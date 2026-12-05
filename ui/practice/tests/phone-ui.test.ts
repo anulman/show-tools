@@ -61,7 +61,7 @@ test('actual shake UI enables input without audio startup and sends scoped typed
   vm.runInContext('mountPhoneMotion()', context);
   assert(group); const button = group.children[0]; assert(button.textContent.includes('Tambourine'));
   assert.equal(group.children[1]?.textContent, 'Audition Tambourine');
-  assert.equal(group.children.at(-1)?.textContent, 'Chart shake plays in bars 137–160');
+  assert.equal(group.children.at(-1)?.textContent, 'Chart shake plays throughout the song');
   const picker = group.children.find(child => child.textContent === 'Audition sound')?.children[0];
   assert.deepEqual(picker?.children.map(option => option.textContent), ['Tambourine', 'Glockenspiel', 'Sleigh bells']);
   assert.equal(group.children.length, 6, 'the three sounds share one audition and accent control');

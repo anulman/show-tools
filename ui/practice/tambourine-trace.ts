@@ -10,7 +10,7 @@ const number = (value?: number | null) => typeof value === 'number' && Number.is
 const axes = (reading?: MotionReading['rotation']) =>
   `[${number(reading?.x)},${number(reading?.y)},${number(reading?.z)}]`;
 
-function formatTambourineTrace(entry: TambourineTrace): string {
+export function formatTambourineTrace(entry: TambourineTrace): string {
   const { reading, magnitude, comparedMs, turnDegrees, signedSpeed, verticalAcceleration, verticalVelocity, downstrokeStrength, gravityMagnitude, rearm, decision, slots } = entry;
   const { rotation } = reading;
   const gesture = entry.gesture ? ` gesture=${entry.gesture}` : '';
