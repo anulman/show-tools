@@ -202,7 +202,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   uint64_t sample_pitch_offset = 0;
   bool input_extension = false;
   performance_input::Binding input_bindings[PF_INPUT_SWITCHES];
-  uint32_t input_rows = 0;
+  uint32_t input_rows = 0, mute_toggle_rows = 0;
   while (cursor < fields) {
     if (data[cursor] == PF_COMPILED_ROTATION_MAGIC) {
       if (rotation_offset || window_offset || fields - cursor < PF_COMPILED_ROTATION_HEADER_FIELDS
@@ -322,6 +322,10 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
         || !whole(data[cursor + 1], data[8]) || data[cursor + 1] < 1) return nullptr;
       ready_layers_offset = cursor; ready_layers_count = int(data[cursor + 1]);
       cursor += 2 + uint64_t(ready_layers_count);
+    } else if (data[cursor] == PF_COMPILED_MUTE_TOGGLE_MAGIC) {
+      if (data[1] != PF_COMPILED_VERSION || mute_toggle_rows || fields - cursor < 2
+        || !whole(data[cursor + 1], (1u << PF_CHANNELS) - 1) || data[cursor + 1] < 1) return nullptr;
+      mute_toggle_rows = uint32_t(data[cursor + 1]); cursor += 2;
     } else if (data[cursor] == PF_INPUT_MAGIC) {
       if (data[1] != PF_COMPILED_VERSION || input_extension || fields - cursor < 2
         || !whole(data[cursor + 1], PF_INPUT_SWITCHES)) return nullptr;
@@ -353,6 +357,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
   program->early_ = data[6]; program->late_ = data[7]; program->take_count_ = int(data[8]); program->cue_count_ = int(data[9]);
   program->member_count_ = int(data[10]); program->playback_count_ = int(data[11]);
   for (int button = 0; button < PF_CHANNELS; ++button) program->binding_[button] = int(data[12 + button]);
+  program->mute_toggle_rows_ = mute_toggle_rows;
   program->tail_bar_ = tail_bar;
   program->tail_stops_backing_ = tail_stops_backing;
   program->tuning_setup_ = tuning_setup;
@@ -1732,6 +1737,11 @@ int Program::press_buttons(uint32_t rows, uint64_t owner, double frame, double b
     } else if (gated) {
       code = gate_press(button, frame, microphone);
       if (code == PF_OK) admit(button);
+    } else if (phase_ == PF_PLAYING && (mute_toggle_rows_ & (1u << button))) {
+      const int voice = binding_[button];
+      muted_[voice] = !muted_[voice];
+      report(button, -1, PF_OK);
+      continue;
     }
     if (!report_rows && note_slots[button] < 0 && !gated && code == PF_OK) for (int id = 0; id < cue_count_; ++id)
       if (cues_[id].button == button && !cues_[id].used && cues_[id].playback_intent() && !cues_[id].recoverable()
@@ -1795,6 +1805,7 @@ int Program::press_selected(int found, double frame, double bpm, bool microphone
   if (cue.guaranteed_stop || cue.used || (pending_[found].cue == found && !pending_[found].automatic)) return PF_OK;
   if (recovering && prior_capture_loop(cue)) {
     if (!select(cue.voice, cue.selection, false, PF_LOOP_MODE, true, false, true)) return PF_NO_SAMPLE;
+    if (mute_toggle_rows_ & (1u << button)) muted_[cue.voice] = false;
     cue.used = true;
     return PF_OK;
   }
