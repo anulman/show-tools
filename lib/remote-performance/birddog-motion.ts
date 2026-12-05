@@ -26,8 +26,10 @@ type PositionCheck = {
   zoomTolerance?: number;
   failure?: ReadFailure | 'position-mismatch' | 'position-unsettled';
 };
-type Interlock = { kind: 'command'; action: BirdDogAction['kind'] }
+type Attempt = { kind: 'command'; action: BirdDogAction['kind'] }
   | { kind: 'readback'; action: BirdDogAction['kind']; check: PositionCheck };
+type Interlock = Attempt | { kind: 'recheck' };
+type CommandFailure = 'not-sent' | 'syntax-error' | 'buffer-full' | 'canceled' | 'not-executable';
 
 const OPERATION_TIMEOUT_MS = 5000;
 const POSITION_SAMPLE_INTERVAL_MS = 75;
@@ -35,11 +37,27 @@ const STABLE_POSITION_SAMPLES = 3;
 const CONTROLS_CLOSED = 'BirdDog framing controls are closed';
 const COMMAND_UNCONFIRMED = 'BirdDog command completion is unknown. Verify the camera locally before restarting the Desk';
 const POSITION_UNCONFIRMED = 'BirdDog confirmed the command. The Desk could not verify its position. Check the preview before trying another action';
+const RECHECK_UNCONFIRMED = 'The Desk could not verify BirdDog’s position. Check the preview before trying another action';
 
 export class BirdDogMotionError extends Error {}
 class BirdDogMotionTimeoutError extends BirdDogMotionError {}
 export class BirdDogReadError extends Error {
   constructor(readonly reason: ReadFailure, message: string) { super(message); }
+}
+export class BirdDogCommandError extends Error {
+  constructor(readonly reason: CommandFailure, message: string, options?: ErrorOptions) { super(message, options); }
+}
+
+function commandFailureMessage(reason: CommandFailure, action: BirdDogAction['kind']) {
+  switch (reason) {
+    case 'not-sent': return 'The BirdDog command was not sent. Check the camera connection before trying again';
+    case 'syntax-error': return 'BirdDog rejected the command format';
+    case 'buffer-full': return 'BirdDog was busy and could not accept the command';
+    case 'canceled': return 'BirdDog canceled the command. Check the preview before trying again';
+    case 'not-executable': return action === 'recall'
+      ? 'BirdDog rejected the preset recall. Check that it has saved framing'
+      : 'BirdDog could not execute the command in its current state';
+  }
 }
 
 function samePosition(a: BirdDogPosition, b: BirdDogPosition) {
@@ -92,11 +110,11 @@ export class BirdDogMotion {
     if (this.interlock?.kind === 'command') throw new BirdDogMotionError(COMMAND_UNCONFIRMED);
     const preset = action.kind === 'recall' || action.kind === 'save' ? this.presetChange(action) : undefined;
 
-    let attempt: Interlock | undefined;
+    let attempt: Attempt | undefined;
     try {
       await this.exclusive(async operation => {
         signal.throwIfAborted();
-        const recheck = this.interlock?.kind === 'readback';
+        const recheck = this.interlock !== undefined;
         const before = recheck || action.kind === 'save'
           ? await this.stablePosition(operation, recheck ? {} : undefined)
           : await this.readPosition(operation);
@@ -107,13 +125,23 @@ export class BirdDogMotion {
         signal.throwIfAborted();
         operation.checkDeadline();
 
-        this.interlock = attempt = { kind: 'command', action: action.kind };
+        const command = { kind: 'command', action: action.kind } satisfies Attempt;
+        this.interlock = attempt = command;
         const active = operation.signal;
-        switch (change.kind) {
-          case 'recall': await this.port.recall(change.slot, active); break;
-          case 'save': await this.port.save(change.slot, active); break;
-          case 'moveAbsolute': await this.port.moveAbsolute(change.position, active, before); break;
-          default: { const exhaustive: never = change; throw new Error(exhaustive); }
+        try {
+          switch (change.kind) {
+            case 'recall': await this.port.recall(change.slot, active); break;
+            case 'save': await this.port.save(change.slot, active); break;
+            case 'moveAbsolute': await this.port.moveAbsolute(change.position, active, before); break;
+            default: { const exhaustive: never = change; throw new Error(exhaustive); }
+          }
+        } catch (error) {
+          // The same attempt still owns the fence. Terminal rejection and an unsent
+          // command cannot cause a late move, but a new action needs a fresh pose.
+          if (error instanceof BirdDogCommandError && this.interlock === command) {
+            this.interlock = { kind: 'recheck' };
+          }
+          throw error;
         }
         // A late completion cannot clear the interlock after the operation has ended.
         active.throwIfAborted();
@@ -128,13 +156,15 @@ export class BirdDogMotion {
     } catch (error) {
       if (attempt) {
         const cause = attempt.kind === 'readback' ? attempt.check.failure : undefined;
-        const reason = error instanceof BirdDogReadError ? error.reason
+        const reason = error instanceof BirdDogReadError || error instanceof BirdDogCommandError ? error.reason
           : error instanceof BirdDogMotionTimeoutError ? cause ?? 'deadline' : 'exchange-failed';
         console.warn('BirdDog PTZ unconfirmed', { action: attempt.action, stage: attempt.kind, reason });
       }
+      if (error instanceof BirdDogCommandError) throw new BirdDogMotionError(commandFailureMessage(error.reason, action.kind));
       const blockedStage = attempt?.kind ?? this.interlock?.kind;
       if (blockedStage === 'command') throw new BirdDogMotionError(COMMAND_UNCONFIRMED);
       if (blockedStage === 'readback') throw new BirdDogMotionError(POSITION_UNCONFIRMED);
+      if (blockedStage === 'recheck') throw new BirdDogMotionError(RECHECK_UNCONFIRMED);
       if (error instanceof BirdDogMotionError) throw error;
       if (error instanceof BirdDogReadError && error.reason === 'invalid-reply')
         throw new BirdDogMotionError('BirdDog returned an invalid camera position');
