@@ -688,7 +688,15 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     if (!isPreparationCue(cue) && cue.bar === 0 && (cue.kind === 'arm' || cue.kind === 'commit-arm') && cue.execution.kind !== 'next-bar' && !isCountInPickup(cue, beats)) throw new Error('Count-in capture must start on the final count or at the next bar.');
     if (cue.playbackMode === 'quantized-one-shot') {
       const selection = song.selections.find(candidate => candidate.id === cue.selectionId);
-      if (cue.kind !== 'play' || cue.bar === 0 || cue.groupId !== null || cue.execution.kind !== 'beat' || cue.execution.barOffset
+      if (cue.groupId !== null) {
+        const companions = song.cues.filter(candidate => candidate.groupId === cue.groupId && candidate.id !== cue.id);
+        const [arm] = companions;
+        if (companions.length !== 1 || arm.kind !== 'arm' || arm.bar !== cue.bar || arm.cueBeat !== cue.cueBeat
+          || arm.buttonId !== cue.buttonId || arm.execution.kind !== 'beat' || arm.execution.barOffset
+          || cue.cueBeat === null || arm.execution.beat <= cue.cueBeat)
+          throw new Error('A grouped quantized play needs one later capture in the same bar.');
+      }
+      if (cue.kind !== 'play' || cue.bar === 0 || cue.execution.kind !== 'beat' || cue.execution.barOffset
         || cue.execution.beat !== cue.cueBeat || selection?.window.kind !== 'full' || selection.takeIds.length !== 1)
         throw new Error('Invalid quantized one-shot cue.');
     }
