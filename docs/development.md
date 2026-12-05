@@ -132,6 +132,8 @@ Use rendered PCM, native/WASM comparisons, allocation checks, and a browser take
 
 Verify phone Tambourine audition with `ui/practice/tests/phone-motion.test.ts` and `phone-ui.test.ts`. After building WASM, run `lib/performance/tests/terse-wasm.test.ts` for stopped PCM and `lib/remote-performance/tests/tambourine-audition.test.ts` with a fresh `NATIVE_FAKE_HOST` for the authenticated command route. Synthetic browser readings cover sensor admission and teardown. Test comfort and sensitivity on the physical iPhone.
 
+For the separate `/shake` page, run `ui/shake/tests/shake.test.ts` to exercise calibration, song changes, and motion across native runs. Run the native `native_fake_host_ipc` test to verify that the audio owner rejects guarded hits after Stop, after a replacement run starts, and after natural completion.
+
 ## Start the UI workstream
 
 Begin with `ui/practice/index.html`, `style.css`, and the render and input code in `app.ts`. Use `PracticeAudio` commands and subscriptions for instrument behavior. Keep song-specific names and actions in the chart snapshot and song module.

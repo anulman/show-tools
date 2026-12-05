@@ -14,6 +14,7 @@ on:
       - 'lib/patches/**'
       - 'lib/tuner/**'
       - 'ui/practice/**'
+      - 'ui/shake/**'
       - 'package.json'
       - 'package-lock.json'
       - 'scripts/stage-session-release.py'
@@ -107,6 +108,6 @@ jobs:
       - name: Test release staging without executing release code
         run: python3 scripts/tests/stage-session-release.test.py
       - name: Test remote controls without hardware
-        run: node --import tsx --test --test-concurrency=4 lib/remote-performance/tests/*.test.ts ui/practice/tests/remote-session.test.ts
+        run: node --import tsx --test --test-concurrency=4 lib/remote-performance/tests/*.test.ts ui/practice/tests/remote-session.test.ts ui/shake/tests/*.test.ts
       - name: Test physical input attachment and reconnects
         run: node --import tsx --test lib/peripherals/tests/bridge-integration.test.ts lib/peripherals/tests/managed-runtime.test.ts

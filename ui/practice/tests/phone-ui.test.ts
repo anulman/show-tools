@@ -337,7 +337,8 @@ test('actual source rows display Spit as its independent prepared voice rather t
   const source = await sourceForVM(new URL('../desk.ts', import.meta.url));
   const live = new Node(), mounted: { id: string; profile: number; name: string }[] = [];
   const pads = new Map(['L1', 'L2', 'R1', 'R2'].map(id => [id, { button: new Node(), shell: new Node() }]));
-  const context = { initialVoiceEffects, backupVocalProfiles, song: tribulations, pads, remote: false, HTMLElement: Node,
+  const context = { initialVoiceEffects, backupVocalProfiles, song: tribulations, pads, remote: false,
+    HTMLElement: Node, HTMLDetailsElement: Node, HTMLDivElement: Node,
     voiceEffects: { reset() {}, mount(part: { id: string; profile: number; name: string }) { mounted.push(part); } },
     liveVoiceStates: new Map(), voiceAvatars: new Map(), rotationControls: [], auditionButtons: [],
     voiceCatalog: { openProfile() {} }, requiredElement: () => new Node(), document: { createElement: () => new Node() },
@@ -389,7 +390,7 @@ test('the approved wrist accent is restored on a fresh mount', async () => {
     localStorage: { getItem: (key: string) => stored.get(key), setItem: (key: string, value: string) => stored.set(key, value) },
     setTimeout, clearTimeout,
   });
-  vm.runInContext(source.replaceAll('export function ', 'function '), context);
+  vm.runInContext(source.replaceAll('export function ', 'function ').replaceAll('export const ', 'const '), context);
   const calibration = vm.runInContext('createWristAccent()', context);
   assert.equal(calibration.accentThreshold(), .8);
   calibration.setAuditionActive(true);

@@ -51,6 +51,42 @@ test('authenticates commands, retains outcomes, and never stops on detach', asyn
 	}
 });
 
+test('late run-scoped external hits drop without dispatch or loss of the session', async () => {
+	const dispatched: unknown[] = [];
+	const instrument = deskFixture({ command: async (_target, command) => {
+		dispatched.push(command);
+		return { outcome: 'rejected', error: 'fixture' };
+	} });
+	const server = createGateway({ host: '127.0.0.1', port: 0, origin, token: Buffer.from(token), staticRoot: '.' }, instrument);
+	server.listen(0, '127.0.0.1');
+	await once(server, 'listening');
+	const address = server.address();
+	assert(address && typeof address !== 'string');
+	const base = `http://127.0.0.1:${address.port}`;
+	const headers = { authorization: `Bearer ${token}`, origin, 'content-type': 'application/json' };
+	try {
+		const { sessionId } = await (await fetch(`${base}/api/session`, { headers })).json();
+		const send = (sequence: number, command: string, args: object) => fetch(`${base}/api/command`, {
+			method: 'POST', headers, body: JSON.stringify({ sessionId, sequence, target, command, args }),
+		});
+		const hit = { control: { id: 'external', slot: 3 }, expectedRunId: 'host:1' };
+		const latest = { ...hit, commandId: 'phone-motion/test/3' };
+		assert.equal((await send(3, 'control', latest)).status, 200);
+		const delayed = await send(2, 'control', { ...hit, commandId: 'phone-motion/test/2' });
+		assert.equal(delayed.status, 200);
+		assert.deepEqual(await delayed.json(), { outcome: 'rejected', error: 'External hit arrived too late.' });
+		assert.equal((await send(2, 'control', { control: hit.control })).status, 409);
+		assert.equal((await send(2, 'stop', {})).status, 409);
+		assert.equal((await send(3, 'control', { ...hit, commandId: 'duplicate-sequence' })).status, 409);
+		const next = { ...hit, commandId: 'phone-motion/test/4' };
+		assert.equal((await send(4, 'control', next)).status, 200);
+		assert.deepEqual(dispatched, [{ command: 'control', args: latest }, { command: 'control', args: next }]);
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>(done => server.close(() => done()));
+	}
+});
+
 test('requires TLS off loopback', () => {
 	const instrument = deskFixture();
 	assert.throws(() => createGateway({ host: '0.0.0.0', port: 80, origin, token: Buffer.from(token), staticRoot: '.' }, instrument), /TLS/);

@@ -114,7 +114,7 @@ bool parse(Request& request,const Bytes& data) {
     const auto operation = request.op==21 ? 1 : request.op;
     const size_t counts[]={0,6,0,2,1,3,1,1,1};
     const auto argument_bytes=counts[operation]*8;
-    if((operation==1 || operation==2) && left==argument_bytes+8) {
+    if((operation==1 || operation==2 || operation==3) && left==argument_bytes+8) {
       const auto* suffix=p+argument_bytes;
       request.expected_run=uint64_t(u32(suffix)) | (uint64_t(u32(suffix+4))<<32);
       left-=8;
@@ -124,6 +124,7 @@ bool parse(Request& request,const Bytes& data) {
     auto integer=[](double value) { return std::floor(value)==value; };
     if(operation==1 && (!integer(request.args[1]) || !integer(request.args[2]) || !integer(request.args[3]) || !integer(request.args[4]) || !integer(request.args[5]))) return false;
     if((operation==3 || operation==4 || operation==5 || operation==6 || operation==7) && !integer(request.args[0])) return false;
+    if(operation==3 && request.expected_run && (request.args[0]<16 || request.args[0]>=80))return false;
     if(operation==5 && !integer(request.args[2]))return false;
     return true;
   }
@@ -289,10 +290,19 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
     if(previous==Lifecycle::Running && instrument.lifecycle()!=Lifecycle::Running)demo.finish();
     return result;
   };
+  auto transport_changed=[&](const Request& request) {
+    if(!request.expected_run)return false;
+    if(*request.expected_run!=run)return true;
+    if(request.op!=3)return false;
+    if(instrument.lifecycle()!=Lifecycle::Running)return true;
+    std::array<double,PF_FIELDS> state{};
+    pf_snapshot(instrument.engine(),state.data());
+    return state[PF_PREFLIGHT_STAGE] || (state[PF_PHASE]!=PF_COUNT_IN && state[PF_PHASE]!=PF_PLAYING);
+  };
   auto process=[&](Request* r,bool canceled) {
     int rc=-1;
     if(canceled || shared.device_failed.load()) { r->status=2; }
-    else if(r->expected_run && *r->expected_run!=run) { r->status=4; }
+    else if(transport_changed(*r)) { r->status=4; }
     else {
       auto& a=r->args;
       switch(r->op) {

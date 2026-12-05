@@ -12,7 +12,7 @@ import { extname, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Schema } from 'effect';
 import { InputIntentStatusRequestSchema, NativeTargetSchema, AudioGoalSchema, type InputIntentStatus, type InputAttachOutcome, type DeskController, type DeskView, type AudioDecision, type NativeOutcome, type NativeTarget, type SongPreview } from './session-schema.js';
-import { decodeClientInputCommand, isPriorityCommand, TambourineAudition, type ClientInputCommand } from './commands.js';
+import { decodeClientInputCommand, isPriorityCommand, isRunScopedExternalControl, TambourineAudition, type ClientInputCommand } from './commands.js';
 import { InputBindingsSchema, decodeInputBindings, decodeInputAttach, type InputBindings, type InputAttach } from '../performance/input-bindings.js';
 import { decodeRecordingId } from './recording-archive-schema.js';
 import { decodeCrtCameraSelection } from './crt-camera-schema.js';
@@ -707,7 +707,12 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 					if (retained.request !== requestKey) return json(response, 409, { error: 'Command identity reused' });
 					return json(response, 200, deskWireOutcome(await retained.result));
 				}
-				if (sequence <= session.highWater) return json(response, 409, { error: 'Command expired' });
+				if (sequence <= session.highWater) {
+					if ('command' in body && isRunScopedExternalControl({ command: body.command, args: body.args })) {
+						return json(response, 200, { outcome: 'rejected', error: 'External hit arrived too late.' });
+					}
+					return json(response, 409, { error: 'Command expired' });
+				}
 				const priority = 'command' in body && (body.command.startsWith('input')
 					? inputs.priority(session, body.target, { command: body.command, args: body.args })
 					: isPriorityCommand({ command: body.command, args: body.args }));
@@ -742,8 +747,8 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
 			}
 			return json(response, 404, { error: 'Not found' });
 		}
-    if (path === '/runway' && (request.method === 'GET' || request.method === 'HEAD')) {
-      response.writeHead(308, { location: '/runway/' + url.search, 'cache-control': 'no-store' });
+    if ((path === '/runway' || path === '/shake') && (request.method === 'GET' || request.method === 'HEAD')) {
+      response.writeHead(308, { location: path + '/' + url.search, 'cache-control': 'no-store' });
       return response.end();
     }
 		if (request.method !== 'GET' && request.method !== 'HEAD') return json(response, 405, { error: 'Method not allowed' });

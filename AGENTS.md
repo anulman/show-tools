@@ -14,6 +14,8 @@ Follow `docs/data-retention.md` for canonical stores and cleanup. Figma owns pro
 
 Follow `docs/implementation/deterministic-pipelines.md` for deterministic commands. Product validation fails closed. When an agent drives an unexpected blocked product operation, present its cause and suggested next steps to the operator, and hold only dependent work. Harness failures return control to Chief for recovery instead of repeatedly interrupting the operator. Chief cannot waive product invariants. Expected negative tests do not trigger operator questions. Use temporary forks and isolated worktrees for delegated improvements without interrupting ongoing sessions.
 
+At kickoff and when scope expands, check active handoffs and open PRs. Name the operator-visible outcome, owner, and branch. Give duplicate outcomes one owner.
+
 Treat the shared CAD viewer as operator-owned during interaction or recording. If operator activity interrupts automation, stop both native UI actions and background scene or camera API writes. Continue with saved captures and headless checks; resume live viewer changes only on an explicit operator request.
 
 The operator manages the Chrome CDP lifecycle. Start or restart it only when explicitly requested. Use `npm run start:cdp` for standalone browser management. The Bash launcher supplies defaults and discovers an installed browser. Keep `.envrc` ignored. `.envrc.example` documents optional overrides.

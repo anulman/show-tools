@@ -95,9 +95,21 @@ test('individual pad releases preserve their edge through the native transport',
 
 test('external manual hits use the existing native control route with bounded slot identity', () => {
   const state = decodeNativeState(Array(PF.FIELDS).fill(0), Array(PF.CHANNELS * PF.CHANNEL_FIELDS).fill(0), 'test', String);
-  const bytes = encodeCommand({ command: 'control', args: { control: { id: 'external', slot: 3 } } }, state);
+  const args = { control: { id: 'external', slot: 3 }, commandId: 'motion/1' };
+  const bytes = encodeCommand({ command: 'control', args }, state);
+  assert.equal(bytes.length, 18);
   assert.equal(bytes.readUInt16LE(), 3); assert.equal(bytes.readDoubleLE(2), 19);
   assert.throws(() => encodeCommand({ command: 'control', args: { control: { id: 'external', slot: 64 } } }, state));
+
+  const context = { run: 0x123456789abcdef0n, tunerRevision: 0, compiled: undefined };
+  const guarded = { command: 'control', args: { ...args, expectedRunId: state.runId } };
+  const fenced = encodeCommand(guarded, state, undefined, context);
+  assert.equal(fenced.length, 26);
+  assert.deepEqual(fenced.subarray(0, 18), bytes);
+  assert.equal(fenced.readBigUInt64LE(18), context.run);
+  assert.equal(isPriorityCommand(guarded), false);
+  assert.throws(() => encodeCommand({ ...guarded, args: { ...args, expectedRunId: 'old-run' } }, state, undefined, context), /Transport changed/);
+  assert.throws(() => encodeCommand({ ...guarded, args: { ...guarded.args, control: { id: 'mushroom' } } }, state, undefined, context));
 });
 
 test('identified inputs preserve safe integer identities and native host operation slots', () => {
