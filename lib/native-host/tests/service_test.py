@@ -1,4 +1,5 @@
-import os, socket, struct, subprocess, sys, tempfile, time
+import json, os, socket, stat, struct, subprocess, sys, tempfile, time
+from pathlib import Path
 p=tempfile.TemporaryDirectory(); path=p.name+'/sock'; host=subprocess.Popen([sys.argv[1],path,'8000','127','32','30','.25'])
 try:
  for _ in range(100):
@@ -218,3 +219,85 @@ for panic in (False,True): fragmented_input_priority('revoke',panic,True)
 fragmented_input_priority(None,True,True)
 fragmented_input_priority('held',True)
 fragmented_input_priority('replay',True)
+
+def playback_trace():
+ with tempfile.TemporaryDirectory(prefix='native-playback-') as directory:
+  path=Path(directory)
+  trace=path/'playback-1.jsonl'
+  socket_path=path/'sock'
+  args=[sys.argv[1],str(socket_path),'8000','127','32','30','.25','--step']
+  env=dict(os.environ,SHOW_TOOLS_PLAYBACK_TRACE_DIR=str(path))
+  process=subprocess.Popen(args,env=env)
+  try:
+   with socket.socket(socket.AF_UNIX) as client:
+    client.settimeout(5)
+    for _ in range(200):
+     if socket_path.exists(): break
+     time.sleep(.01)
+    client.connect(str(socket_path))
+    with client.makefile('rb') as wire:
+     def receive():
+      magic,version,tag,length,sequence=struct.unpack('<IHHII',wire.read(16))
+      assert (magic,version)==(0x31544853,2)
+      return tag,sequence,wire.read(length)
+     def send(tag,sequence,payload=b''):
+      client.sendall(struct.pack('<IHHII',0x31544853,2,tag,len(payload),sequence)+payload)
+     tag,_,hello=receive()
+     assert tag==1
+     send(2,0)
+     assert receive()[0]==5
+     def command(sequence,opcode,payload=b''):
+      send(3,sequence,hello[:32]+struct.pack('<H',opcode)+payload)
+      while True:
+       tag,response,body=receive()
+       if tag==4 and response==sequence:
+        assert struct.unpack('<IiQ',body)[0]==0
+        return
+     command(1,9,setup)
+     command(2,1,struct.pack('<6d',120,1,1,1,0,0))
+     command(3,11,struct.pack('<I',8100))
+     command(4,2)
+     command(5,8,struct.pack('<d',0))
+     command(6,1,struct.pack('<6d',120,1,1,1,0,0))
+     command(7,11,struct.pack('<I',8100))
+  finally:
+   process.terminate()
+   assert process.wait(timeout=10)==0
+  saved=trace.read_bytes()
+  assert stat.S_IMODE(trace.stat().st_mode)==0o600
+  rows=[json.loads(line) for line in saved.splitlines()]
+  assert rows[0]=={'type':'header','version':1,'sink':'fake','sample_rate':8000,'host_epoch':hello[:16].hex()}
+  assert rows[-1]['reason']=='closed' and rows[-1]['dropped']==0
+  assert list(range(1,len(rows)-1))==[row['sequence'] for row in rows[1:-1]]
+  for run in (1,2):
+   beats=[row for row in rows if row['type']=='beat' and row['run']==run]
+   writes=[row for row in rows if row['type']=='write' and row['run']==run]
+   assert len(beats)>=2 and writes
+   assert all(row['raw_result']==row['requested']==row['result'] and row['recovery'] is None for row in writes)
+   assert all(row['right_offered']==row['right_accepted'] for row in writes)
+   assert all(lhs['frame']+lhs['result']==rhs['frame'] for lhs,rhs in zip(writes,writes[1:]))
+   assert all(writes[0]['frame']<=beat['frame']<writes[-1]['frame']+writes[-1]['result'] for beat in beats)
+   for beat in beats:
+    click_window=[row for row in writes if row['frame']+row['result']>beat['frame']
+                  and row['frame']<beat['frame']+200]
+    assert any(row['right_accepted']['nonzero']>0 for row in click_window)==(run==1)
+   levels=[row['right_accepted']['peak'] for row in writes]
+   assert any(level>0 for level in levels)==(run==1)
+   assert any(level==0 for level in levels)
+  for slot in (2,3,4,5):
+   process=subprocess.Popen(args,env=env,stderr=subprocess.PIPE)
+   try:
+    for _ in range(200):
+     if socket_path.exists(): break
+     time.sleep(.01)
+    assert socket_path.exists() and process.poll() is None
+   finally:
+    process.terminate()
+    _,stderr=process.communicate(timeout=10)
+   assert process.returncode==0
+   assert (b'Playback trace unavailable' in stderr)==(slot==5)
+   assert (path/f'playback-{slot}.jsonl').exists()==(slot!=5)
+  assert trace.read_bytes()==saved
+  print('playback trace preserved audible and muted beat/PCM correlation and bounded later attempts')
+
+playback_trace()

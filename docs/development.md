@@ -72,7 +72,7 @@ Assign one owner to a shared contract change before editing it. The likely overl
 
 For native hosting, follow the [EliteDesk inventory procedure](operations/elitedesk-inventory.md) and [practice quickstart](practice-quickstart.md). Hardware - EliteDesk owns the existing native ALSA host and peripheral adapters. Performance Engine owns shared musical and clock contracts. The persistent gateway serves the desk while audio stays on the native host. Native fixtures establish PCM and lifecycle behavior; installed device readiness and physical behavior require target evidence. Follow the [handoff guide](implementation/lean-handoff.md) to keep source evidence separate from host capability and readiness.
 
-Verify Rhythm Runway against the authenticated Hardware Desk stream. Check that it accepts the current chart version and follows transport with the Desk tab closed. If you use the local Runway clock tool, coordinate access to its Chrome CDP profile.
+Verify Rhythm Runway against the authenticated Hardware Desk stream. Load a new chart revision while a Runway tab is open and check its updated cues without reloading the tab. Check that Runway follows transport with the Desk tab closed. If you use the local Runway clock tool, coordinate access to its Chrome CDP profile.
 
 ## Build a browser checkout
 
@@ -290,6 +290,8 @@ Stop and mushroom Panic share the reserved command slot and cancel older queued 
 
 Build and test `lib/native-host` with CMake. On Linux, install the ALSA development headers in the build environment to compile the device-backed host. The native host tests include fake PCM and Unix socket integration. Then run `node --import tsx --test --test-concurrency=4 lib/remote-performance/tests/*.test.ts ui/practice/tests/remote-session.test.ts` with `NATIVE_FAKE_HOST` pointing to the built `native_fake_host`, or build it at `build/native-host/native_fake_host`. The vertical test requires local Unix and loopback sockets.
 
+Run the `native_fake_host_ipc` and `native_alsa_fake_test` CTest targets to verify the optional right-channel playback trace. The fake host checks beat and PCM alignment with click gain on and muted. The fake ALSA backend checks post-conversion levels, partial acceptance, write errors, and underrun recovery without opening audio devices.
+
 Package a registered compiled song with `node --import tsx lib/remote-performance/package-song.ts SONG_ID EFFECTS.json NEW_DIRECTORY`. The new directory contains the derived `manifest.json`, `song.pfp`, and the explicit six-profile `effects.json`. Prepare a stopped host with `node --import tsx scripts/prepare-native.ts SOCKET MANIFEST.json SONG.pfp EFFECTS.json`. The manifest carries the validated compiled presentation and binds the packet and encoded profiles. Preparation regenerates the native packet from that compiled artifact and rejects mismatches before contacting the host. Manifests are limited to 1 MiB. Remote effect edits name one profile and its expected revision; the gateway combines that edit with the current host readback and the native host rejects conflicting writes. This does not provision a device, certificate, token, or deployment. See `lib/native-host/README.md` for explicit daemon arguments.
 
 For Hardware mode, verify that enabling audio renders the default microphone voice without starting the clock. Stop should restore monitoring and Panic should silence it. Switch through the three installed songs while stopped and verify the same native attempt and host epoch, then check that a running transport rejects song selection.
@@ -349,6 +351,8 @@ node --import tsx scripts/build-session-release.ts --native-artifact NATIVE_ARTI
 The peripheral artifact builder uses Zig to cross-compile a static Linux x86-64 helper from committed source. It records all compiled repository inputs, compiler identity, flags, source revision, and file checksums. It does not execute the resulting ELF or open hardware. Pass `--compiler PATH` to select the Zig executable.
 
 The release builder requires committed source and an output basename of `show-tools-session-release-<HEAD7>`. It verifies native and peripheral hashes and source equivalence, the reviewed standalone Linux Node executable, and song package integrity. The catalog spec names each canonical MusicXML input. Omit the song’s `effects` field to use the standard stacks for voices named Vocals and Backup Vocals and dry profiles elsewhere. Supply an `effects` file for a song with explicit overrides, including an intentional dry stack.
+
+The peripheral ELF provenance covers the C++ helper. The independent Node bridge has its own [Desk wire preflight](implementation/elitedesk-install.md#check-the-effective-peripheral-bridge). Change `DESK_PERIPHERAL_WIRE_VERSION` when making an incompatible change to the bridge's gateway contract, including readiness, session identity, input admission or retirement, and light images. Browser-only chart or effect fields can change without a wire version change.
 
 The version-two release contains `catalog/catalog.json` and all three song packages, including their canonical `source.musicxml`. It rebuilds the shared WASM and browser UI, bundles server/CLI/preparation tools and the three foreground commissioning readers, includes full lifecycle/native review sources, licenses and build provenance, refuses an existing output directory, and writes full file/archive checksums. Optional `--reviewed-revision FULL_SHA` requires the reviewed commit and packaged source to have identical Git trees. Private profiles, tokens and TLS files are installed separately and never enter the archive. The installed `bin/show-tools-session` accepts session subcommands directly. `bin/show-tools-peripheral` supplies peripheral commands without checkout dependencies. Explicit `profile migrate` writes a new V2 profile with the selected release paths; it does not activate that profile or alter services.
 
@@ -419,7 +423,8 @@ entry point. Run `node --import tsx --test lib/peripherals/tests/managed-runtime
 lib/peripherals/tests/bridge-integration.test.ts` after building the native fake
 host. Owned sockets and synthetic child processes cover audio-off/device waits,
 late interface/access metadata, fresh-session reconnect, cleanup before child
-replacement, cancellation and SSE silence. These checks open no USB or audio
+replacement, cancellation, SSE silence, and physical input and light delivery
+during playback with newer Desk metadata. These checks open no USB or audio
 devices. Live attach during playback additionally requires native same-config
 jiggle acknowledgement without resetting its gesture state. The source user-unit
 renderer has no installation side effects; installed persistence and actual LED,

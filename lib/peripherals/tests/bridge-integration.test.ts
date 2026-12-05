@@ -9,7 +9,7 @@ import { servePeripheral } from '../managed-runtime.js';
 import { PF as LIGHT } from '../../performance/light-abi.js';
 import { PersistentDesk } from '../../remote-performance/controller.js';
 import { createGateway } from '../../remote-performance/gateway.js';
-import type { DeskController, DeskPublication, DeskView } from '../../remote-performance/session-schema.js';
+import type { DeskController, DeskPublication, DeskView, NativePerformance } from '../../remote-performance/session-schema.js';
 import { installedPackage, sessionProfile, until } from '../../remote-performance/tests/session-fixture.js';
 
 const level = (image: readonly number[]) => {
@@ -202,7 +202,7 @@ process.on('exit', code => record({ type: 'exit', code }));
   }
 });
 
-test('the managed peripheral delivers knob and button events across newer chart metadata', { timeout: 20000 }, async () => {
+test('the managed peripheral keeps input and lights during playback with newer Desk metadata', { timeout: 20000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'pc-'));
   const token = 'c'.repeat(32), tokenFile = join(directory, 'token'), helper = join(directory, 'helper');
   const controller = new PersistentDesk(sessionProfile(directory), installedPackage().installed);
@@ -215,6 +215,13 @@ test('the managed peripheral delivers knob and button events across newer chart 
       rotations.push(publication.event.identifiedInput.value);
   });
   const liveChartLight = 4321;
+  const futureState = (state: NativePerformance['state']) => Object.assign({ ...state }, {
+    voiceEffects: Array.from({ length: 6 }, (_, profile) => ({ profile,
+      effects: profile === 0 ? [{ kind: 'future-reverb', wet: 0.51 }] : [],
+      prepared: true, revision: 0, activity: 'live', rotationEligible: false, rotationRemainingBeats: 0,
+    })),
+  });
+  const futurePerformance = <T extends NativePerformance>(performance: T): T => ({ ...performance, state: futureState(performance.state) });
   const futureView = (view: DeskView, execution: string): DeskView => {
     const future = structuredClone(view);
     assert.ok(future.song.compiled);
@@ -222,13 +229,26 @@ test('the managed peripheral delivers knob and button events across newer chart 
       { at: { bar: 12, beat: 3 }, direction: 'cw', voiceIds: ['drums-and-claps'], action: 'resume', execution,
         source: { sheetId: 0, a1: 'P19', text: '4s(cw)' } },
     ] });
-    return future;
+    return future.audio.kind === 'ready'
+      ? { ...future, audio: { ...future.audio, performance: futurePerformance(future.audio.performance) } }
+      : future;
   };
   const gatewayConfig = { host: '127.0.0.1', port: 0, origin: 'http://127.0.0.1', token: Buffer.from(token), staticRoot: directory };
   const server = createGateway(gatewayConfig, {
     snapshot: () => futureView(controller.snapshot(), 'future-next-bar'),
-    subscribe: listener => { publish = listener; return controller.subscribe(listener); },
-    command: (target, input) => controller.command(target, input),
+    subscribe: listener => {
+      publish = listener;
+      return controller.subscribe(publication => {
+        if (publication.type === 'native') listener({ ...publication, performance: futurePerformance(publication.performance) });
+        else if (publication.type === 'event') listener({ ...publication, event: { ...publication.event,
+          state: futureState(publication.event.state) } });
+        else listener(publication);
+      });
+    },
+    command: async (target, input) => {
+      const result = await controller.command(target, input);
+      return result.outcome === 'applied' ? futurePerformance(result) : result;
+    },
     close: () => controller.close(),
     setAudio: goal => controller.setAudio(goal),
   });
@@ -267,6 +287,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       if (audio.kind === 'fault') throw new Error(audio.error);
       return audio.kind === 'ready' ? true : undefined;
     });
+    const ready = controller.snapshot().audio;
+    assert.equal(ready.kind, 'ready');
+    const started = await controller.command({ attempt: ready.attempt, hostEpoch: ready.performance.hostEpoch },
+      { command: 'start', args: { bpm: 120, countInBars: 0, startBar: 1, endBar: 4, loop: true } });
+    assert.equal(started.outcome, 'applied');
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const address = server.address();
@@ -278,7 +303,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       if (state.kind === 'physical-only') reports.push(state.reason);
     } });
     const held = await until(() => {
-      assert.deepEqual(reports, [], 'Peripheral must accept newer chart data during attachment');
+      assert.deepEqual(reports, [], 'Peripheral must accept newer Desk metadata during attachment');
       const producer = physical();
       return producer?.lastSequence === 2 ? producer : undefined;
     }, 'Knob turn and press did not reach the native engine');
@@ -292,14 +317,18 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     assert.ok(publish);
     publish({ type: 'desk', view: futureView({ ...view, audio: { ...audio, performance: { ...audio.performance, lights } } }, 'future-downbeat') });
     const released = await until(() => {
-      assert.deepEqual(reports, [], 'Peripheral must accept newer chart data during the event stream');
+      assert.deepEqual(reports, [], 'Peripheral must accept newer Desk metadata during the event stream');
       const producer = physical();
       return producer?.lastSequence === 4 ? producer : undefined;
     }, 'Knob reversal and release did not reach the native engine after the chart update');
     assert.equal(released.heldMask, 0);
-    assert.equal(released.session, held.session, 'Chart metadata changes preserve the input lease');
+    assert.equal(released.session, held.session, 'Desk metadata changes preserve the input lease');
     await until(() => rotations.length >= 2 || undefined, 'The engine did not observe both physical knob turns');
     assert.deepEqual(rotations, [8, -5]);
+    const final = controller.snapshot().audio;
+    assert.equal(final.kind, 'ready');
+    assert.equal(final.performance.state.runId, started.state.runId);
+    assert.equal(final.performance.state.phase, 'playing');
   } finally {
     abort.abort();
     unsubscribe();

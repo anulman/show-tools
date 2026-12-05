@@ -6,6 +6,7 @@ import { servePeripheral } from './managed-runtime.js';
 import { runBrowserPeripheralServer } from './browser-server.js';
 import { readFile, stat } from 'node:fs/promises';
 import { decodePeripheralBridgeConfig, decodePeripheralInputMap, runPeripheralBridge } from './bridge.js';
+import { DESK_PERIPHERAL_WIRE_VERSION } from './desk-protocol.js';
 
 export const PERIPHERAL_HELP = `Usage: show-tools peripheral connect --config FILE
        show-tools peripheral serve --config FILE
@@ -22,6 +23,10 @@ This command starts no audio or browser.
 `;
 
 export async function runPeripheralCli(args: readonly string[]) {
+	if (args.length === 1 && args[0] === 'desk-wire-version') {
+		process.stdout.write(`${DESK_PERIPHERAL_WIRE_VERSION}\n`);
+		return;
+	}
 	if (args[0] === 'setup') {
 		const release = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 		await runCommissioningCli(args.slice(1), { helperExecutable: join(release, 'native/peripheral/peripheral-host'),

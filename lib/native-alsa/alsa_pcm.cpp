@@ -129,11 +129,13 @@ int configure(snd_pcm_t* pcm, const Config& config, unsigned channels, Parameter
   snd_pcm_hw_params_free(params);
   return rc;
 }
-long transfer_result(snd_pcm_t* pcm, bool& recovering, long frames) {
+long transfer_result(snd_pcm_t* pcm, bool& recovering, long frames,
+                     std::optional<int>* recovery = nullptr) {
   if (frames > 0) recovering = false;
   if (frames != -EPIPE || recovering) return frames;
   recovering = true;
   const int result = snd_pcm_recover(pcm, -EPIPE, 1);
+  if (recovery) *recovery = result;
   return result < 0 ? result : 0;
 }
 std::int32_t to_s32(float sample) {
@@ -221,17 +223,31 @@ long AlsaPcm::read(float* mono, std::size_t frames) {
 #endif
 }
 
-long AlsaPcm::write(const float* stereo, std::size_t frames) {
+long AlsaPcm::write(const float* stereo, std::size_t frames, PlaybackWrite* observation) {
+  if (observation) *observation = {};
 #if defined(__linux__)
-  if (!stereo || frames > impl_->config.max_block_frames) return -EINVAL;
+  if (!stereo || frames > impl_->config.max_block_frames) {
+    if (observation) observation->raw_result = -EINVAL;
+    return -EINVAL;
+  }
   const void* buffer = stereo;
   if (impl_->config.format == SampleFormat::S32LE) {
     for (std::size_t i = 0; i < frames * 2; ++i) impl_->playback_int[i] = to_s32(stereo[i]);
     buffer = impl_->playback_int.data();
   }
   const auto count = snd_pcm_writei(impl_->playback, buffer, frames);
-  return transfer_result(impl_->playback, impl_->playback_recovering, count);
+  const auto result = transfer_result(impl_->playback, impl_->playback_recovering, count,
+                                      observation ? &observation->recovery : nullptr);
+  if (observation) {
+    observation->raw_result = count;
+    if (impl_->config.format == SampleFormat::S32LE)
+      measure_playback(*observation, impl_->playback_int.data(), frames, 1.0 / 2147483648.0);
+    else
+      measure_playback(*observation, stereo, frames, 1.0);
+  }
+  return result;
 #else
+  if (observation) observation->raw_result = -ENOSYS;
   (void)stereo; (void)frames; return -ENOSYS;
 #endif
 }

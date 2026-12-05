@@ -1,6 +1,9 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,6 +44,38 @@ struct Parameters {
   SampleFormat format;
 };
 
+struct PcmLevel {
+  double peak = 0;
+  uint32_t nonzero = 0;
+  uint32_t nonfinite = 0;
+};
+
+struct PlaybackWrite {
+  long raw_result = 0;
+  std::optional<int> recovery;
+  PcmLevel right_offered;
+  PcmLevel right_accepted;
+};
+
+template <class Sample>
+void measure_playback(PlaybackWrite& observation, const Sample* stereo,
+                      std::size_t frames, double scale) {
+  const std::size_t accepted = observation.raw_result > 0
+    ? std::min(frames, std::size_t(observation.raw_result)) : 0;
+  PcmLevel level;
+  for (std::size_t i = 0; i < frames; ++i) {
+    const double right = double(stereo[2 * i + 1]) * scale;
+    if (std::isfinite(right)) {
+      level.peak = std::max(level.peak, std::abs(right));
+      level.nonzero += right != 0;
+    } else {
+      ++level.nonfinite;
+    }
+    if (i + 1 == accepted) observation.right_accepted = level;
+  }
+  observation.right_offered = level;
+}
+
 class AlsaPcm {
  public:
   static std::unique_ptr<AlsaPcm> open(const Config& config, std::string& error);
@@ -51,7 +86,7 @@ class AlsaPcm {
   // Returns frames transferred, zero after a recovered xrun, or a negative device error.
   // A second xrun without progress is terminal. Buffers are caller-owned.
   long read(float* mono, std::size_t frames);
-  long write(const float* stereo, std::size_t frames);
+  long write(const float* stereo, std::size_t frames, PlaybackWrite* observation = nullptr);
   int recover(Direction direction, int error);
   int drop();
   // Returns 1 while playback drains, 0 when stopped, or a negative error.

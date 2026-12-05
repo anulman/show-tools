@@ -58,7 +58,8 @@ export async function readPeripheralArtifact(root: string, directory: string) {
   if (JSON.stringify(build.flags) !== JSON.stringify(PERIPHERAL_FLAGS)) throw new Error('Peripheral compiler flags mismatch');
   if (JSON.stringify(Object.keys(build.sourceFiles).sort()) !== JSON.stringify([...PERIPHERAL_INPUTS].sort()))
     throw new Error('Peripheral artifact source input set mismatch');
-  execFileSync('git', ['diff', '--exit-code', sourceRevision, 'HEAD', '--', 'lib/peripherals', 'lib/performance/include/performance_light_output.h'], { cwd: root, stdio: 'pipe' });
+  execFileSync('git', ['diff', '--exit-code', sourceRevision, 'HEAD', '--', 'lib/peripherals/host', 'lib/peripherals/src',
+    'lib/peripherals/include', 'lib/performance/include/performance_light_output.h'], { cwd: root, stdio: 'pipe' });
   for (const path of PERIPHERAL_INPUTS) {
     const committed = execFileSync('git', ['show', `${sourceRevision}:${path}`], { cwd: root });
     if (artifactHash(committed) !== build.sourceFiles[path] || artifactHash(await readFile(join(root, path))) !== build.sourceFiles[path])

@@ -93,7 +93,7 @@ An operator can publish a complete MusicXML export for the selected song from De
 
 The numbered Desk routes use the same Song selector for performance and rehearsal. For unfinished songs the Desk shows the bundled arrangement and runs a separate cue-free program with the chart’s tempo, meter, and bar range. The generated Hardware catalog carries these validated empty programs beside the existing executable charts. Authored draft marks stay in the source MusicXML. A pad press is acknowledged by the engine and has no chart action until an executable chart is published.
 
-The hardware gateway includes runtime song data in Desk status, bootstrap, and event responses for the browser. Canonical MusicXML and installed song packages retain typed authoring commands. The peripheral bridge decodes only the gateway identity and audio state it needs to attach physical controls and relay engine lights. Chart cue changes therefore require no corresponding change to the peripheral decoder.
+The hardware gateway includes runtime song data in Desk status, bootstrap, and event responses for the browser. Canonical MusicXML and installed song packages retain typed authoring commands. The peripheral bridge reads gateway and engine identity, audio readiness, input routing and lease proofs, and engine-authored lights. Its view, publication, and command decoders ignore chart, effects, tuner, and other browser state. Changes to those fields can ship independently of the bridge.
 
 The [bound Sheets exporter](implementation/sheets-musicxml.md) reads the configured chart through a thin Apps Script adapter and downloads the complete canonical song. Selected rows choose optional musician handouts rather than remove other semantic parts. The rebuilt installer still needs operator installation and Google authorization verification.
 
@@ -173,7 +173,7 @@ The C++ engine queues immutable event records with an increasing sequence number
 
 In the EliteDesk desk, enabling hardware audio opens ALSA and monitors the prepared default song voice at unity before transport starts. The native host keeps the Scarlett open while replacing the song program, effects and external samples together when transport is stopped. Switching clears the previous song's in-memory takes; panic silences output until a deliberate Start or another audio session.
 
-In Hardware mode, the EliteDesk emits native performance events on its authenticated `GET /api/events` stream whenever the native engine is active. Connected clients receive these events independently of the browser Desk. [Rhythm Runway](../ui/runway/README.md) opens at `/runway/` on the same Hardware Desk origin. It reads chart data and native observations with the Desk key, verifies the exact loaded chart version, and animates the display in the browser. During a pedal bar preview, the transport reports the sounding bar and the preview target separately.
+In Hardware mode, the EliteDesk emits native performance events on its authenticated `GET /api/events` stream whenever the native engine is active. Connected clients receive these events independently of the browser Desk. [Rhythm Runway](../ui/runway/README.md) opens at `/runway/` on the same Hardware Desk origin. The gateway pairs the loaded MusicXML revision with its projected Runway score. Runway reads the score and native observations with the Desk key and fetches an exact replacement when the loaded revision changes. The browser animates the display. During a pedal bar preview, the transport reports the sounding bar and the preview target separately.
 
 [Phone Shake](practice-quickstart.md#play-phone-percussion) opens at `/shake` on the Hardware Desk origin. It uses the authenticated event stream to follow the selected song and sends calibrated gestures as external controls. The native audio owner checks the run and transport phase before admitting each hit.
 
@@ -259,6 +259,8 @@ The remote Performance Desk is a persistent control server with one optional nat
 
 Managed ALSA profiles name an expected USB serial, vendor/product, stable control link, ALSA ID, PCM device, and Direct Monitor switch. Native device acquisition resolves the current card and checks both acquired PCM handles against that identity before readiness. It refuses busy, disconnected or mismatched devices and an enabled or unknown monitor switch. The controller separately checks the configured legacy monitor user service before each fresh enable. Neither guard changes another service or mixer. Synthetic tests and Linux compilation verify the software boundary; actual sysfs, hotplug and installed-device acceptance remain target checks.
 
+The native host can trace right-channel PCM at the device write boundary. The audio owner queues beat markers and per-transfer levels after format conversion. A separate thread writes the bounded trace to an opt-in private directory. See the [native host trace guide](../lib/native-host/README.md#trace-right-channel-playback).
+
 
 The optional CRT camera control uses the Desk gateway independently of native audio. The server owns the OBS credential and restricts cuts to named cameras in one configured scene collection and group. The gateway reads OBS back after each cut. Desktop and mobile render the last confirmed selection and refresh it after local OBS changes. The CRT group feeds a source projector. A cut changes only camera visibility inside that group. A separate Program scene mode allows native OBS apps and the Desk to cut the same output. The gateway selects an allowlisted main-canvas scene by UUID and confirms the Program selection from OBS. See [connect OBS to the EliteDesk](practice-quickstart.md#connect-obs-to-the-elitedesk).
 
@@ -291,8 +293,10 @@ leaving musical transport alone.
 
 The Linux release includes the verified helper at `native/peripheral/peripheral-host`
 and a standalone `bin/show-tools-peripheral` launcher using the packaged Node runtime.
-The release builder and data-only stager check the component's ELF architecture,
-checksums, committed source inputs, and provenance. Starting the web service does
+The release builder and data-only stager check the helper's ELF architecture,
+checksums, committed source inputs, and provenance. For independently installed
+bridges, the [peripheral preflight](implementation/elitedesk-install.md#check-the-effective-peripheral-bridge)
+checks the exact Node bundles and their Desk wire version. Starting the web service does
 not start this bridge; `connect --config FILE` attaches it to an enabled, stopped
 native engine.
 
