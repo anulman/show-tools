@@ -24,6 +24,6 @@ For offline clock verification run `node --experimental-strip-types --test clock
 
 Open `/runway` on the same HTTPS address as the Hardware Desk. The page uses the saved Hardware Desk key for that browser profile. If the key is missing, select **Connect** and enter it. The chart and event stream require the key. Runway switches to the selected song even while the Desk is stopped. It follows tempo, count-in, and position from the native clock.
 
-The release builds a Runway score from the exact MusicXML in its packaged song catalog and a trimmed, browse-only source for Someone Great. The browser checks the loaded Desk chart version, song identity, worksheet, meter, and ordered column mapping before following. A mismatched map leaves Runway in browse mode. Use the matching catalog release or regenerate Runway after that chart revision is adopted.
+The release builds a Runway score from the exact MusicXML in its packaged song catalog. The browser checks the loaded Desk chart version, song identity, worksheet, meter, and ordered column mapping before following. A mismatched map leaves Runway in browse mode. Use the matching catalog release or regenerate Runway after that chart revision is adopted.
 
 The release serves responsive Runway assets from its existing static root and keeps the score outside it. The native audio service continues to own playback. Runway makes only authenticated read requests.

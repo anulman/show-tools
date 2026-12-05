@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -125,26 +124,15 @@ async function canonicalChart(id: string, xml: string) {
   return { tab, view: { ...view, live }, binding: bindingsFor(source, mapping, song) };
 }
 
-async function browseOnlyChart() {
-  const input: unknown = JSON.parse(await readFile(new URL('./someone-great.json', import.meta.url), 'utf8'));
-  assert(input && typeof input === 'object' && 'tab' in input);
-  const tab = input.tab;
-  assert(tab && typeof tab === 'object' && 'id' in tab && tab.id === 108 && 'title' in tab && typeof tab.title === 'string');
-  assert('rows' in tab && Array.isArray(tab.rows) && tab.rows.length === 25
-    && tab.rows.every(row => Array.isArray(row) && row.length <= 179 && row.every(cell => cell === null || typeof cell === 'string')));
-  return { id: tab.id, title: tab.title, rows: tab.rows };
-}
-
 function repositorySong(id: string) {
   return readFile(new URL(`../../../songs/${id}.musicxml`, import.meta.url), 'utf8');
 }
 
 export async function buildRunwayScore(readSong: (id: string) => Promise<string> = repositorySong) {
   const canonical = await Promise.all(SET_SONGS.map(async entry => canonicalChart(entry.id, await readSong(entry.id))));
-  const browse = await browseOnlyChart();
-  const tabs = [...canonical.map(entry => entry.tab), browse];
+  const tabs = canonical.map(entry => entry.tab);
   if (new Set(tabs.map(tab => tab.id)).size !== tabs.length) throw new Error('Duplicate Runway chart worksheet ID');
-  const songs = [...canonical.map(({ view }) => view), { ...scoreSource(browse), live: undefined }]
+  const songs = canonical.map(({ view }) => view)
     .sort((first, second) => first.id - second.id);
   const bindings = Object.fromEntries(canonical.map(entry => [entry.tab.id, entry.binding]));
   return { songs: projectScore({ songs }, { tabs }, { songs: bindings }).songs };

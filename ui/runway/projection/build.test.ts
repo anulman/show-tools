@@ -30,8 +30,8 @@ test('hosted score preserves the browsing set and maps all registered Desk chart
   assert.equal(dyc?.lanes.find(lane => lane.id === dyc.live?.profiles.find(voice => voice.profile === 4)?.lane)?.label, 'Vocals');
   const someoneGreat = score.songs.find(song => song.id === 108);
   assert.equal(someoneGreat?.title, 'Someone Great');
-  assert.equal(someoneGreat?.bars.length, 178);
-  assert.equal(someoneGreat?.live, undefined);
+  assert.equal(someoneGreat?.live?.columns.length, 179);
+  assert.equal(someoneGreat?.live?.songId, 'someone-great');
   for (const id of [111, 112]) {
     assert.equal(score.songs.find(song => song.id === id)?.meter, '6/8');
   }
