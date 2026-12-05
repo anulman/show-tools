@@ -383,6 +383,10 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     if (tuning_setup.count && std::find(tuning_setup.slots, tuning_setup.slots + tuning_setup.count, row[1]) == tuning_setup.slots + tuning_setup.count) return nullptr;
     auto& note = program->notes_[id];
     note.button = int(row[0]); note.slot = uint32_t(row[1]); note.at = (row[2] - 1) * program->beats_ + row[3]; note.tolerance = row[4];
+    auto& mix = program->note_mix_[note.button];
+    if (!mix.end) mix.begin = (int(row[2]) - 1) * program->beats_;
+    mix.end = int(row[2]) * program->beats_;
+    mix.gain = tuning_setup.playback_gain;
     for (int previous = 0; previous < id; ++previous) if (program->notes_[previous].button == note.button && program->notes_[previous].at >= note.at) return nullptr;
   }
   if (note_press_count) {
@@ -411,6 +415,11 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       const auto& rule = program->note_press_[button];
       if (rule.slot >= 0 && !(charted_buttons & (1u << button))) return nullptr;
       if (rule.after_button >= 0 && !(charted_buttons & (1u << rule.after_button))) return nullptr;
+      if (rule.slot >= 0) {
+        auto& mix = program->note_mix_[button];
+        mix.begin = program->note_press_begin_;
+        mix.end = program->note_press_end_;
+      }
     }
   }
   program->external_count_ = external_count;
@@ -953,6 +962,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       if (!program->guitar_monitor_[profile]) return nullptr;
     }
   }
+  for (int button = 0; button < PF_CHANNELS; ++button) for (int id = 0; id < program->take_count_; ++id)
+    if (program->takes_[id].voice == program->binding_[button]) program->note_mix_[button].has_takes = true;
   if (!definitions || !revisions || !program->prepare_effects(definitions, revisions)) return nullptr;
   return program;
 }
@@ -1687,7 +1698,7 @@ int Program::press_buttons(uint32_t rows, uint64_t owner, double frame, double b
     const bool gated = note_slots[button] < 0 && gated_[button] >= 0;
     int code = PF_OK;
     if (note_slots[button] >= 0) {
-      code = launch_external(note_slots[button], false, float(tuning_setup_.playback_gain));
+      code = launch_external(note_slots[button], false, button);
       if (auto* note = due_notes[button]) {
         if (code == PF_OK) note->played = true;
       } else {
@@ -2716,8 +2727,10 @@ void Program::render(const float* input, float* left, float* right, float* live_
     for (auto& voice : external_playback_) if (voice.slot >= 0) {
       const auto& sample = external_samples_[voice.slot];
       const auto& value = sample.pcm[voice.frame++];
-      if (left) left[offset] += value.left * voice.gain;
-      if (right) right[offset] += value.right * voice.gain;
+      const auto* mix = voice.note_button < 0 ? nullptr : &note_mix_[voice.note_button];
+      const float gain = mix ? float(mix->muted ? 0 : mix->gain) : 1;
+      if (left) left[offset] += value.left * gain;
+      if (right) right[offset] += value.right * gain;
       if (voice.frame >= sample.frames) voice = {};
     }
     if (live_left) live_left[offset] += monitor.left;
@@ -2899,19 +2912,35 @@ bool Program::external_audition_active() const noexcept {
   for (const auto& voice : external_playback_) if (voice.audition) return true;
   return false;
 }
-int Program::launch_external(uint32_t slot, bool audition, float gain) noexcept {
+int Program::launch_external(uint32_t slot, bool audition, int note_button) noexcept {
   if (!external_samples_[slot].pcm || !external_samples_[slot].frames) return PF_NO_SAMPLE;
-  for (auto& voice : external_playback_) if (voice.slot < 0) { voice = {int(slot), 0, audition, gain}; return PF_OK; }
+  for (auto& voice : external_playback_) if (voice.slot < 0) { voice = {int(slot), 0, audition, note_button}; return PF_OK; }
   return PF_TAKE_UNAVAILABLE;
+}
+bool Program::uses_note_mix(int button) const noexcept {
+  const auto& mix = note_mix_[button];
+  return mix.end > mix.begin && (!mix.has_takes
+    || (phase_ == PF_PLAYING && query_position_ >= mix.begin && query_position_ < mix.end));
 }
 void Program::set_channel(int button, double gain, bool muted) noexcept {
   if (button < 0 || button >= PF_CHANNELS) return;
+  if (uses_note_mix(button)) {
+    note_mix_[button].gain = gain;
+    note_mix_[button].muted = muted;
+    return;
+  }
   int voice = binding_[button]; gain_[voice] = gain; muted_[voice] = muted;
 }
 VoiceInfo Program::channel_info(int button, double bpm) const noexcept {
   VoiceInfo info; if (button < 0 || button >= PF_CHANNELS) return info;
   int voice = binding_[button];
-  info.gain = gain_[voice]; info.muted = muted_[voice];
+  if (uses_note_mix(button)) {
+    info.gain = note_mix_[button].gain;
+    info.muted = note_mix_[button].muted;
+  } else {
+    info.gain = gain_[voice];
+    info.muted = muted_[voice];
+  }
   for (int id = 0; id < take_count_; ++id) if (takes_[id].voice == voice) {
     info.ready = info.ready || takes_[id].latest >= 0;
     for (const auto& playback : takes_[id].playback) {
