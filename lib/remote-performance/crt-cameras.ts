@@ -23,6 +23,7 @@ const sceneList = Schema.decodeUnknownSync(Schema.Struct({
   currentProgramSceneUuid: obsSceneUuid,
 }));
 
+const recordingStatus = Schema.decodeUnknownSync(Schema.Struct({ outputActive: Schema.Boolean }));
 const MAX_PENDING_CUTS = 2;
 const OPERATION_TIMEOUT_MS = 3500;
 const RECONNECT_DELAY_MS = 1000;
@@ -40,6 +41,7 @@ export class CrtCameras {
   private tail = Promise.resolve();
   private reading: Promise<ReadyCrtCameras | OfflineCrtCameras> | undefined;
   private pendingCuts = 0;
+  private startingRecording?: Promise<void>;
 
   constructor(private readonly profile: CrtCameraProfile, private readonly password: string | undefined,
     readonly previews?: CrtCameraPreviews) {
@@ -64,6 +66,24 @@ export class CrtCameras {
     return this.enqueue(cameraId).finally(() => { this.pendingCuts--; });
   }
 
+  ensureRecording() {
+    this.startingRecording ??= this.queue(async deadline => {
+      try {
+        await this.withConnection(deadline, async request => {
+          if (recordingStatus(await request({ requestType: 'GetRecordStatus' })).outputActive) return;
+          try { await request({ requestType: 'StartRecord' }); }
+          catch (error) {
+            // OBS can be started manually between the status read and our request.
+            if (!recordingStatus(await request({ requestType: 'GetRecordStatus' })).outputActive) throw error;
+          }
+        });
+      } catch {
+        // OBS availability must not prevent a performance. Camera status shows when recording is unconfirmed.
+      }
+    }).finally(() => { this.startingRecording = undefined; });
+    return this.startingRecording;
+  }
+
   close() {
     this.closed = true;
     this.connection?.close();
@@ -71,13 +91,17 @@ export class CrtCameras {
   }
 
   private enqueue(selected: CrtCameraId | undefined): Promise<CameraCut> {
+    return this.queue(deadline => this.run(deadline, selected));
+  }
+
+  private queue<T>(operation: (deadline: number) => Promise<T>): Promise<T> {
     const deadline = performance.now() + OPERATION_TIMEOUT_MS;
-    const next = this.tail.then(() => this.run(deadline, selected));
+    const next = this.tail.then(() => operation(deadline));
     this.tail = next.then(() => {}, () => {});
     return next;
   }
 
-  private async run(deadline: number, selected: CrtCameraId | undefined): Promise<CameraCut> {
+  private async withConnection<T>(deadline: number, operation: (request: ObsCrtRequest) => Promise<T>) {
     try {
       if (this.closed) throw new ObsCrtError('CRT camera controls have closed');
       if (!this.password) throw new ObsCrtError('The OBS camera password is unavailable on the Desk server');
@@ -85,13 +109,25 @@ export class CrtCameras {
       const disconnected = this.connection?.disconnected;
       if (disconnected && (!disconnected.mayReconnect || performance.now() < this.retryAt)) throw disconnected;
       if (!this.connection || disconnected) this.connection = new ObsCrtConnection(this.profile.url, this.password);
+      return await this.connection.run(deadline, operation);
+    } finally {
+      if (this.connection?.closed && performance.now() >= this.retryAt) this.retryAt = performance.now() + RECONNECT_DELAY_MS;
+    }
+  }
+
+  private async run(deadline: number, selected: CrtCameraId | undefined): Promise<CameraCut> {
+    try {
       const profile = this.profile;
-      const selectedId = await this.connection.run(deadline, request => profile.mode === 'program-scenes'
+      const selectedId = await this.withConnection(deadline, request => profile.mode === 'program-scenes'
         ? this.runProgramScenes({ profile, request, selected })
         : this.runGroup({ profile, request, selected }));
-      return { kind: 'applied', snapshot: { kind: 'ready', cameras: this.offline.cameras, selectedId } };
+      const recording = selected === undefined
+        ? await this.withConnection(deadline, async request =>
+          recordingStatus(await request({ requestType: 'GetRecordStatus' })).outputActive).catch(() => undefined)
+        : undefined;
+      return { kind: 'applied', snapshot: { kind: 'ready', cameras: this.offline.cameras, selectedId,
+        ...(recording === undefined ? {} : { recording }) } };
     } catch (error) {
-      if (this.connection?.closed && performance.now() >= this.retryAt) this.retryAt = performance.now() + RECONNECT_DELAY_MS;
       const target = this.profile.mode === 'program-scenes' ? 'Program scenes' : 'camera group';
       return { kind: 'unavailable', snapshot: this.offline, error: error instanceof ObsCrtError ? error.message : 'Cannot read the configured OBS ' + target };
     }

@@ -129,9 +129,11 @@ export function enableTakeArchive(options: {
   choose: HTMLButtonElement; access: HTMLButtonElement; disable: HTMLButtonElement;
   status: HTMLElement; progress: HTMLElement; signal: AbortSignal;
   desk: () => RemoteDesk | undefined;
+  onReady?: (ready: boolean) => void;
 }) {
   const { choose, access, disable, status, progress, signal, desk } = options;
   if (!supportsPicker(window) || !navigator.locks || typeof FileSystemDirectoryHandle === 'undefined') {
+    options.onReady?.(false);
     choose.disabled = true;
     status.textContent = 'Automatic saving requires a browser with writable folder access.';
     return;
@@ -171,6 +173,7 @@ export function enableTakeArchive(options: {
     busy = true;
     let message = '';
     let permissionNeeded = false;
+    let archiveReady = false;
     try {
       await navigator.locks.request('show-tools-take-archive', { signal }, async () => {
         const db = await preferences;
@@ -205,6 +208,7 @@ export function enableTakeArchive(options: {
           message = 'Automatic saving is not configured on the EliteDesk.';
           return;
         }
+        archiveReady = true;
         for (const recording of page.pending) {
           signal.throwIfAborted();
           if (!('bytes' in recording)) {
@@ -237,10 +241,12 @@ export function enableTakeArchive(options: {
       });
     } catch (error) {
       busy = false;
+      options.onReady?.(false);
       report(error);
       return;
     }
     busy = false;
+    options.onReady?.(archiveReady && !permissionNeeded);
     show(message, permissionNeeded);
   }
 

@@ -66,7 +66,7 @@ export const decodeCrtCameraSelection = Schema.decodeUnknownSync(Schema.Struct({
 export type CrtCameraProfile = typeof CrtCameraProfileSchema.Type;
 export type CrtCameraId = typeof cameraId.Type;
 const visibleCameras = Schema.Array(visibleCamera).check(cameraCount, maxCameraCount, uniqueCameraIds);
-const ready = Schema.Struct({ kind: Schema.Literal('ready'), cameras: visibleCameras, selectedId: Schema.NullOr(cameraId) })
+const ready = Schema.Struct({ kind: Schema.Literal('ready'), cameras: visibleCameras, selectedId: Schema.NullOr(cameraId), recording: Schema.optionalKey(Schema.Boolean) })
   .check(Schema.makeFilter(snapshot => snapshot.selectedId === null || snapshot.cameras.some(entry => entry.id === snapshot.selectedId)));
 const offline = Schema.Struct({ kind: Schema.Literal('offline'), cameras: visibleCameras });
 const snapshot = Schema.Union([Schema.Struct({ kind: Schema.Literal('disabled') }), ready, offline]);

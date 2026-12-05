@@ -39,6 +39,7 @@ const IO_TIMEOUT_MS = 1500;
 export const obsSceneUuid = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('ObsSceneUuid'));
 
 type Request =
+  | { requestType: 'GetRecordStatus' | 'StartRecord' }
   | { requestType: 'GetSceneCollectionList' }
   | { requestType: 'GetSceneList' }
   | { requestType: 'SetCurrentProgramScene'; requestData: { sceneUuid: typeof obsSceneUuid.Type } }

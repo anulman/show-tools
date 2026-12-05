@@ -95,7 +95,10 @@ export function mountCrtCameras(elements: {
     const message = pendingCut ? `Cutting to ${pendingCut.label}…`
       : failedCut ? `Cut to ${failedCut.label} unconfirmed. ${cameraStatus}`
       : cameraStatus;
-    if (status.textContent !== message) status.textContent = message;
+    const recording = view.kind === 'ready'
+      ? view.recording === true ? ' · OBS recording' : view.recording === false ? ' · OBS not recording' : ' · OBS recording unconfirmed'
+      : '';
+    if (status.textContent !== message + recording) status.textContent = message + recording;
   }
 
   function cancelPoll() {

@@ -11,6 +11,7 @@ function section(start: string, end: string) {
 }
 
 const cameraSection = '<section id="crt-cameras"';
+const footer = '<footer>';
 
 export const template = {
   header: section('<header class="topline">', '</header>').replace(
@@ -18,6 +19,7 @@ export const template = {
     '<select id="song-select" hidden></select>',
   ),
   song: section('</header>', cameraSection),
-  tail: (cameraSection + section(cameraSection, '</main>')).replace('href="./README.md"', 'href="/ui/practice/README.md"'),
+  cameras: cameraSection + section(cameraSection, footer),
+  tail: (footer + section(footer, '</main>')).replace('href="./README.md"', 'href="/ui/practice/README.md"'),
   dialogs: section('</main>', '<script type="module"'),
 };

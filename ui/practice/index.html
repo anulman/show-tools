@@ -23,6 +23,7 @@
       </button>
       <button id="hardware-reconnect" type="button" class="secondary" aria-describedby="audio-switch-status" hidden>Reconnect</button>
       <span id="audio-switch-status" role="status" class="audio-switch-status"></span>
+      <button id="take-indicator" class="take-indicator secondary" type="button" data-state="off" hidden><span class="record-dot" aria-hidden="true"></span><span aria-live="polite">Take not configured</span></button>
       <button id="open-tuner" type="button" class="secondary">Tuner</button>
       <button id="open-settings" type="button" class="secondary" aria-haspopup="dialog">Settings</button>
     </div>
@@ -50,10 +51,10 @@
       <p id="input-level-targets">Peak targets <span>−12 dBFS · more headroom</span><span>−6 dBFS · hotter capture</span></p>
     </section>
     <div class="transport-options">
-      <label class="field"><span>TEMPO · BPM</span><input id="bpm" type="number" inputmode="decimal" min="40" max="240" step="1" value="98" aria-label="Tempo in BPM"></label>
+      <label class="field"><span data-advanced-transport>TEMPO · BPM</span><input id="bpm" type="number" inputmode="decimal" min="40" max="240" step="1" value="98" aria-label="Tempo in BPM"></label>
       <label class="field"><span>COUNT-IN</span><select id="count-in" aria-label="Count-in bars"><option value="1">1 bar</option><option value="2">2 bars</option><option value="0">None</option></select></label>
       <label class="field section-field"><span>START AT</span><select id="start-section" aria-label="Start section"><option value="1">Instrumental A1</option></select></label>
-      <label class="field"><span>END AT BAR</span><input id="end-bar" type="text" inputmode="numeric" min="1" max="217" value="76" aria-label="End bar"></label>
+      <label class="field"><span data-advanced-transport>END AT BAR</span><input id="end-bar" type="text" inputmode="numeric" min="1" max="217" value="76" aria-label="End bar"></label>
 
     </div>
   </section>
@@ -107,6 +108,7 @@
   </section>
   <section id="take-archive" class="hardware-audio" aria-label="Recording" hidden>
     <h3>Recording</h3>
+    <div id="take-manual-controls"></div>
     <div class="hardware-audio-actions">
       <button id="take-archive-choose" type="button" class="secondary">Choose recording folder…</button>
       <button id="take-archive-access" type="button" class="secondary" hidden>Allow folder access</button>
