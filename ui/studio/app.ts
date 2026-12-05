@@ -253,7 +253,7 @@ cueSelect.addEventListener('change', () => {
 function cancelCue() {
   pending = undefined;
   render();
-  elements.cueSelect.focus();
+  elements.cueSelect.blur();
 }
 
 cancel.addEventListener('click', cancelCue);
