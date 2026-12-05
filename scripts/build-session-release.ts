@@ -98,7 +98,7 @@ const reviewSources = new Set(git('ls-files', '-z', '--', 'lib', 'scripts/build-
   'scripts/build-song-catalog.ts', 'scripts/build-rehearsal-catalog.ts', 'scripts/tests/build-song-catalog.test.ts', 'scripts/session-bundles.ts', 'scripts/peripheral-artifact.ts', 'scripts/build-peripheral-artifact.ts',
   'scripts/stage-session-release.py', 'scripts/tests/stage-session-release.test.py',
   'scripts/require-release-main.ts', 'scripts/tests/require-release-main.test.ts', 'scripts/preflight-peripheral-release.ts',
-  'scripts/build-ui.ts', 'ui/runway', 'ui/shake', 'ui/practice', 'songs', 'scripts/generate-sampler-abi.ts', 'scripts/wasm-exports.ts', '.github/workflows/native-host.yml', '.github/workflows/peripherals.yml',
+  'scripts/build-ui.ts', 'ui/runway', 'ui/shake', 'ui/studio', 'ui/practice', 'songs', 'scripts/generate-sampler-abi.ts', 'scripts/wasm-exports.ts', '.github/workflows/native-host.yml', '.github/workflows/peripherals.yml',
   'package.json', 'package-lock.json', ...(options['desk-preview'] ? ['scripts/build-desk-preview.ts', 'ui/desk-start', 'ui/practice', 'ui/tuner', 'songs'] : [])).split('\0').filter(Boolean));
 for (const name of Object.keys(SESSION_BUNDLES)) {
   const inputs = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(

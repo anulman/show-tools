@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#141613">
+  <title>Studio · Show Tools</title>
+  <link rel="stylesheet" href="/ui/practice/style.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="studio">
+    <header class="studio-header">
+      <h1>Studio</h1>
+      <div class="studio-program" aria-live="polite" aria-atomic="true">
+        <span>Program</span>
+        <strong id="studio-program">Disconnected</strong>
+      </div>
+    </header>
+    <button id="studio-connect" type="button">Connect to Desk</button>
+    <p id="studio-connection-status" class="studio-status" role="status" hidden></p>
+    <section id="studio-cameras" class="crt-cameras" aria-labelledby="studio-camera-heading" hidden>
+      <div class="crt-cameras-heading">
+        <h2 id="studio-camera-heading">Cameras</h2>
+        <span id="studio-camera-status" role="status"></span>
+      </div>
+      <div id="studio-camera-pads" class="crt-camera-pads"></div>
+    </section>
+    <section class="studio-cues" aria-labelledby="studio-cue-heading">
+      <h2 id="studio-cue-heading"><label for="studio-cue">Show cues</label></h2>
+      <select id="studio-cue" disabled>
+        <option value="">Choose a cue</option>
+      </select>
+      <div id="studio-confirmation" class="studio-confirmation" hidden>
+        <p id="studio-confirmation-label"></p>
+        <button id="studio-cancel" type="button">Cancel</button>
+        <button id="studio-confirm" type="button" aria-describedby="studio-confirmation-label">Confirm take</button>
+      </div>
+      <p id="studio-cue-status" class="studio-status" role="status" hidden></p>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

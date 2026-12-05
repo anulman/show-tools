@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { NodeWS } from '@effect/platform-node/NodeSocket';
 import { Schema } from 'effect';
-import { CrtCameraProfileSchema, decodeCrtCameraSnapshot } from '../crt-camera-schema.js';
+import { CrtCameraProfileSchema, decodeCrtCameraSelection, decodeCrtCameraSnapshot, decodeStudioCueSelection } from '../crt-camera-schema.js';
 import { CrtCameras } from '../crt-cameras.js';
 import { BirdDogPresetNames } from '../birddog-preset-names.js';
 import { BirdDogMotion, type BirdDogPosition } from '../birddog-motion.js';
@@ -24,6 +24,7 @@ const origin = 'http://127.0.0.1:9999';
 const headers = { authorization: 'Bearer ' + token, origin, 'content-type': 'application/json' };
 const password = 'synthetic-camera-password';
 const cameraPath = '/api/crt-cameras';
+const studioPath = cameraPath + '/studio';
 const allowlist = [
   { id: 'wide', label: 'Wide', sourceName: 'Capture A' },
   { id: 'close', label: 'Close', sourceName: 'Capture B' },
@@ -43,6 +44,14 @@ const programSettings = {
   ],
 };
 
+const studioCues = [
+  { id: 'intermission', label: 'Intermission', sceneName: 'Intermission cue' },
+  { id: 'opening', label: 'Opening', sceneName: 'Opening cue' },
+];
+const cueOptions = studioCues.map(({ id, label }) => ({ id, label }));
+const studioReady = (programLabel: string | null) => ({ kind: 'ready', cues: cueOptions, programLabel });
+const studioOffline = { kind: 'offline', cues: cueOptions, programLabel: null };
+
 const decodeRequest = Schema.decodeUnknownSync(Schema.Struct({
   op: Schema.Int,
   d: Schema.Record(Schema.String, Schema.Unknown),
@@ -57,7 +66,7 @@ const decodeSetProgram = Schema.decodeUnknownSync(Schema.Struct({ sceneUuid: Sch
 type ProgramScene = { sceneName: string; sceneUuid: string };
 type ProgramCut = { scene: ProgramScene; respond(accepted?: boolean): void };
 
-async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true, mode = 'group', records = false } = {}) {
+async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true, mode = 'group', records = false, studio = false } = {}) {
   const server = new NodeWS.WebSocketServer({ port: 0, host: '127.0.0.1' });
   t.after(async () => {
     for (const socket of server.clients) socket.terminate();
@@ -69,7 +78,7 @@ async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true
     input(7, 0, 'Capture A', true), input(11, 1, 'Capture B', false), input(15, 2, 'Capture C', false),
     { sceneItemId: 19, sceneItemIndex: 3, sourceName: 'Unmanaged graphic', sceneItemEnabled: true, inputKind: 'image_source' },
   ];
-  const scenes = [...programSettings.cameras.map(camera => camera.sceneName), 'Opening cue'].map((sceneName, index) => ({
+  const scenes = [...programSettings.cameras.map(camera => camera.sceneName), 'Opening cue', 'Intermission cue', 'Unmanaged example'].map((sceneName, index) => ({
     sceneName, sceneUuid: 'b1c5a938-4572-4a84-9bac-00000000000' + (index + 1),
   }));
   const obs = {
@@ -155,7 +164,8 @@ async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true
           const { sceneUuid } = decodeSetProgram(requestData);
           const scene = scenes.find(candidate => candidate.sceneUuid === sceneUuid);
           assert(scene);
-          assert(programSettings.cameras.some(camera => camera.sceneName === scene.sceneName));
+          assert(programSettings.cameras.some(camera => camera.sceneName === scene.sceneName)
+            || (studio && studioCues.some(cue => cue.sceneName === scene.sceneName)));
           obs.programWrites.push(sceneUuid);
           obs.onSetProgram({ scene, respond: accepted => respond(undefined, accepted) });
           break;
@@ -192,6 +202,14 @@ async function desk(t: TestContext, crtCameras?: CrtCameras, controller = deskFi
       return decodeCrtCameraSnapshot(await response.json());
     },
     select: (cameraId: string) => send(cameraPath, { method: 'POST', body: JSON.stringify({ cameraId }) }),
+    readStudio: async () => {
+      const response = await send(studioPath);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      return response.json();
+    },
+    selectStudio: (cueId: string, options?: RequestInit) =>
+      send(studioPath, { method: 'POST', body: JSON.stringify({ cueId }), ...options }),
   };
 }
 
@@ -729,6 +747,98 @@ test('requires observed Program after a cut and never replays an uncertain mutat
   assert.equal(obs.connections, 2);
 });
 
+test('authorizes Studio Program reads and accepts only same-origin allowlisted cue IDs', async t => {
+  const disabled = await desk(t);
+  assert.deepEqual(await disabled.readStudio(), { kind: 'disabled' });
+  assert.equal((await disabled.selectStudio('opening')).status, 404);
+
+  const { obs, url } = await fakeObs(t, { mode: 'program-scenes', studio: true });
+  const api = await desk(t, new CrtCameras(readProfile({ ...programSettings, studioCues, url }), password));
+  assert.equal((await api.send(studioPath, { headers: {} })).status, 401);
+  assert.equal((await api.selectStudio('opening', { headers: { ...headers, authorization: '' } })).status, 401);
+  const { authorization, 'content-type': contentType } = headers;
+  assert.equal((await api.selectStudio('opening', { headers: { authorization, 'content-type': contentType } })).status, 403);
+  assert.equal((await api.selectStudio('opening', { headers: { ...headers, origin: 'https://untrusted.example' } })).status, 403);
+  assert.equal((await api.selectStudio('unmanaged-example')).status, 400);
+  assert.equal((await api.selectStudio('wide')).status, 400);
+  assert.equal((await api.selectStudio('opening', { body: JSON.stringify({ cueId: 'opening', sceneName: 'Unmanaged example' }) })).status, 400);
+  const method = await api.send(studioPath, { method: 'PUT' });
+  assert.equal(method.status, 405);
+  assert.equal(method.headers.get('allow'), 'GET, POST');
+  assert.equal(obs.connections, 0);
+
+  const [, , , opening, intermission, unmanaged] = obs.scenes;
+  assert.deepEqual(await api.readStudio(), studioReady('Wide'));
+  const accepted = await api.selectStudio('opening');
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(await accepted.json(), studioReady('Opening'));
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: null });
+  assert.equal((await api.selectStudio('opening')).status, 200);
+  assert.deepEqual(obs.programWrites, [opening.sceneUuid]);
+  obs.setExternalProgram(intermission);
+  assert.deepEqual(await api.readStudio(), studioReady('Intermission'));
+  obs.setExternalProgram(unmanaged);
+  assert.deepEqual(await api.readStudio(), studioReady(null));
+  assert.deepEqual(obs.programWrites, [opening.sceneUuid]);
+});
+
+test('leaves camera controls available when Studio cues are offline and confirms every cue cut', async t => {
+  const { obs, url } = await fakeObs(t, { mode: 'program-scenes', studio: true });
+  const api = await desk(t, new CrtCameras(readProfile({ ...programSettings, studioCues, url }), password));
+  const [wide, , , opening] = obs.scenes;
+  obs.collection = 'Other';
+  assert.deepEqual(await api.readStudio(), studioOffline);
+  assert.equal((await api.selectStudio('opening')).status, 503);
+  obs.collection = 'Performance';
+
+  obs.scenes[3] = { ...opening, sceneName: 'Renamed opening' };
+  assert.deepEqual(await api.readStudio(), studioOffline);
+  assert.equal((await api.selectStudio('opening')).status, 503);
+  assert.deepEqual(obs.programWrites, []);
+  assert.equal((await api.select('close')).status, 200);
+  obs.scenes[3] = opening;
+
+  obs.onSetProgram = ({ respond }) => { obs.setExternalProgram(wide); respond(); };
+  const unconfirmed = await api.selectStudio('opening');
+  assert.equal(unconfirmed.status, 503);
+  assert.deepEqual(await unconfirmed.json(), { error: 'OBS did not confirm the Studio cue Program cut' });
+  assert.deepEqual(await api.readStudio(), studioReady('Wide'));
+  assert.deepEqual(obs.programWrites, [obs.scenes[1].sceneUuid, opening.sceneUuid]);
+});
+
+test('serializes Studio cues with camera cuts and recording and skips disconnected queued cue requests', async t => {
+  const { obs, url } = await fakeObs(t, { mode: 'program-scenes', studio: true, records: true });
+  const controls = new CrtCameras(readProfile({ ...programSettings, studioCues, url }), password);
+  const api = await desk(t, controls);
+  const arrival = new Promise<ProgramCut>(resolve => { obs.onSetProgram = resolve; });
+  const first = api.selectStudio('opening');
+  const cut = await Promise.race([arrival, first.then(response => assert.fail('Cue ended early: ' + response.status))]);
+  try {
+    const cameraId = decodeCrtCameraSelection({ cameraId: 'close' }).cameraId;
+    const cueId = decodeStudioCueSelection({ cueId: 'intermission' }).cueId;
+    const client = new AbortController();
+    const queued = controls.selectStudioCue(cueId, client.signal);
+    const competing = await controls.select(cameraId);
+    assert.equal(competing.kind, 'busy');
+    const recording = controls.ensureRecording();
+    assert.equal(obs.recording, false);
+    assert.deepEqual(obs.programWrites, [cut.scene.sceneUuid]);
+    client.abort();
+    obs.setExternalProgram(cut.scene);
+    cut.respond();
+    assert.equal((await first).status, 200);
+    assert.deepEqual(await queued, { kind: 'unavailable', error: 'The Studio cue request was canceled' });
+    await recording;
+    assert.equal(obs.recording, true);
+    assert.deepEqual(obs.requests.slice(-6), ['SetCurrentProgramScene', 'GetSceneCollectionList', 'GetSceneList',
+      'GetSceneCollectionList', 'GetRecordStatus', 'StartRecord']);
+    assert.deepEqual(obs.programWrites, [cut.scene.sceneUuid]);
+    assert.equal(obs.connections, 1);
+  } finally {
+    obs.onSetProgram = ({ scene, respond }) => { obs.setExternalProgram(scene); respond(); };
+  }
+});
+
 test('validates the private camera profile defensively', () => {
   const url = 'wss://obs.example/endpoint';
   assert.doesNotThrow(() => readProfile({ ...settings, url }));
@@ -740,6 +850,12 @@ test('validates the private camera profile defensively', () => {
   assert.throws(() => readProfile({ ...settings, url, cameras: [allowlist[0], { ...allowlist[1], id: 'wide' }] }));
   assert.throws(() => readProfile({ ...settings, url, cameras: [allowlist[0], { ...allowlist[1], sourceName: 'Capture A' }] }));
   assert.doesNotThrow(() => readProfile({ ...programSettings, url }));
+  assert.doesNotThrow(() => readProfile({ ...programSettings, url, studioCues }));
+  assert.throws(() => readProfile({ ...settings, url, studioCues }));
+  assert.throws(() => readProfile({ ...programSettings, url, studioCues: [studioCues[0], studioCues[0]] }));
+  assert.throws(() => readProfile({ ...programSettings, url, studioCues: [studioCues[0], { ...studioCues[1], sceneName: studioCues[0].sceneName }] }));
+  assert.throws(() => readProfile({ ...programSettings, url, studioCues: [{ ...studioCues[0], id: 'bad ID' }] }));
+  assert.throws(() => readProfile({ ...programSettings, url, studioCues: [{ ...studioCues[0], label: '\n' }] }));
   assert.throws(() => readProfile({ ...settings, url, mode: 'program-scenes' }));
   assert.throws(() => readProfile({ ...settings, url, mode: 'unknown' }));
   assert.throws(() => readProfile({ ...programSettings, url, group: 'CRT Cameras' }));

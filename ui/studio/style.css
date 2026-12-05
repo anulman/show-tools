@@ -1,0 +1,89 @@
+:root {
+  color-scheme: dark;
+  --bg: #141613;
+  --paper: #1c201b;
+  --ink: #f2f4ec;
+  --muted: #b6beb1;
+  --line: #3f483c;
+}
+
+.studio {
+  display: grid;
+  gap: 8px;
+  max-width: 680px;
+  margin-inline: auto;
+  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+
+.studio-header, .studio-program {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.studio-header { justify-content: space-between; min-height: 44px; }
+.studio h1 { margin: 0; font-size: 24px; line-height: 1.1; font-weight: 680; }
+.studio h2 { margin: 0; font-size: 14px; font-weight: 680; }
+
+.studio-program {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  min-width: 0;
+  margin-inline-start: auto;
+  gap: 2px 9px;
+  border: 1px solid #746241;
+  border-radius: 9px;
+  background: #292319;
+  padding: 6px 10px;
+}
+.studio-program span { color: #efc990; font-size: 12px; font-weight: 650; }
+.studio-program strong { overflow-wrap: anywhere; font-size: 17px; line-height: 1.25; }
+
+.studio .crt-cameras, .studio-cues {
+  margin: 0;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+}
+.studio .crt-cameras-heading { margin-bottom: 6px; }
+.studio .crt-cameras-heading [role="status"] { font-size: 11px; }
+.studio .crt-camera-pads { gap: 5px; }
+.studio .crt-camera-pad { padding: 5px; gap: 4px; font-size: clamp(12px, 3.5vw, 14px); }
+.studio .crt-camera-pad-label { flex-wrap: wrap; gap: 2px 4px; }
+.studio .crt-camera-preview-status { overflow-wrap: anywhere; }
+.studio .crt-camera-framing:not(:empty) { margin-top: 6px; padding-top: 6px; }
+.studio .birddog-feedback-error { color: #ffc2b2; }
+
+.studio button, .studio select { background: #272d25; }
+.studio button:hover:enabled { background: #343c31; }
+.studio button:focus-visible, .studio select:focus-visible, .studio input:focus-visible {
+  outline-color: #b7d49f;
+}
+.studio select { width: 100%; min-height: 44px; padding: 6px 8px; font-size: 16px; }
+.studio select:disabled { color: var(--muted); }
+.studio .crt-camera-pad[aria-pressed="true"],
+.studio .crt-camera-pad[aria-pressed="true"]:hover { background: #873c2a; }
+.studio .crt-camera-pad[aria-disabled="true"]:hover,
+.studio .birddog-controls button[aria-disabled="true"]:hover { background: #272d25; }
+
+.studio-cues { display: grid; gap: 6px; }
+.studio-status { margin: 0; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; }
+.studio-confirmation { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.studio-confirmation p { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.studio-confirmation #studio-confirm { background: #efc990; border-color: #efc990; color: #2a2113; font-weight: 700; }
+.studio-confirmation #studio-confirm:hover:enabled { background: #f9daac; }
+
+@media (max-width: 400px) {
+  .studio .birddog-presets {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .studio .birddog-presets :is(button, .birddog-name-editor) {
+    min-width: 0;
+    padding-inline: 4px;
+    margin-inline: 0;
+  }
+}
