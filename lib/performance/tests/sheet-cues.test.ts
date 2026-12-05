@@ -472,5 +472,14 @@ test('counted pre-song takes survive archive-free MusicXML and bind quantized hi
 test('po needs one press and quantized launch on the same written count', () => {
   assert.equal(parseSheetCues('1po(ahoh)1').kind, 'parsed');
   assert.equal(parseSheetCues('(4)&po(lala)4&').kind, 'parsed');
+  const grouped = parseSheetCues('3&po(lead)3&+r(ahoh)4');
+  assert.equal(grouped.kind, 'parsed');
+  if (grouped.kind === 'parsed') {
+    assert.deepEqual(grouped.actions.map(({ operation, pressBeat, execution, group }) => [operation, pressBeat, execution, group]),
+      [['po', 2.5, { kind: 'beat', beat: 2.5, barOffset: 0 }, 1], ['r', 2.5, { kind: 'beat', beat: 3, barOffset: 0 }, 1]]);
+  }
+  for (const group of ['1po(lead)1+r(ahoh)', '3&po(lead)3&+r(ahoh)1', '3&po(lead)3&+r(ahoh)3&',
+    '3&po(lead)3&+r(ahoh)4+x'])
+    assert.equal(parseSheetCues(group).kind, 'invalid', group);
   for (const cue of ['po', '1po', '1po2', '1po1+x', '4po1', '1pob']) assert.equal(parseSheetCues(cue).kind, 'invalid', cue);
 });

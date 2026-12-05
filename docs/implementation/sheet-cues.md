@@ -58,7 +58,7 @@ Start opens the setup while a take is missing. Each mushroom press advances one 
 
 For immediate playback, write `p(ahoh)` or `p(lala)` in the song on the same pad row as its preflight capture. The marked bars guide the performer. The pad can trigger its take throughout playback. Each press starts a one-shot and skips a detected quiet lead-in. The full pickup and recording remain available in exported samples.
 
-Use `1po(ahoh)1` or `(4)&po(lala)4&` for quantized one-shot playback. The press guide and launch position must match. A press up to a quarter count early waits for the cue. A press up to a quarter count late starts at the corresponding offset in the recording. Each accepted cue plays the remaining take once.
+Use `1po(ahoh)1` or `(4)&po(lala)4&` for quantized one-shot playback. The press guide and launch position must match. A press up to a quarter count early waits for the cue. A press up to a quarter count late starts at the corresponding offset in the recording. Each accepted cue plays the remaining take once at the tempo set when the note starts. This works for in-song captures as well. Use `3&po(lead)3&+r(ahoh)4` to play the saved lead and arm a later count in the same bar from the same press.
 
 ## Verification
 

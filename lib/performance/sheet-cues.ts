@@ -38,6 +38,7 @@ export function parseSheetCues(text: string, beatsPerBar = 4): CueParse {
     let sharedPress: number | null = null;
     const grouped = tokens.length > 1 || /x\([^()]*\+/.test(word);
     if (grouped) group++;
+    const groupStart = actions.length;
     for (const [tokenIndex, token] of tokens.entries()) {
       const match = /^(?:\(([1-9]\d*)\))?([1-9]\d*(?:[e&a])?|[e&a])?(cr|cx|ru|r|c|x|pp|po|p|g|h)(?:\(([A-Za-z][A-Za-z0-9_-]*(?:\+[A-Za-z][A-Za-z0-9_-]*)*)\))?(b|[1-9]\d*(?:[e&a])?|[e&a])?(?:~(?:(b)|([1-9]\d*)(?:\.\.([1-9]\d*))?(\^&)?))?$/.exec(token);
       if (!match) return { kind: 'invalid', token, message: 'Expected [press] operation [(source)] [execution], separated by whitespace.' };
@@ -71,7 +72,7 @@ export function parseSheetCues(text: string, beatsPerBar = 4): CueParse {
       if (range && !playbackPhrases && !repeatBars)
         return { kind: 'invalid', token, message: 'Use a recorded-bar range on c or cx, or a phrase selection on p, for example p~2.' };
       const names = match[4]?.split('+') ?? [null];
-      if (op === 'po' && (grouped || execution.kind !== 'beat' || execution.barOffset !== 0 || execution.beat !== pressBeat))
+      if (op === 'po' && (execution.kind !== 'beat' || execution.barOffset !== 0 || execution.beat !== pressBeat))
         return { kind: 'invalid', token, message: 'Use one press and launch on the same written beat, for example 1po(ahoh)1.' };
       if (op === 'pp') {
         if (pressBeat === null || execution.kind !== 'now' || grouped || names.length !== 2 || names[0] === names[1])
@@ -83,6 +84,16 @@ export function parseSheetCues(text: string, beatsPerBar = 4): CueParse {
         return { kind: 'invalid', token, message: 'Use one name and an optional release count, for example ru(ahoh) or 4ru(drunk).' };
       if (names.length > 1 && op !== 'x') return { kind: 'invalid', token, message: 'A source list is supported only for stop.' };
       for (const sourceName of names) actions.push({ operation: op, pressBeat, sourceName, execution, ...(padToBarEnd ? { padToBarEnd: true } : {}), ...(repeatBars ? { repeatBars } : {}), ...(playbackPhrases ? { playbackPhrases } : {}), ...(grouped ? { group } : {}) });
+    }
+    if (grouped) {
+      const members = actions.slice(groupStart);
+      const play = members.find(action => action.operation === 'po');
+      if (play) {
+        const arm = members.find(action => action.operation === 'r');
+        if (members.length !== 2 || !arm || arm.execution.kind !== 'beat' || arm.execution.barOffset
+          || play.pressBeat === null || arm.execution.beat <= play.pressBeat)
+          return { kind: 'invalid', token: word, message: 'Pair a quantized play with one later capture in the same bar.' };
+      }
     }
   }
   return { kind: 'parsed', actions };

@@ -207,6 +207,14 @@ void quantized_one_shot_starts_in_phase_and_ends_without_looping() {
   ok(engine, pf_start(engine, 120, 0, 4, 8, 0, 0));
   until(engine, 4, 2); render(engine, 1200, 0);
   require(press(engine, 0) < 0 && render(engine, 1, 0).left.front() == 0, "one-shot cannot recover outside the bounded window");
+  pf_stop(engine);
+  ok(engine, pf_start(engine, 150, 0, 4, 8, 0, 0));
+  until(engine, 4, 2);
+  ok(engine, press(engine, 0));
+  render(engine, 20000, 0);
+  require(take(engine, 0)[PF_TAKE_PLAYBACK_STATE], "faster replay still covers the body of the one-shot");
+  render(engine, 5604, 0);
+  require(!take(engine, 0)[PF_TAKE_PLAYBACK_STATE], "the faster tempo shortens the one-shot without looping");
 }
 void final_printed_one_shot_drains_into_the_song_capture() {
   const std::vector<double> song{

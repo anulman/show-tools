@@ -2226,8 +2226,7 @@ int Program::execute(int id, double frame) noexcept {
         const int bank = take.latest;
         const auto& grid = take.grid[bank];
         const double skip = cue.immediate_preflight ? take.immediate_onset[bank] : grid.interpolate(take.begin + counts_late, false, rate_ * 60 / grid.initial_bpm);
-        // An immediate vocal hit tracks the song tempo at the pad press without looking up a beat.
-        const double speed = cue.immediate_preflight ? bpm_ / grid.initial_bpm : 1.;
+        const double speed = bpm_ / grid.initial_bpm;
         if (skip >= take.cache[bank]->length() || !take.playback[bank]->start_printed_once(
             uint32_t(std::max(0., std::round(skip))), speed, uint32_t(std::ceil(rate_ * .024)))) return error_ = PF_NO_SAMPLE;
         take.clock[bank] = {};
