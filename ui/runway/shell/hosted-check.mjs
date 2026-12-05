@@ -116,6 +116,11 @@ try {
           const encoder = new TextEncoder();
           window.fixtureDeskFrame = frame => stream.enqueue(encoder.encode(frame));
           window.fixtureDeskFrame(initial);
+          const heartbeat = setInterval(() => window.fixtureDeskFrame(': heartbeat\n\n'), 1000);
+          init.signal.addEventListener('abort', () => {
+            clearInterval(heartbeat);
+            stream.close();
+          }, { once: true });
         },
       });
       return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
@@ -137,7 +142,9 @@ try {
         await route.fulfill({ json: delayedScore }).catch(() => {});
         return;
       }
-      return route.fulfill({ json: requests.length <= 2 ? oldScore : score });
+      if (requests.length <= 2) return route.fulfill({ json: oldScore });
+      if (requests.length <= 4) return route.fulfill({ status: 503, json: { error: 'Fixture score unavailable' } });
+      return route.fulfill({ json: score });
     }
     if (url.pathname === '/api/session') return route.fulfill({ json: { sessionId: 'test-session' } });
     throw new Error('Unexpected request ' + request.url());
@@ -151,7 +158,7 @@ try {
     for (let repetition = 0; repetition < 8; repetition++) window.fixtureDeskFrame(frame);
   }, newer);
   await page.waitForFunction(() => document.querySelector('#runway-status').textContent.includes('does not match'));
-  await arm.and(page.locator('[data-written-cue="r(low)4a"]')).waitFor({ state: 'visible', timeout: 4000 });
+  await arm.and(page.locator('[data-written-cue="r(low)4a"]')).waitFor({ state: 'visible', timeout: 10000 });
   const navigateTo = column => page.evaluate(column => window.runwayUpdate({ sheetId: 108, column, beat: 0, playing: false }), column);
   assert(await navigateTo(50));
   await page.locator(`.rs-voice[data-lane="${glockenspiel.id}"] .rs-voice-hit[data-source-cell="AX17"][data-count="4&"]`).waitFor({ state: 'visible', timeout: 4000 });
@@ -168,7 +175,7 @@ try {
   replyToDelayedRead();
   await arm.and(page.locator('[data-written-cue="r(low)4a"]')).waitFor({ state: 'visible', timeout: 4000 });
   assert.equal(await page.evaluate(() => window.fixtureFeedCount), 1);
-  assert.deepEqual(requests, [null, current.live.chartVersion, current.live.chartVersion, delayedSong.live.chartVersion]);
+  assert.deepEqual(requests, [null, ...Array(4).fill(current.live.chartVersion), delayedSong.live.chartVersion]);
   assert.deepEqual(errors, []);
   console.log('Open Runway updated Someone Great, retained one event stream, and rendered Glockenspiel and the new R2 Sweep cues.');
 } finally {

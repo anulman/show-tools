@@ -134,8 +134,9 @@ async function follow(allowPrompt: boolean) {
           refresh = undefined;
         }
         if (matching) return true;
-        show('Runway chart does not match the loaded Desk chart');
-        if (!refresh && typeof version === 'string' && /^[a-f0-9]{64}$/.test(version)) {
+        const canRefresh = typeof version === 'string' && /^[a-f0-9]{64}$/.test(version);
+        show('Runway chart does not match the loaded Desk chart' + (canRefresh ? '. Retrying…' : ''));
+        if (!refresh && canRefresh) {
           refresh = { chart, version, abort: new AbortController() };
           void refreshScore(refresh);
         }
@@ -143,9 +144,11 @@ async function follow(allowPrompt: boolean) {
       });
       async function refreshScore(request: Refresh) {
         const signal = AbortSignal.any([connection, request.abort.signal]);
-        for (const backoff of [0, 250, 1000]) {
+        let backoff = 0;
+        while (!signal.aborted) {
           await delay(backoff, signal);
           if (signal.aborted) return;
+          backoff = Math.min(8000, Math.max(250, backoff * 4));
           try {
             const next = await readScore(key, AbortSignal.any([signal, AbortSignal.timeout(2500)]), request.version);
             if (signal.aborted || refresh !== request) return;
