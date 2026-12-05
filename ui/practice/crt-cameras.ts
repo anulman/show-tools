@@ -8,7 +8,6 @@ type CameraDesk = Pick<RemoteDesk, 'cameraSnapshot' | 'cutCamera' | 'openCameraP
 type Connection = { desk: CameraDesk; lifetime: AbortController };
 type CameraPad = {
   camera: CrtCamera;
-  element: HTMLElement;
   take: HTMLButtonElement;
   live: HTMLElement;
   framing?: ReturnType<typeof mountBirdDogPanel>;
@@ -25,6 +24,9 @@ export function mountCrtCameras(elements: {
   header: HTMLElement;
 }, lifetime: AbortSignal) {
   const { panel, pads, status, header } = elements;
+  const framingControls = document.createElement('div');
+  framingControls.className = 'crt-camera-framing';
+  pads.after(framingControls);
   const desktopParent = panel.parentNode;
   const desktopNext = panel.nextSibling;
   const restorePanel = () => desktopParent?.insertBefore(panel, desktopNext);
@@ -38,8 +40,8 @@ export function mountCrtCameras(elements: {
   let poll: AbortController | undefined;
   let nextPoll: ReturnType<typeof setTimeout> | undefined;
   let pendingCut: CrtCamera | undefined;
+  let queuedCut: CrtCamera | undefined;
   let failedCut: CrtCamera | undefined;
-  let pendingFraming = false;
   let previewLifetime = new AbortController();
   let buttons: CameraPad[] = [];
 
@@ -69,7 +71,7 @@ export function mountCrtCameras(elements: {
           heading.append(key);
         }
         const label = document.createElement('span');
-        label.textContent = camera.ptz ? `Take ${camera.label}` : camera.label;
+        label.textContent = camera.label;
         const live = document.createElement('span');
         live.className = 'crt-camera-live';
         live.textContent = 'LIVE';
@@ -77,42 +79,37 @@ export function mountCrtCameras(elements: {
         heading.append(label, live);
         button.append(heading);
         button.addEventListener('click', () => void cut(camera), { signal: previewLifetime.signal });
+        let framing: ReturnType<typeof mountBirdDogPanel> | undefined;
         if (current && hasPreview(camera)) {
           const signal = AbortSignal.any([current.lifetime.signal, previewLifetime.signal]);
+          const preview = mountCameraPreview(current.desk, camera.id, signal, playing => framing?.setPlaying(playing));
           if (camera.ptz) {
-            let framing: ReturnType<typeof mountBirdDogPanel> | undefined;
-            const preview = mountCameraPreview(current.desk, camera.id, signal, playing => framing?.setPlaying(playing));
             framing = mountBirdDogPanel({
               video: preview.video,
               signal,
               control: action => controlFraming(current, camera, action, signal),
             });
-            const card = document.createElement('div');
-            card.className = 'birddog-camera';
-            card.append(preview.frame, button, framing.controls);
-            return { camera, element: card, take: button, live, framing };
           }
-          const preview = mountCameraPreview(current.desk, camera.id, signal);
+          preview.frame.append(live);
           button.append(preview.frame);
           button.classList.add('crt-camera-pad-preview');
           button.setAttribute('aria-describedby', preview.description);
         }
-        return { camera, element: button, take: button, live };
+        return { camera, take: button, live, framing };
       });
-      pads.replaceChildren(...buttons.map(({ element }) => element));
+      pads.style.setProperty('--camera-count', String(Math.min(buttons.length, 3) || 1));
+      pads.replaceChildren(...buttons.map(({ take }) => take));
+      framingControls.replaceChildren(...buttons.flatMap(({ framing }) => framing ? [framing.controls] : []));
     }
     const selectedId = connection && view.kind === 'ready' ? view.selectedId : null;
-    const canCut = connection && view.kind === 'ready' && !pendingCut && !pendingFraming;
+    const canCut = connection && view.kind === 'ready';
     for (const [index, { take, live, framing }] of buttons.entries()) {
       const camera = cameras[index];
       const selected = selectedId === camera.id;
       take.setAttribute('aria-pressed', String(selected));
       take.setAttribute('aria-disabled', String(!canCut));
       live.hidden = !selected;
-      if (framing && camera.ptz) {
-        const offAir = connection && view.kind === 'ready' && !selected && camera.ptz.offAir;
-        framing.update(camera.ptz.presets, pendingCut ? 'cutting' : offAir ? 'off-air' : 'unconfirmed');
-      }
+      if (framing && camera.ptz) framing.update(camera.ptz.presets, Boolean(canCut));
     }
 
     const selectedCamera = cameras.find(camera => camera.id === selectedId);
@@ -159,7 +156,9 @@ export function mountCrtCameras(elements: {
 
   async function cut(camera: CrtCamera) {
     const current = connection;
-    if (!current || view.kind !== 'ready' || pendingCut || pendingFraming) return;
+    if (!current || view.kind !== 'ready') return;
+    if (pendingCut) { queuedCut = camera; return; }
+    if (view.selectedId === camera.id) return;
     const cameras = view.cameras;
     cancelPoll();
     pendingCut = camera;
@@ -177,31 +176,21 @@ export function mountCrtCameras(elements: {
       if (connection === current) {
         pendingCut = undefined;
         render();
+        const next = queuedCut;
+        queuedCut = undefined;
         if (failedCut) void refresh(current);
+        else if (next && view.kind === 'ready' && next.id !== view.selectedId) void cut(next);
         else nextPoll = setTimeout(() => void refresh(current), POLL_INTERVAL_MS);
       }
     }
   }
 
   async function controlFraming(current: Connection, camera: CrtCamera, action: BirdDogAction, signal: AbortSignal) {
-    if (signal.aborted || connection !== current || view.kind !== 'ready' || pendingCut || pendingFraming
-      || view.selectedId === camera.id || !view.cameras.find(candidate => candidate.id === camera.id)?.ptz?.offAir) {
+    if (signal.aborted || connection !== current || view.kind !== 'ready'
+      || !view.cameras.find(candidate => candidate.id === camera.id)?.ptz) {
       throw new Error('Camera framing is unavailable.');
     }
-    cancelPoll();
-    pendingFraming = true;
-    render();
-    try {
-      await current.desk.controlBirdDog(camera.id, action, signal);
-    } finally {
-      if (connection === current) {
-        await refresh(current);
-        if (connection === current) {
-          pendingFraming = false;
-          render();
-        }
-      }
-    }
+    await current.desk.controlBirdDog(camera.id, action, signal);
   }
 
   function setDesk(desk: CameraDesk | undefined) {
@@ -210,8 +199,8 @@ export function mountCrtCameras(elements: {
     connection?.lifetime.abort();
     cancelPoll();
     pendingCut = undefined;
+    queuedCut = undefined;
     failedCut = undefined;
-    pendingFraming = false;
     connection = desk ? { desk, lifetime: new AbortController() } : undefined;
     if (connection) {
       view = { kind: 'disabled' };
@@ -221,7 +210,7 @@ export function mountCrtCameras(elements: {
   }
 
   window.addEventListener('keydown', event => {
-    if (!connection || view.kind !== 'ready' || pendingCut || pendingFraming || event.defaultPrevented
+    if (!connection || view.kind !== 'ready' || event.defaultPrevented
       || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const camera = view.cameras[CAMERA_SHORTCUTS.indexOf(event.key)];
     if (!camera || document.querySelector('dialog[open]')) return;

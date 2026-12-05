@@ -10,7 +10,6 @@ const HEADER_LENGTH = 8;
 const MAX_SEQUENCE = 0xffff;
 const MAX_PRESET_SLOT = 0x3f;
 const MAX_OPTICAL_ZOOM = 0x4000;
-const TRIM_SPEED = 1;
 const INQUIRY_TIMEOUT_MS = 750;
 const COMMAND_TIMEOUT_MS = 4000;
 const MAX_TCP_REPLY_BYTES = 128;
@@ -80,14 +79,17 @@ export class BirdDogVisca implements BirdDogPort {
   private connection: Promise<void> | undefined;
   private sequence = 0;
   private busy = false;
+  private readonly speed: number;
 
-  constructor(private readonly host: string, { protocol = 'visca-x-series', port }: {
-    protocol?: BirdDogProtocol; port?: number;
+  constructor(private readonly host: string, { protocol = 'visca-x-series', port, speed = 1 }: {
+    protocol?: BirdDogProtocol; port?: number; speed?: number;
   } = {}) {
     const framed = protocol === 'visca-x-series';
     this.port = port ?? (framed ? 52381 : 5678);
     if (!isIPv4(host) || !inRange(this.port, 1, 0xffff))
       throw new Error('BirdDog VISCA requires a literal IPv4 address and a valid port');
+    if (!inRange(speed, 1, 20)) throw new Error('BirdDog VISCA drive speed is outside its range');
+    this.speed = speed;
     if (framed) {
       this.socket = createSocket('udp4');
       this.socket.on('error', error => this.stop(error));
@@ -123,7 +125,7 @@ export class BirdDogVisca implements BirdDogPort {
       if (pan !== before.pan || tilt !== before.tilt) {
         await this.exchange({
           kind: 'command',
-          payload: [0x81, 0x01, 0x06, 0x02, TRIM_SPEED, TRIM_SPEED, ...encodeWord(pan), ...encodeWord(tilt), 0xff],
+          payload: [0x81, 0x01, 0x06, 0x02, this.speed, this.speed, ...encodeWord(pan), ...encodeWord(tilt), 0xff],
         }, active);
       }
       // Pan/tilt may finish before a zoom failure. The owner retains its movement interlock on uncertainty.
