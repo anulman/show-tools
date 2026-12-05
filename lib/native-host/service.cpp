@@ -1,6 +1,7 @@
 #include "instrument.h"
 #include "demo_recording.h"
 #include "frame.h"
+#include "playback_trace.h"
 #include "spsc_queue.h"
 #include "performance_light_output.h"
 #ifdef NATIVE_ALSA_HOST
@@ -86,7 +87,6 @@ Bytes snapshot(const Observation& state,const Presentation& presentation,bool in
   if(state.input_peak) put_double(out,*state.input_peak);
   return out;
 }
-int64_t discard(void*,const float*,uint32_t frames) { return frames; }
 }
 namespace {
 constexpr uint16_t audition_tambourine = 23;
@@ -238,13 +238,46 @@ struct Shared {
   std::atomic<uint64_t> dropped{0};
   std::atomic<bool> done{false}, device_failed{false};
 };
-void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_level,bool stepped,DemoRecording& demo
+struct Playback {
+  PlaybackTrace* trace;
+#ifdef NATIVE_ALSA_HOST
+  native_alsa::AlsaPcm& device;
+#endif
+  uint64_t run=0, frame=0;
+  bool performance=false;
+  int64_t result=0;
+
+  static int64_t write(void* context,const float* samples,uint32_t frames) {
+    auto& playback=*static_cast<Playback*>(context);
+    const bool tracing=playback.trace && playback.trace->enabled();
+    native_alsa::PlaybackWrite observation;
+#ifdef NATIVE_ALSA_HOST
+    playback.result=playback.device.write(samples,frames,tracing ? &observation : nullptr);
+#else
+    playback.result=frames;
+    if(tracing) {
+      observation.raw_result=frames;
+      native_alsa::measure_playback(observation,samples,frames,1.0);
+    }
+#endif
+    if(tracing) {
+      if(playback.performance || playback.result!=frames || observation.right_offered.nonzero ||
+         observation.right_offered.nonfinite)
+        playback.trace->write(playback.run,playback.frame,playback.performance,frames,playback.result,observation);
+      if(playback.result>0 && playback.result<=frames)playback.frame+=uint64_t(playback.result);
+    }
+    return playback.result;
+  }
+};
+void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_level,bool stepped,
+           DemoRecording& demo,PlaybackTrace* trace
 #ifdef NATIVE_ALSA_HOST
     , std::unique_ptr<native_alsa::AlsaPcm> device
 #endif
 ) {
   Instrument instrument(config);
 #ifdef NATIVE_ALSA_HOST
+  Playback playback{trace,*device};
   AlsaRun alsa_run;
   auto device_fault=[&](const char* operation, int64_t result) {
     if(result>=0)return false;
@@ -252,6 +285,8 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
     shared.device_failed=true;
     return true;
   };
+#else
+  Playback playback{trace};
 #endif
   std::vector<float> input(block,input_level);
   uint64_t revision=0, run=0; unsigned tick=0;
@@ -271,6 +306,7 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
     if(!instrument.engine())return;
     std::array<double,PF_EVENT_FIELDS> data{};
     while(pf_drain_events(instrument.engine(),data.data(),1)) {
+      if(trace && trace->enabled() && data[PF_EVENT_TYPE]==PF_BEAT)trace->beat(run,data.data());
       Event event{run,data}; if(!shared.events.push(event))shared.dropped.fetch_add(1,std::memory_order_relaxed);
     }
   };
@@ -286,6 +322,13 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
       capture_peak=std::min(1.0,peak);
     }
     const auto previous=instrument.lifecycle();
+    if(trace && trace->enabled()) {
+      std::array<double,PF_FIELDS> state{};
+      pf_snapshot(instrument.engine(),state.data());
+      playback.run=run;
+      playback.frame=uint64_t(state[PF_FRAME]);
+      playback.performance=previous==Lifecycle::Running;
+    }
     const auto result=instrument.render(input.data(),frames);
     if(result==0)demo.submit(instrument.mix()->song_mix(),instrument.mix()->song_frames());
     if(previous==Lifecycle::Running && instrument.lifecycle()!=Lifecycle::Running)demo.finish();
@@ -418,7 +461,7 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
         case 11: {
           if(!stepped || !instrument.audio_needed())break;
           uint32_t remaining=uint32_t(a[0]); rc=0;
-          while(remaining && instrument.audio_needed()) { auto frames=std::min(remaining,block); if(render(frames)<0 || instrument.write(discard,nullptr)<0) { rc=-1; break; } remaining-=frames; drain(); }
+          while(remaining && instrument.audio_needed()) { auto frames=std::min(remaining,block); if(render(frames)<0 || instrument.write(Playback::write,&playback)<0) { rc=-1; break; } remaining-=frames; drain(); }
           break;
         }
         case 10: {
@@ -482,11 +525,7 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
       const auto previous_lifecycle=instrument.lifecycle();
 #ifdef NATIVE_ALSA_HOST
       if(instrument.pending()) {
-        struct Playback { native_alsa::AlsaPcm& device; int64_t result = 0; } playback{*device};
-        if(instrument.write([](void* context,const float* samples,uint32_t count)->int64_t {
-          auto& output=*static_cast<Playback*>(context);
-          return output.result=output.device.write(samples,count);
-        },&playback)<0 && !device_fault("playback write",playback.result)) {
+        if(instrument.write(Playback::write,&playback)<0 && !device_fault("playback write",playback.result)) {
           std::cerr<<"Native audio interleaved output failed\n";
           shared.device_failed=true;
         }
@@ -500,8 +539,8 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
       if(!shared.device_failed.load())device_fault("finish or resume playback",alsa_run.complete(instrument,*device));
       if(shared.device_failed.load()) instrument.stop();
 #else
-      if(instrument.pending()) instrument.write(discard,nullptr);
-      else if(render(block)==0) instrument.write(discard,nullptr);
+      if(instrument.pending()) instrument.write(Playback::write,&playback);
+      else if(render(block)==0) instrument.write(Playback::write,&playback);
 #endif
       drain();
       if(previous_lifecycle!=instrument.lifecycle()) { ++revision; Observation state; publish(state); shared.observations.push(state); }
@@ -773,13 +812,24 @@ int main(int argc,char** argv) {
   if(bound<0 || listen(server,1)<0) { close(server); return 1; }
   signal(SIGPIPE,SIG_IGN); signal(SIGINT,signal_stop); signal(SIGTERM,signal_stop);
   DemoRecording demo(parent+"/demo.part",demo_output,uint32_t(rate),demo_archive,demo_archive_reserve);
+  std::array<uint8_t,16> epoch{}; random_bytes(epoch.data(),epoch.size());
+  std::unique_ptr<PlaybackTrace> trace;
+  if (const char* trace_dir=std::getenv("SHOW_TOOLS_PLAYBACK_TRACE_DIR"); trace_dir && *trace_dir) {
+#ifdef NATIVE_ALSA_HOST
+    const char* sink=format.c_str();
+#else
+    const char* sink="fake";
+#endif
+    trace=PlaybackTrace::open(trace_dir,sink,rate,epoch);
+    if(!trace)std::cerr<<"Playback trace unavailable. Use a private, caller-owned directory with a free playback slot.\n";
+  }
   Shared shared; InstrumentConfig config{rate,int(voices),seconds,uint32_t(block),true,idle_monitor};
-  std::thread audio(owner,std::ref(shared),config,uint32_t(block),float(level),stepped,std::ref(demo)
+  std::thread audio(owner,std::ref(shared),config,uint32_t(block),float(level),stepped,std::ref(demo),trace.get()
 #ifdef NATIVE_ALSA_HOST
     ,std::move(device)
 #endif
   );
-  std::array<uint8_t,16> epoch{}; random_bytes(epoch.data(),epoch.size()); uint64_t connection=0,order=0; Presentation presentation;
+  uint64_t connection=0,order=0; Presentation presentation;
   while(!quit.load(std::memory_order_relaxed) && !shared.device_failed.load()) {
     pollfd poller{server,POLLIN,0}; if(poll(&poller,1,100)<=0)continue;
     int fd=accept(server,nullptr,nullptr); if(fd<0)continue;

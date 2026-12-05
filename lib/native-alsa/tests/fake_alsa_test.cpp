@@ -27,6 +27,7 @@ static bool mismatch_rate = false;
 static int current_format = SND_PCM_FORMAT_S32_LE;
 static int read_error = 0;
 static int write_error = 0;
+static int write_count = 1;
 int snd_pcm_open(snd_pcm_t** pcm, const char* name, int direction, int mode) { require(mode == SND_PCM_NONBLOCK); if (guarded) require(std::string(name) == "hw:1,0"); if (direction == SND_PCM_STREAM_CAPTURE && fail_capture) return -EBUSY; if (direction == SND_PCM_STREAM_PLAYBACK && fail_playback) return -ENOENT; *pcm = new snd_pcm_t{direction, SND_PCM_STATE_SETUP}; if (direction == SND_PCM_STREAM_CAPTURE) capture_pcm = *pcm; else playback_pcm = *pcm; return 0; }
 int snd_pcm_close(snd_pcm_t* pcm) { ++close_count; delete pcm; return 0; }
 int snd_pcm_hw_params_malloc(snd_pcm_hw_params_t** p) { *p = new snd_pcm_hw_params_t; return 0; }
@@ -58,7 +59,7 @@ snd_pcm_sframes_t snd_pcm_writei(snd_pcm_t*, const void* data, snd_pcm_uframes_t
   if (write_error) return write_error;
   if (current_format == SND_PCM_FORMAT_FLOAT_LE) require(static_cast<const float*>(data)[1] == 0.5f);
   else { auto* v = static_cast<const std::int32_t*>(data); for (int i = 0; i < 4; ++i) written[i] = v[i]; }
-  return 1;
+  return write_count;
 }
 int snd_pcm_recover(snd_pcm_t* pcm, int error, int silent) {
   require(error == -EPIPE && silent == 1);
@@ -149,18 +150,37 @@ int main() {
   float output[] = {-1.0f, 0.5f, 1.0f, -0.5f};
   require(pcm->write(output, 2) == 1);
   require(written[0] == INT32_MIN && written[1] == 1073741824 && written[2] == INT32_MAX && written[3] == -1073741824);
+  native_alsa::PlaybackWrite observation;
+  const float delayed_right[] = {0.5f, 1e-12f, 0.5f, -1.5f};
+  require(pcm->write(delayed_right, 2, &observation) == 1);
+  require(written[1] == 0 && written[3] == INT32_MIN);
+  require(observation.raw_result == 1 && !observation.recovery);
+  require(observation.right_offered.peak == 1 && observation.right_offered.nonzero == 1);
+  require(observation.right_accepted.peak == 0 && observation.right_accepted.nonzero == 0);
+  write_count = 0;
+  require(pcm->write(delayed_right, 2, &observation) == 0 &&
+          observation.raw_result == 0 && !observation.recovery &&
+          observation.right_accepted.nonzero == 0);
+  write_count = 1;
+  write_error = -EIO;
+  require(pcm->write(delayed_right, 2, &observation) == -EIO &&
+          observation.raw_result == -EIO && !observation.recovery &&
+          observation.right_offered.nonzero == 1 && observation.right_accepted.nonzero == 0);
   require(pcm->read(input, 257) == -EINVAL);
   require(pcm->write(output, 257) == -EINVAL);
   read_error = -EPIPE; write_error = -EPIPE;
   require(pcm->read(input, 2) == 0 && input[0] == 0.5f);
-  require(pcm->write(output, 2) == 0);
+  require(pcm->write(output, 2, &observation) == 0 && observation.raw_result == -EPIPE &&
+          observation.recovery == 0 && observation.right_accepted.nonzero == 0);
   require(capture_recoveries == 1 && playback_recoveries == 1);
-  require(pcm->read(input, 2) == -EPIPE && pcm->write(output, 2) == -EPIPE);
+  require(pcm->read(input, 2) == -EPIPE && pcm->write(output, 2, &observation) == -EPIPE &&
+          observation.raw_result == -EPIPE && !observation.recovery);
   require(capture_recoveries == 1 && playback_recoveries == 1);
   read_error = 0; write_error = 0;
   require(pcm->read(input, 2) == 1 && pcm->write(output, 2) == 1);
   read_error = -ENODEV; write_error = -EPIPE; recovery_error = -ENODEV;
-  require(pcm->read(input, 2) == -ENODEV && pcm->write(output, 2) == -ENODEV);
+  require(pcm->read(input, 2) == -ENODEV && pcm->write(output, 2, &observation) == -ENODEV &&
+          observation.raw_result == -EPIPE && observation.recovery == -ENODEV);
   require(capture_recoveries == 1 && playback_recoveries == 2);
   recovery_error = 0;
   require(pcm->drop() == 0 && pcm->prepare() == 0);
@@ -186,7 +206,9 @@ int main() {
   config.format = native_alsa::SampleFormat::FloatLE;
   pcm = native_alsa::AlsaPcm::open(config, error);
   require(pcm && pcm->read(input, 2) == 1 && input[0] == 0.25f);
-  require(pcm->write(output, 2) == 1);
+  require(pcm->write(output, 2, &observation) == 1 && observation.raw_result == 1 &&
+          observation.right_offered.nonzero == 2 && observation.right_accepted.nonzero == 1 &&
+          observation.right_accepted.peak == 0.5 && !observation.recovery);
   pcm.reset();
   guarded = true;
   config.capture_device = config.playback_device = "hw:CARD=USB,DEV=0";

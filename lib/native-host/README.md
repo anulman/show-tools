@@ -30,3 +30,13 @@ The managed profile requires this identity and derives its logical `hw:CARD=...,
 Both capture and playback are acquired nonblocking, so an existing PCM owner fails admission. Before readiness, native checks the actual retained handles' card, device and stream, then repeats USB-instance and Direct Monitor checks and verifies live handles again. Every failure closes acquired resources. Standalone callers without `--owner-pid` may omit the USB requirement for synthetic/offline testing; controller-managed ALSA cannot omit it. Duplicate or partial option groups are rejected.
 
 These checks run on every fresh enable. They do not provide an atomic USB-serial transaction or prevent another actor changing the mixer after admission. A disconnected device faults; the host never reopens a replacement automatically. Real target hotplug, negotiated parameters and device release require installation acceptance.
+
+## Trace right-channel playback
+
+Set `SHOW_TOOLS_PLAYBACK_TRACE_DIR` in the environment that starts the native host. For managed audio, set it in the Desk service environment so subsequent Audio Off and On cycles inherit it. Use an absolute path to an existing private local directory owned by the service user. Leave the variable unset for regular use.
+
+Each audio enable creates one new `playback-1.jsonl` through `playback-4.jsonl`. Each file is private and limited to 32 MiB. Retrieve the latest file by modification time. Move or remove a file after collecting it to free its slot. A directory with all four slots occupied leaves audio available and reports that tracing is unavailable in the native host's stderr.
+
+The header identifies the host epoch, sample rate, and PCM format. Match a beat to writes from the same run whose engine frame ranges cover the beat and its click tail. Write rows cover every performance transfer and any unusual or nonzero right-channel transfer outside performance. The `right_offered` and `right_accepted` fields give the normalized peak and sample counts for the complete buffer passed to ALSA and the accepted prefix. A partial acceptance can leave a pulse in the suffix for a later write. A raw `-32` (`EPIPE`) with `recovery: 0` and `result: 0` means the underrun was recovered and that write accepted zero frames. ALSA acceptance cannot establish whether the interface or speaker played the click.
+
+Sequence gaps reveal dropped trace rows. The end row reports queue drops on orderly close and identifies a file that reached its size limit. A missing end row indicates that the trace did not finish. The trace stores counts and levels without audio samples.
