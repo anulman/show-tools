@@ -16,8 +16,10 @@ test('loadable scripts keep song tempo, sheet columns, and trigger patterns sepa
   assert.equal(allIWant.chart.bars[6].label, '1', 'numbered bar 1 follows six full pickup measures');
   assert.equal(allIWant.chart.bars[226].label, '221');
   assert.equal(allIWant.compiled.executable, true);
-  assert.equal(allIWant.compiled.preflight.referenceMidi, 64);
-  assert.deepEqual(allIWant.compiled.preflight.cues.map(cue => cue.buttonId), ['R1', 'R2']);
+  assert.equal(allIWant.compiled.preflight, undefined);
+  const pickups = allIWant.compiled.cues.filter(cue => cue.kind === 'play' && ['lead', 'ahoh', 'lala'].includes(cue.sourceName));
+  assert.equal(pickups.length, 49);
+  assert(pickups.every(cue => cue.playbackMode === 'quantized-one-shot'));
   assert.deepEqual(allIWant.compiled.voices.map(voice => voice.buttonId).sort(), ['L1', 'L2', 'R1', 'R2']);
   assert.equal(loaded[0].chart.sections[0].label, 'Instrumental A1');
   assert.equal(loaded[1].chart.sections[0].label, 'Intro');
