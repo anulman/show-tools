@@ -50,7 +50,7 @@ type Pending = {
   type: Request['requestType'];
   complete(error: ObsCrtError | null, data?: unknown): void;
 };
-export type ObsCrtRequest = (request: Request) => Promise<unknown>;
+export type ObsCrtRequest = (request: Request, options?: { requireUnchangedProgram: boolean }) => Promise<unknown>;
 
 export class ObsCrtError extends Error {
   constructor(message: string, readonly mayReconnect = true) { super(message); }
@@ -65,6 +65,7 @@ export class ObsCrtConnection {
   private handshake: { expect: 0 | 2; complete(error?: ObsCrtError): void } | undefined;
   private collectionChanging = false;
   private configuration = 0;
+  private programRevision = 0;
   private nextId = 0;
   private pending: Pending | undefined;
 
@@ -149,8 +150,12 @@ export class ObsCrtConnection {
       if (performance.now() >= deadline) throw new ObsCrtError('OBS camera operation timed out');
     };
     check();
-    const result = await operation(async request => {
+    let readProgramRevision: number | undefined;
+    const result = await operation(async (request, options) => {
       check();
+      if (request.requestType === 'GetSceneList') readProgramRevision = this.programRevision;
+      if (options?.requireUnchangedProgram && readProgramRevision !== this.programRevision)
+        throw new ObsCrtError('OBS Program changed before the camera take');
       const data = await this.request(request, Math.min(IO_TIMEOUT_MS, deadline - performance.now()));
       check();
       return data;
@@ -165,6 +170,8 @@ export class ObsCrtConnection {
     } else if (type === 'CurrentSceneCollectionChanging' || type === 'CurrentSceneCollectionChanged') {
       this.collectionChanging = type === 'CurrentSceneCollectionChanging';
       this.configuration++;
+    } else if (type === 'CurrentProgramSceneChanged') {
+      this.programRevision++;
     } else if (CONFIGURATION_EVENTS.has(type)) {
       this.configuration++;
     }

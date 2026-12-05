@@ -21,7 +21,7 @@ export function mountCrtCameras(elements: {
   panel: HTMLElement;
   pads: HTMLElement;
   status: HTMLElement;
-}, lifetime: AbortSignal) {
+}, lifetime: AbortSignal, { requireLiveCamera = false } = {}) {
   const { panel, pads, status } = elements;
   const framingControls = document.createElement('div');
   framingControls.className = 'crt-camera-framing';
@@ -35,6 +35,10 @@ export function mountCrtCameras(elements: {
   let failedCut: CrtCamera | undefined;
   let previewLifetime = new AbortController();
   let buttons: CameraPad[] = [];
+
+  function cameraTakesLocked() {
+    return requireLiveCamera && view.kind === 'ready' && view.selectedId === null;
+  }
 
   function render() {
     panel.hidden = lifetime.aborted || view.kind === 'disabled';
@@ -103,14 +107,15 @@ export function mountCrtCameras(elements: {
       framingControls.replaceChildren(...buttons.flatMap(({ framing }) => framing ? [framing.controls] : []));
     }
     const selectedId = connection && view.kind === 'ready' ? view.selectedId : null;
-    const canCut = connection && view.kind === 'ready';
+    const ready = connection && view.kind === 'ready';
+    const canCut = ready && !cameraTakesLocked();
     for (const [index, { take, live, framing }] of buttons.entries()) {
       const camera = cameras[index];
       const selected = selectedId === camera.id;
       take.setAttribute('aria-pressed', String(selected));
       take.setAttribute('aria-disabled', String(!canCut));
       live.hidden = !selected;
-      if (framing && camera.ptz) framing.update(camera.ptz.presets, Boolean(canCut));
+      if (framing && camera.ptz) framing.update(camera.ptz.presets, Boolean(ready));
     }
 
     const selectedCamera = cameras.find(camera => camera.id === selectedId);
@@ -119,6 +124,7 @@ export function mountCrtCameras(elements: {
       : view.kind === 'offline' ? 'Configured OBS cameras unavailable.'
       : view.kind === 'unavailable' ? 'Cameras unavailable.'
       : selectedCamera ? `${selectedCamera.label} is live.`
+      : cameraTakesLocked() ? 'Camera takes locked until OBS returns to live cameras.'
       : 'No confirmed CRT camera.';
     const message = pendingCut ? `Cutting to ${pendingCut.label}…`
       : failedCut ? `Cut to ${failedCut.label} unconfirmed. ${cameraStatus}`
@@ -157,7 +163,7 @@ export function mountCrtCameras(elements: {
 
   async function cut(camera: CrtCamera) {
     const current = connection;
-    if (!current || view.kind !== 'ready') return;
+    if (!current || view.kind !== 'ready' || cameraTakesLocked()) return;
     if (pendingCut) { queuedCut = camera; return; }
     if (view.selectedId === camera.id) return;
     const cameras = view.cameras;
@@ -211,7 +217,7 @@ export function mountCrtCameras(elements: {
   }
 
   window.addEventListener('keydown', event => {
-    if (!connection || view.kind !== 'ready' || event.defaultPrevented
+    if (!connection || view.kind !== 'ready' || cameraTakesLocked() || event.defaultPrevented
       || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const camera = view.cameras[CAMERA_SHORTCUTS.indexOf(event.key)];
     if (!camera || document.querySelector('dialog[open]')) return;

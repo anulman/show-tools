@@ -480,7 +480,8 @@ export function createGateway(config: GatewayConfig, controller: DeskController,
           switch (result.kind) {
             case 'applied': return json(response, 200, result.snapshot);
             case 'invalid': return json(response, 400, { error: result.error });
-            case 'busy': return json(response, 409, { error: result.error });
+            case 'busy':
+            case 'locked': return json(response, 409, { error: result.error });
             case 'unavailable': return json(response, 503, { error: result.error, snapshot: result.snapshot });
           }
         }

@@ -85,6 +85,7 @@ async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true
     recording: false,
     collection: 'Performance', connections: 0, requests: new Array<string>(), writes: new Array<[number, boolean]>(), items,
     scenes, program: scenes[0], preview: scenes[1], programWrites: new Array<string>(),
+    beforeCollectionRead() {},
     onToggle: ({ item, enabled, respond }: Toggle) => { item.sceneItemEnabled = enabled; respond(); },
     onSetProgram: ({ scene, respond }: ProgramCut) => {
       obs.setExternalProgram(scene);
@@ -131,6 +132,7 @@ async function fakeObs(t: TestContext, { requirePassword = true, sayHello = true
           else { obs.recording = true; respond(); }
           break;
         case 'GetSceneCollectionList':
+          obs.beforeCollectionRead();
           respond({ currentSceneCollectionName: obs.collection, sceneCollections: ['Performance', 'Other'] });
           break;
         case 'GetGroupSceneItemList':
@@ -780,6 +782,47 @@ test('authorizes Studio Program reads and accepts only same-origin allowlisted c
   obs.setExternalProgram(unmanaged);
   assert.deepEqual(await api.readStudio(), studioReady(null));
   assert.deepEqual(obs.programWrites, [opening.sceneUuid]);
+});
+
+test('blocks stale camera takes after a Studio cue and unlocks when OBS returns to a camera', async t => {
+  const { obs, url } = await fakeObs(t, { mode: 'program-scenes', studio: true });
+  const controls = new CrtCameras(readProfile({ ...programSettings, studioCues, url }), password);
+  const api = await desk(t, controls);
+  const [wide, close, , opening, intermission, unmanaged] = obs.scenes;
+  assert.deepEqual(await api.read(), { kind: 'ready', cameras, selectedId: 'wide' });
+
+  const arrival = new Promise<ProgramCut>(resolve => { obs.onSetProgram = resolve; });
+  const cue = api.selectStudio('opening');
+  const cut = await Promise.race([arrival, cue.then(response => assert.fail('Cue ended early: ' + response.status))]);
+  const cameraId = decodeCrtCameraSelection({ cameraId: 'close' }).cameraId;
+  const staleTake = controls.select(cameraId);
+  obs.setExternalProgram(cut.scene);
+  cut.respond();
+  obs.onSetProgram = ({ scene, respond }) => { obs.setExternalProgram(scene); respond(); };
+  assert.equal((await cue).status, 200);
+  assert.equal((await staleTake).kind, 'locked');
+
+  for (const scene of [opening, intermission, unmanaged]) {
+    obs.setExternalProgram(scene);
+    const rejected = await api.select('close');
+    assert.equal(rejected.status, 409);
+    assert.deepEqual(await rejected.json(), { error: 'Camera takes are locked until OBS returns to live cameras.' });
+    assert.deepEqual(obs.programWrites, [opening.sceneUuid]);
+  }
+
+  obs.setExternalProgram(wide);
+  let collectionReads = 0;
+  obs.beforeCollectionRead = () => {
+    if (++collectionReads === 2) obs.setExternalProgram(intermission);
+  };
+  const interrupted = await api.select('close');
+  assert.equal(interrupted.status, 503);
+  assert.equal((await interrupted.json()).error, 'OBS Program changed before the camera take');
+  assert.deepEqual(obs.programWrites, [opening.sceneUuid]);
+
+  obs.setExternalProgram(wide);
+  assert.equal((await api.select('close')).status, 200);
+  assert.deepEqual(obs.programWrites, [opening.sceneUuid, close.sceneUuid]);
 });
 
 test('leaves camera controls available when Studio cues are offline and confirms every cue cut', async t => {
