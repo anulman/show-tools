@@ -854,13 +854,12 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       seen.add(motionSource);
       const recorded = tambourine && recordedTambourine;
       const saved = recorded || instrument ? readTambourineSettings() : undefined;
-      const sleighBells = source.voiceId === 'sleigh-bells';
       const readTuning = () => saved?.tuning ?? TAMBOURINE_DEFAULTS;
-      const readDirection = (): TambourineDirection | undefined => sleighBells ? undefined
-        : saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined;
+      const readDirection = (): TambourineDirection | undefined =>
+        saved?.mode === 'gravity' ? 'gravity' : saved?.mode === 'wrist' ? saved.axis : undefined;
       const trace = recorded ? createTambourineTrace() : undefined;
       let openAudition: (() => Promise<boolean>) | undefined;
-      const accent = (recorded || instrument) && !sleighBells ? createWristAccent(tambourine ? async () => {
+      const accent = recorded || instrument ? createWristAccent(tambourine ? async () => {
         try { return await (openAudition?.() ?? false); }
         catch (error) { showError(error); return false; }
       } : undefined) : undefined;
@@ -942,10 +941,10 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             const motion = enablePhoneMotion({
               sensor: recorded || instrument ? 'tambourine' : auditioning ? 'gyroscope' : 'shake',
               tambourineTuning: () => calibrated?.tuning ?? readTuning(),
-              sleighBells: () => sleighBells,
-              tambourineDirection: () => sleighBells ? undefined : calibrated ? calibrated.direction : readDirection(),
+              tambourineDirection: () => calibrated ? calibrated.direction : readDirection(),
               tambourineCalibration: calibration?.read,
               wristAccentThreshold: accent && (() => calibrated?.wristAccent ?? accent.accentThreshold()),
+              wristCalibrated: () => calibrated?.wristAccent !== undefined,
               tambourineTrace: diagnostics || calibration ? entry => {
                 diagnostics?.record(entry);
                 if (diagnostics) accent?.observeAccent(entry);
@@ -961,7 +960,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
                 const slot = selected ? selected.slots[stroke] : recorded ? stroke : source.slot;
                 if (slot === undefined) return;
                 if (!auditioning) {
-                  if (!sleighBells && calibrated?.wristAccent !== undefined) {
+                  if (calibrated?.wristAccent !== undefined) {
                     if (stroke < 2) heardChartDownstroke = true;
                     else if (!heardChartDownstroke) return;
                   }
@@ -996,10 +995,11 @@ export async function mountDesk(options: DeskMountOptions = {}) {
             // Safari requires permission and audio unlock to begin in the click handler.
             const unlocked = auditioning ? ensureAudio(undefined, !remote) : undefined;
             void unlocked?.catch(() => {});
-            await motion;
+            const listening = await motion;
             if (calibration) {
               calibrated = await calibration.wait();
               if (!calibrated) return false;
+              listening.reset();
               status?.remove();
             }
             if (unlocked) {

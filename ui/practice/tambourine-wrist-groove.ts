@@ -22,18 +22,21 @@ export function tambourineWristGrooveDetector(
   let lastHit = -Infinity;
   let lastDownwardImpulse = -Infinity;
 
-  return (reading: MotionReading) => {
+  function discardPartialStroke() {
+    previous = undefined;
+    axis = undefined;
+    stroke = { kind: 'ready' };
+    quietSince = undefined;
+    lastDownwardImpulse = -Infinity;
+  }
+
+  function detect(reading: MotionReading) {
     const { time } = reading;
     if (!Number.isFinite(time) || (previous && time <= previous.time)) return;
     const angular = angularVelocity(reading);
     const projection = gravityProjection(reading);
     if (!angular || !projection || (previous && time - previous.time > 80)) {
-      previous = undefined;
-      axis = undefined;
-      stroke = { kind: 'ready' };
-      quietSince = undefined;
-      armed = false;
-      lastDownwardImpulse = -Infinity;
+      discardPartialStroke();
       if (!angular || !projection) {
         trace?.({ reading, decision: angular ? 'missing-gravity' : 'missing-rotation', slots: [] });
         return;
@@ -105,5 +108,13 @@ export function tambourineWristGrooveDetector(
     }
     if (speed <= 0) stroke = { kind: 'ready' };
     report('waiting-for-turn');
-  };
+  }
+
+  return Object.assign(detect, {
+    reset(calibrated = false) {
+      discardPartialStroke();
+      armed ||= calibrated;
+      lastHit = -Infinity;
+    },
+  });
 }
