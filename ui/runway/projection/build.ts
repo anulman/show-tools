@@ -107,9 +107,20 @@ async function canonicalChart(id: string, xml: string) {
     }
     return bar.column;
   });
+  const laneByRow = new Map(view.lanes.filter(lane => lane.kind === 'voice').map(lane => [lane.row + 1, lane.id]));
+  const laneFor = (part: { source: { a1: string } } | undefined) => laneByRow.get(sourceRow(part?.source.a1) ?? 0) ?? null;
+  const sources = [...song.parts, ...song.sourceProfiles ?? []];
+  const profiles = sources.flatMap(part => {
+    const lane = laneFor(part);
+    return lane ? [{ profile: part.profile, lane }] : [];
+  });
+  const takes = song.takes.map(take => ({
+    lane: laneFor(sources.find(part => part.id === (take.sourceVoiceId ?? take.voiceId))),
+    button: song.voices.find(voice => voice.id === take.voiceId)?.buttonId ?? null,
+  }));
   const live = {
     songId: song.id, spreadsheetId: source.spreadsheetId, leadInColumn: chart.leadInColumn, columns,
-    chartVersion: createHash('sha256').update(xml).digest('hex'),
+    chartVersion: createHash('sha256').update(xml).digest('hex'), profiles, takes,
   };
   return { tab, view: { ...view, live }, binding: bindingsFor(source, mapping, song) };
 }

@@ -51,10 +51,17 @@ function projectCell(text: string, lane: Lane, beats: number): Omit<Cell, 'addre
   }
 
   if (/^[-'!\s]+$/.test(value) || /^\/\d+\/[-'!\s]+$/.test(value)) return result('activity');
-  if (/\b(vox|vocals?)\b/i.test(lane.label) && /^(?:[1-9]\s*)?[a-z][a-z\s'’"“”.,!?…:;()/-]+$/i.test(value) && !/^follow/i.test(value)) {
-    const pickup = /^([1-9])\s*(?=[a-z])/i.exec(value);
-    if (pickup && Number(pickup[1]) <= beats) add(Number(pickup[1]) - 1, 'Lyric pickup', 'hit');
-    return result('lyric');
+  if (/\b(vox|vocals?)\b/i.test(lane.label)) {
+    const pickup = /^((?:\([1-9]\)[e&a]|[1-9][e&a]?))\s+/i.exec(value);
+    const words = pickup ? value.slice(pickup[0].length) : value;
+    if (/^[a-z][a-z0-9\s'’"“”.,!?…:;()/-]+$/i.test(words) && !/^follow/i.test(words)) {
+      if (pickup) {
+        const written = pickup[1].toLowerCase();
+        const offset = readArrangementRhythm(written.replace(/^([1-9])([e&a])$/, '($1)$2'), beats);
+        if (offset.kind === 'hits') add(offset.offsets[0], 'Lyric pickup', 'hit');
+      }
+      return result('lyric');
+    }
   }
   const exact = readArrangementRhythm(value, beats);
   if (exact.kind === 'hits') {

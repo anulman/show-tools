@@ -25,6 +25,26 @@ const beat = (current = state(), options = {}, attempt = 'audio-1') =>
 const snapshot = (current = state(), options = {}) => ({ type: 'native', serverEpoch: 'gateway', revision: '5', attempt: 'audio-1',
   performance: { hostEpoch: 'instrument-root', state: current }, ...options });
 
+test('activity follows native snapshots within a beat and clears on disconnect', () => {
+  const updates: RunwayUpdate[] = [];
+  const receiver = deskObserver(value => updates.push(value));
+  const current = state({ phase: 'playing', seq: 4, bar: 1, beat: 2 });
+  receiver.receive({ type: 'desk', view: ready(current) });
+  const voiceEffects = [{ profile: 4, activity: 'live' }, { profile: 2, activity: 'capture' }];
+  receiver.receive(snapshot({ ...current, voiceEffects, recording: { id: 'R1', status: 'recording' } }));
+  receiver.receive(snapshot({ ...current, voiceEffects: voiceEffects.slice(0, 1), recording: null,
+    compiledTakes: [{ index: 2, playback: 'playing' }] }, { revision: '6' }));
+  receiver.receive(snapshot({ ...current, voiceEffects, recording: { id: 'R1', status: 'recording' } }));
+  receiver.receive(beat({ ...current, seq: 5, beat: 3 }));
+  receiver.reset();
+  assert.deepEqual(updates.filter(update => 'activity' in update), [
+    { sheetId: 103, activity: { profiles: voiceEffects, takes: [], recording: 'R1' } },
+    { sheetId: 103, activity: { profiles: voiceEffects.slice(0, 1), takes: [2], recording: null } },
+    { sheetId: 103, activity: null },
+  ]);
+  assert.equal(updates.filter(update => 'playing' in update && update.playing).length, 2);
+});
+
 test('Desk selection changes the mounted worksheet in standby and fences retired native events', () => {
   const updates: RunwayUpdate[] = [];
   const receiver = deskObserver(value => updates.push(value));

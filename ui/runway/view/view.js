@@ -162,6 +162,7 @@
     ruler.append(rulerRail,rulerViewport);
     const lanesPanel = node('div','rs-lanes');
     const tracks = [];
+    const voiceRows = new Map();
     let voiceIndex = 0;
     function row(label, style, paint, color, laneId, controlId) {
       const line = node('div',style);
@@ -175,6 +176,7 @@
       line.append(label,viewport);
       lanesPanel.append(line);
       tracks.push({track,paint});
+      return line;
     }
     const pitchOrigins = new Map();
     for (const group of groups.filter(g=>g.lanes.length)) {
@@ -186,8 +188,13 @@
             if(origin!==undefined)pitchOrigins.set(lane.id,origin);
           }
           const name = node('div','rs-lane-id rs-name');
-          name.append(icon(iconFor(lane.label)),node('strong','',lane.label));
-          row(name,'rs-voice', (bar,tile)=>paintVoice(lane,bar,tile), voiceColors[voiceIndex++%voiceColors.length],lane.id);
+          const text = node('div','rs-name-text');
+          const status = node('span','rs-activity');
+          status.hidden = true;
+          text.append(node('strong','',lane.label), status);
+          name.append(icon(iconFor(lane.label)), text);
+          const line = row(name,'rs-voice', (bar,tile)=>paintVoice(lane,bar,tile), voiceColors[voiceIndex++%voiceColors.length],lane.id);
+          if (group.label === 'AF') voiceRows.set(lane.id, {line, status});
         }
         lane.controlIds.forEach(id=>{
           const label=node('div','rs-lane-id rs-control-id');
@@ -208,23 +215,21 @@
       const cell = bar.cells[lane.i];
       if (!cell?.text?.trim()) return;
       const value=cell.text.trim();
-      if (cell.kind === 'lyric') {
-        const lyric=node('div','rs-lyric',cell.text);
-        const at=cell.marks.find(m=>m.kind==='hit' && Number.isFinite(m.at))?.at;
-        if(at!=null && bar.counts)lyric.style.left=(at/bar.counts)*100+'%';
-        tile.append(lyric);
-        return;
-      }
       const marks = cell.marks.filter(m=>Number.isFinite(m.at)&&m.at>=0&&m.at<bar.width&&!m.barOffset);
-      if (marks.length) {
-        for(const mark of marks){
-          const hit = node('span','rs-voice-hit'+emphasis(value));
-          hit.style.left=(mark.at/bar.width)*100+'%';
-          hit.dataset.count=countText(mark.at);
-          tile.append(hit);
-        }
-        return;
+      if (cell.kind === 'lyric') {
+        const lyric=node('div','rs-lyric'+(marks.length ? ' rs-timed-lyric' : ''),cell.text);
+        if (marks.length) lyric.style.left=(marks[0].at/bar.width)*100+'%';
+        tile.append(lyric);
       }
+      for (const mark of marks) {
+        const hit = node('span','rs-voice-hit'+(cell.kind === 'lyric' ? ' rs-lyric-hit' : emphasis(value)));
+        hit.style.left=(mark.at/bar.width)*100+'%';
+        hit.dataset.count=countText(mark.at);
+        hit.dataset.sourceCell=cell.address;
+        hit.title=mark.label+' · '+countText(mark.at);
+        tile.append(hit);
+      }
+      if (cell.kind === 'lyric' || marks.length) return;
       const pitch=writtenPitch(value);
       const band=node('span','rs-voice-band'+emphasis(value),pitch!==null ? value.replace(/'$/,'') : '');
       if(pitch!==null && pitchOrigins.has(lane.id)){
@@ -427,6 +432,16 @@
     area();
     render();
     return {
+      setActivity(lanes) {
+        for (const [id, {line, status}] of voiceRows) {
+          const activity = lanes.get(id);
+          if (line.dataset.activity === activity) continue;
+          if (activity) line.dataset.activity = activity;
+          else delete line.dataset.activity;
+          status.textContent = ({capture:'Recording',live:'Live',sample:'Sample'})[activity] ?? '';
+          status.hidden = !activity;
+        }
+      },
       setPosition(index,count=0) {
         if(!Number.isInteger(index)||index<0||index>=bars.length)return;
         live={index,count:Number.isFinite(count)?Math.max(0,Math.min(bars[index].width,count)):0};

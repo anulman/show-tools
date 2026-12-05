@@ -5,6 +5,7 @@ import test from 'node:test';
 import { columnName } from '../../../lib/performance/columns.js';
 import { SET_SONGS } from '../../../songs/routes.js';
 import { buildRunwayScore } from './build.js';
+import { scoreSource } from './score-source.js';
 
 test('hosted score preserves the browsing set and maps all registered Desk charts', async () => {
   const alteredId = 'drunk-girls';
@@ -22,6 +23,11 @@ test('hosted score preserves the browsing set and maps all registered Desk chart
     const columns = new Set(song.bars.map(bar => bar.column));
     assert.ok(song.live.columns.every(column => columns.has(columnName(column))), song.title);
   }
+  const dyc = score.songs.find(song => song.id === 101);
+  const drums = dyc?.lanes.find(lane => lane.label === 'Drums & Claps');
+  assert.ok(drums);
+  assert.deepEqual(dyc?.live?.takes[2], { lane: drums.id, button: 'R1' });
+  assert.equal(dyc?.lanes.find(lane => lane.id === dyc.live?.profiles.find(voice => voice.profile === 4)?.lane)?.label, 'Vocals');
   const someoneGreat = score.songs.find(song => song.id === 108);
   assert.equal(someoneGreat?.title, 'Someone Great');
   assert.equal(someoneGreat?.bars.length, 178);
@@ -35,4 +41,15 @@ test('hosted score preserves the browsing set and maps all registered Desk chart
   assert.ok(pad);
   assert.deepEqual(pad.controlIds, ['L2', 'L1', 'R1', 'R2']);
   assert.equal(iCanChange?.bars.find(bar => bar.column === 'Q')?.controls[pad.id][0].marks.length, 8);
+});
+
+test('vocal timing retains lyrics and places dots only for authored beat prefixes', () => {
+  const song = scoreSource({ id: 101, title: 'Fixture', rows: [
+    ['Title', 'Fixture'], ['Meter', '4/4'], ['Start time'], ['Bar', '1', '2', '3', '4', '5'],
+    ['Section', 'Verse'], ['Local BPM', '100'],
+    ['AF - Vocals', '4 Walking up to me', '(4)& walking up', '4a hey!', 'Walking up to me', 'so I got 15 cases'],
+    ['Phone'],
+  ] });
+  assert.deepEqual(song.bars.map(bar => [bar.cells[0]?.kind, bar.cells[0]?.marks.map(mark => mark.at)]),
+    [['lyric', [3]], ['lyric', [3.5]], ['lyric', [3.75]], ['lyric', []], ['lyric', []]]);
 });
