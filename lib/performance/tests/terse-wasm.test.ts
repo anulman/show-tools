@@ -522,6 +522,44 @@ test('stopped Tuning records the selected scale into note slots, locks on meanin
   } finally { native.dispose(); }
 });
 
+test('a standalone Drunk Girls B3 reference plays before the count-in and stays out of venue PCM', async () => {
+  const { source, mapping } = await readMusicXmlSong(await readFile(new URL('../../../songs/drunk-girls.musicxml', import.meta.url), 'utf8'));
+  assert(source && mapping);
+  const { importSheetMusicXml } = await import('../sheet-musicxml.js');
+  const values = source.values.map(row => [...row]);
+  values[24][1] = 'ref(B3)';
+  const { xml } = await importSheetMusicXml({ source: { ...source, values }, mapping });
+  const { song } = await readMusicXmlSong(xml);
+  assert.equal(song.preflight?.referenceMidi, 59);
+  assert.equal(song.preflight?.referenceSource?.a1, 'B25');
+  assert.deepEqual(song.preflight?.cues, []);
+  const native = engine(Array.from(encodeCompiledProgram(song)));
+  const request = { bpm: song.chart.bpm, countInBars: 1, startBar: 1, endBar: 7 };
+  const producer = { producer: 0, session: 1, bindingGeneration: native.inputRouting().bindingGeneration };
+  let sequence = 0;
+  const pressMushroom = () => {
+    for (const value of [1, 0]) native.inputEvent({ ...producer, sequence: ++sequence, input: 5, value });
+  };
+  try {
+    native.inputAttach({ ...producer, kind: 'physical', releasedMask: 63, heldMask: 0 });
+    native.call('pf_set_tuner_output', native.handle, 0);
+    native.start({ ...request, runId: 'standalone-reference' });
+    assert.equal(native.state().preflightStage, 1);
+    pressMushroom();
+    assert.equal(native.state().preflightStage, 2);
+    assert.equal(native.tunerState().targets[0].midi, 59);
+    for (let block = 0; block < 20; block++) assert(render(native, 1024, 0).every(sample => sample === 0));
+    assert.equal(native.state().preflightStage, PF.PREFLIGHT_AWAITING_START);
+    assert.equal(native.state().phase, 'idle');
+    pressMushroom();
+    assert.equal(native.state().phase, 'count-in');
+    native.stop();
+    native.start({ ...request, runId: 'resume-after-reference', startBar: 3 });
+    assert.equal(native.state().phase, 'count-in');
+    assert.equal(native.state().preflightStage, 0);
+  } finally { native.dispose(); }
+});
+
 test('I Can Change locks sung notes during each reference and keeps the reference out of venue PCM', async () => {
   const { song } = await readMusicXmlSong(await readFile(new URL('../../../songs/i-can-change.musicxml', import.meta.url), 'utf8'));
   const native = engine(Array.from(encodeCompiledProgram(song)));

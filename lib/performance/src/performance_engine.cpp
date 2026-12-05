@@ -904,7 +904,7 @@ static int start_preflight_step(pf_engine* engine) {
     const RunRequest run = engine->preflight.run;
     return start_run(engine, run, -1, false);
   }
-  if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
+  if (!engine->microphone && !engine->compiled->reference_only()) return fail(engine, PF_MICROPHONE_REQUIRED);
   if (engine->preflight.stage == waiting_reference) {
     engine->tuning->close();
     if (!engine->tuning->configure(engine->compiled->preflight_reference_midi(), tuner::Scale::Chromatic)
@@ -963,8 +963,9 @@ int pf_start(pf_engine* engine, double bpm, int count, int start, int end, int l
     }
   }
   const int step = engine->compiled ? engine->compiled->first_missing_preflight_step() : -1;
-  if (step < 0) return start_run(engine, run, -1, true);
-  if (!engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
+  const bool needs_reference = engine->compiled && engine->compiled->reference_only() && start == 1;
+  if (step < 0 && !needs_reference) return start_run(engine, run, -1, true);
+  if (step >= 0 && !engine->microphone) return fail(engine, PF_MICROPHONE_REQUIRED);
   silence(engine);
   engine->phase = PF_IDLE; engine->event_head = engine->event_count = 0; engine->sequence = 0;
   engine->preflight = {run, engine->compiled->preflight_reference_midi() >= 0 ? waiting_reference : waiting_first_take + 2 * step};
@@ -1594,7 +1595,8 @@ static int process_stems(pf_engine* engine, const float* input, float* left, flo
       engine->tuner_output && right ? right + offset : nullptr, length, engine->microphone);
     if (engine->preflight.stage == playing_reference && engine->tuning->snapshot().previewKind == tuner::PreviewKind::Silent) {
       engine->tuning->close();
-      engine->preflight.stage = waiting_first_take + 2 * engine->compiled->first_missing_preflight_step();
+      const int next_step = engine->compiled->first_missing_preflight_step();
+      engine->preflight.stage = next_step < 0 ? PF_PREFLIGHT_AWAITING_START : waiting_first_take + 2 * next_step;
       emit(engine, PF_STATE, engine->processed);
     }
     if (engine->compiled && !running(engine)) {

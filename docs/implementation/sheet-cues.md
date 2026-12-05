@@ -44,6 +44,10 @@ A knob action with `next-bar` execution requires a recognized turn and applies o
 
 List the cells for essential breaks in the mapping's `guaranteedStops`. Each listed cell contains one stop with a written press beat, such as `2x`. Playback stops on that beat with or without the pad press. I Can Change uses guaranteed stops on beat 2 of bars 12 and 64 and guaranteed restarts on the downbeats of bars 13 and 65 for Disco Beat and Tom Toms.
 
+## Pre-song reference note
+
+Write `ref(b3)` by itself in one cell in the Tuner or Lead-in column. The Big red button row is a good place for it. On Start from the beginning, Mushroom plays the reference through the browser. A fresh Mushroom press starts the count-in after the note finishes. Starts from later bars skip the standalone reference when there are no pre-song takes to record. Use `ref(bb3)` for B-flat. Charts with a required tuning bank already supply their own reference notes.
+
 ## Counted pre-song vocal takes
 
 Write one `pre(name)4&~2b` cue in the Lead-in cell on each vocal button row. The pickup is counted from the final count-in beat. Write `pre(name)1` to start on the first downbeat after the count-in. The default length is two complete bars, plus the pickup if written. Use `~1b` through `~4b` to specify the number of complete bars. An optional `ref(E4)` before the first `pre` plays one reference note. For example, write `ref(E4) pre(ahoh)4&~2b` on R1 and `pre(lala)4e~2b` on R2.
