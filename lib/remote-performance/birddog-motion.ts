@@ -19,15 +19,28 @@ type AxisTrim = Trim[keyof Trim];
 type Operation = { signal: AbortSignal; checkDeadline(): void };
 type PresetChange = { kind: 'recall' | 'save'; slot: number };
 type CameraChange = PresetChange | { kind: 'moveAbsolute'; position: BirdDogPosition };
+type ReadFailure = 'inquiry-timeout' | 'connection-reset' | 'connection-ended' | 'invalid-reply';
+type PositionCheck = {
+  expected?: BirdDogPosition;
+  samples?: number;
+  zoomTolerance?: number;
+  failure?: ReadFailure | 'position-mismatch' | 'position-unsettled';
+};
+type Interlock = { kind: 'command'; action: BirdDogAction['kind'] }
+  | { kind: 'readback'; action: BirdDogAction['kind']; check: PositionCheck };
 
 const OPERATION_TIMEOUT_MS = 5000;
 const POSITION_SAMPLE_INTERVAL_MS = 75;
 const STABLE_POSITION_SAMPLES = 3;
 const CONTROLS_CLOSED = 'BirdDog framing controls are closed';
-const UNCONFIRMED_CHANGE = 'BirdDog could not confirm the last change. Verify the camera locally before restarting the Desk';
+const COMMAND_UNCONFIRMED = 'BirdDog command completion is unknown. Verify the camera locally before restarting the Desk';
+const POSITION_UNCONFIRMED = 'BirdDog confirmed the command. The Desk could not verify its position. Check the preview before trying another action';
 
 export class BirdDogMotionError extends Error {}
-export class BirdDogReadTimeoutError extends Error {}
+class BirdDogMotionTimeoutError extends BirdDogMotionError {}
+export class BirdDogReadError extends Error {
+  constructor(readonly reason: ReadFailure, message: string) { super(message); }
+}
 
 function samePosition(a: BirdDogPosition, b: BirdDogPosition) {
   return a.pan === b.pan && a.tilt === b.tilt && a.zoom === b.zoom;
@@ -60,7 +73,7 @@ export class BirdDogMotion {
   private readonly framing: Profile['framing'];
   private readonly zoomTolerance: number;
   private active: AbortController | undefined;
-  private uncertain = false;
+  private interlock: Interlock | undefined;
   private closed = false;
 
   constructor({ port, presets, trim, framing, zoomTolerance = 0 }: {
@@ -76,20 +89,25 @@ export class BirdDogMotion {
   async run(action: BirdDogAction, signal: AbortSignal): Promise<void> {
     if (this.closed) throw new BirdDogMotionError(CONTROLS_CLOSED);
     if (this.active) throw new BirdDogMotionError('Another BirdDog framing check is in progress');
-    if (this.uncertain) throw new BirdDogMotionError(UNCONFIRMED_CHANGE);
+    if (this.interlock?.kind === 'command') throw new BirdDogMotionError(COMMAND_UNCONFIRMED);
     const preset = action.kind === 'recall' || action.kind === 'save' ? this.presetChange(action) : undefined;
 
+    let attempt: Interlock | undefined;
     try {
       await this.exclusive(async operation => {
         signal.throwIfAborted();
-        const before = action.kind === 'save' ? await this.stablePosition(operation) : await this.readPosition(operation);
+        const recheck = this.interlock?.kind === 'readback';
+        const before = recheck || action.kind === 'save'
+          ? await this.stablePosition(operation, recheck ? {} : undefined)
+          : await this.readPosition(operation);
+        operation.checkDeadline();
+        if (recheck) this.interlock = undefined;
         const change: CameraChange = preset ?? { kind: 'moveAbsolute', position: this.target(before, action) };
         if (change.kind === 'moveAbsolute' && samePosition(change.position, before)) return;
         signal.throwIfAborted();
         operation.checkDeadline();
 
-        // Keep the fence set if anything fails after a command may have been sent.
-        this.uncertain = true;
+        this.interlock = attempt = { kind: 'command', action: action.kind };
         const active = operation.signal;
         switch (change.kind) {
           case 'recall': await this.port.recall(change.slot, active); break;
@@ -97,16 +115,29 @@ export class BirdDogMotion {
           case 'moveAbsolute': await this.port.moveAbsolute(change.position, active, before); break;
           default: { const exhaustive: never = change; throw new Error(exhaustive); }
         }
-        const expected = change.kind === 'moveAbsolute' ? change.position
-          : change.kind === 'save' ? before : undefined;
-        await this.stablePosition(operation, expected, true, change.kind === 'moveAbsolute' ? 1 : STABLE_POSITION_SAMPLES,
-          change.kind === 'moveAbsolute' ? this.zoomTolerance : 0);
+        // A late completion cannot clear the interlock after the operation has ended.
+        active.throwIfAborted();
+        const check: PositionCheck = change.kind === 'moveAbsolute'
+          ? { expected: change.position, samples: 1, zoomTolerance: this.zoomTolerance }
+          : { expected: change.kind === 'save' ? before : undefined };
+        this.interlock = attempt = { kind: 'readback', action: action.kind, check };
+        await this.stablePosition(operation, check);
         operation.checkDeadline();
-        this.uncertain = false;
+        this.interlock = undefined;
       });
     } catch (error) {
-      if (this.uncertain) throw new BirdDogMotionError(UNCONFIRMED_CHANGE);
+      if (attempt) {
+        const cause = attempt.kind === 'readback' ? attempt.check.failure : undefined;
+        const reason = error instanceof BirdDogReadError ? error.reason
+          : error instanceof BirdDogMotionTimeoutError ? cause ?? 'deadline' : 'exchange-failed';
+        console.warn('BirdDog PTZ unconfirmed', { action: attempt.action, stage: attempt.kind, reason });
+      }
+      const blockedStage = attempt?.kind ?? this.interlock?.kind;
+      if (blockedStage === 'command') throw new BirdDogMotionError(COMMAND_UNCONFIRMED);
+      if (blockedStage === 'readback') throw new BirdDogMotionError(POSITION_UNCONFIRMED);
       if (error instanceof BirdDogMotionError) throw error;
+      if (error instanceof BirdDogReadError && error.reason === 'invalid-reply')
+        throw new BirdDogMotionError('BirdDog returned an invalid camera position');
       throw new BirdDogMotionError('Cannot confirm BirdDog camera position');
     }
   }
@@ -146,14 +177,13 @@ export class BirdDogMotion {
     const { pan, tilt, zoom } = await this.port.readPosition(operation.signal);
     operation.checkDeadline();
     if (![pan, tilt, zoom].every(Number.isSafeInteger)) {
-      throw new BirdDogMotionError('BirdDog returned an invalid camera position');
+      throw new BirdDogReadError('invalid-reply', 'BirdDog returned an invalid camera position');
     }
     return { pan, tilt, zoom };
   }
 
-  private async stablePosition(
-    operation: Operation, expected?: BirdDogPosition, afterWrite = false, samples = STABLE_POSITION_SAMPLES, zoomTolerance = 0,
-  ) {
+  private async stablePosition(operation: Operation, check?: PositionCheck) {
+    const { expected, samples = STABLE_POSITION_SAMPLES, zoomTolerance = 0 } = check ?? {};
     let previous: BirdDogPosition | undefined;
     let matches = 0;
     for (;;) {
@@ -162,7 +192,9 @@ export class BirdDogMotion {
       try {
         position = await this.readPosition(operation);
       } catch (error) {
-        if (!afterWrite || !(error instanceof BirdDogReadTimeoutError)) throw error;
+        if (!check || !(error instanceof BirdDogReadError)) throw error;
+        check.failure = error.reason;
+        if (error.reason === 'invalid-reply') throw error;
         operation.checkDeadline();
         previous = undefined;
         matches = 0;
@@ -171,8 +203,10 @@ export class BirdDogMotion {
       }
       operation.checkDeadline();
       matches = previous && samePosition(previous, position) ? matches + 1 : 1;
-      if (matches >= samples && (!expected || position.pan === expected.pan && position.tilt === expected.tilt
-        && Math.abs(position.zoom - expected.zoom) <= zoomTolerance)) return position;
+      const atExpected = !expected || position.pan === expected.pan && position.tilt === expected.tilt
+        && Math.abs(position.zoom - expected.zoom) <= zoomTolerance;
+      if (matches >= samples && atExpected) return position;
+      if (check) check.failure = atExpected ? 'position-unsettled' : 'position-mismatch';
       previous = position;
       await delay(POSITION_SAMPLE_INTERVAL_MS, undefined, { signal: operation.signal });
     }
@@ -183,7 +217,7 @@ export class BirdDogMotion {
     this.active = active;
     const { signal } = active;
     const deadline = performance.now() + OPERATION_TIMEOUT_MS;
-    const timeout = () => active.abort(new BirdDogMotionError('BirdDog framing check timed out'));
+    const timeout = () => active.abort(new BirdDogMotionTimeoutError('BirdDog framing check timed out'));
     const timer = setTimeout(timeout, OPERATION_TIMEOUT_MS);
     const checkDeadline = () => {
       if (performance.now() >= deadline) timeout();

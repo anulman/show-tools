@@ -1,6 +1,6 @@
 import { createSocket, type RemoteInfo, type Socket as DatagramSocket } from 'node:dgram';
 import { createConnection, isIPv4 } from 'node:net';
-import { BirdDogReadTimeoutError, type BirdDogPort, type BirdDogPosition } from './birddog-motion.js';
+import { BirdDogReadError, type BirdDogPort, type BirdDogPosition } from './birddog-motion.js';
 import type { BirdDogProtocol } from './birddog-schema.js';
 
 // X-Series framed commands: https://birddog.tv/x1-series-visca-over-ip-commands/
@@ -104,7 +104,8 @@ export class BirdDogVisca implements BirdDogPort {
       const zoom = decodeWord(await this.exchange({
         kind: 'inquiry', payload: [0x81, 0x09, 0x04, 0x47, 0xff], replyDataBytes: 4,
       }, active), 0);
-      if (zoom > MAX_OPTICAL_ZOOM) throw new Error('BirdDog reported a zoom position outside its optical range');
+      if (zoom > MAX_OPTICAL_ZOOM)
+        throw new BirdDogReadError('invalid-reply', 'BirdDog reported a zoom position outside its optical range');
       return { pan: signedWord(decodeWord(panTilt, 0)), tilt: signedWord(decodeWord(panTilt, 4)), zoom };
     });
   }
@@ -254,25 +255,30 @@ export class BirdDogVisca implements BirdDogPort {
       };
       const fail = (error: unknown) => { if (finish()) reject(error); };
       const onAbort = () => fail(signal.reason);
-      const onTimeout = () => fail(request.kind === 'inquiry'
-        ? new BirdDogReadTimeoutError('BirdDog VISCA inquiry timed out')
-        : new Error('BirdDog VISCA reply timed out'));
+      const failReply = (reason: BirdDogReadError['reason'], message: string) => fail(request.kind === 'inquiry'
+        ? new BirdDogReadError(bytesReceived ? 'invalid-reply' : reason, message) : new Error(message));
+      const onTimeout = () => failReply('inquiry-timeout', 'BirdDog VISCA reply timed out');
+      const onSocketError = (error: Error) => {
+        if (request.kind === 'inquiry' && 'code' in error && error.code === 'ECONNRESET') {
+          failReply('connection-reset', 'BirdDog VISCA connection reset before a reply');
+        } else fail(error);
+      };
       const timer = setTimeout(onTimeout, timeoutMs);
       signal.addEventListener('abort', onAbort, { once: true });
-      socket.once('error', fail);
-      socket.once('close', () => fail(new Error('BirdDog VISCA connection closed before a reply')));
+      socket.once('error', onSocketError);
+      socket.once('close', () => failReply('connection-ended', 'BirdDog VISCA connection closed before a reply'));
       socket.once('connect', () => {
         if (signal.aborted) return onAbort();
         if (performance.now() >= deadline) return onTimeout();
         if (socket.remoteAddress !== this.host || socket.remotePort !== this.port)
           return fail(new Error('BirdDog VISCA connected to an unexpected peer'));
-        socket.write(Buffer.from(request.payload), error => { if (error) fail(error); });
+        socket.write(Buffer.from(request.payload), error => { if (error) onSocketError(error); });
       });
       socket.on('data', (chunk: Buffer) => {
         if (settled) return;
         if (performance.now() >= deadline) return onTimeout();
         bytesReceived += chunk.length;
-        if (bytesReceived > MAX_TCP_REPLY_BYTES) return fail(new Error('BirdDog VISCA TCP reply is too large'));
+        if (bytesReceived > MAX_TCP_REPLY_BYTES) return failReply('invalid-reply', 'BirdDog VISCA TCP reply is too large');
         pending = Buffer.concat([pending, chunk]);
         let end: number;
         while ((end = pending.indexOf(0xff)) >= 0) {
