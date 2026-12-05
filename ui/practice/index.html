@@ -18,12 +18,12 @@
     <a class="brand" href="./">Performance Desk</a><span class="brand-divider" aria-hidden="true">/</span>
     <select id="song-select" aria-label="Song"></select>
     <div class="desk-tools">
+      <span id="take-indicator" class="take-indicator" role="status" data-state="off" hidden><span class="take-light" aria-hidden="true"></span><span>Not ready</span></span>
       <button id="audio-switch" type="button" role="switch" aria-label="Hardware audio" aria-checked="false" aria-describedby="audio-switch-status" hidden disabled>
         <span class="audio-switch-standby" aria-hidden="true">Standby</span><span class="audio-switch-track" aria-hidden="true"></span><span class="audio-switch-live" aria-hidden="true">Live</span>
       </button>
       <button id="hardware-reconnect" type="button" class="secondary" aria-describedby="audio-switch-status" hidden>Reconnect</button>
       <span id="audio-switch-status" role="status" class="audio-switch-status"></span>
-      <button id="take-indicator" class="take-indicator secondary" type="button" data-state="off" hidden><span class="record-dot" aria-hidden="true"></span><span aria-live="polite">Take not configured</span></button>
       <button id="open-tuner" type="button" class="secondary">Tuner</button>
       <button id="open-settings" type="button" class="secondary" aria-haspopup="dialog">Settings</button>
     </div>
@@ -51,10 +51,10 @@
       <p id="input-level-targets">Peak targets <span>−12 dBFS · more headroom</span><span>−6 dBFS · hotter capture</span></p>
     </section>
     <div class="transport-options">
-      <label class="field"><span data-advanced-transport>TEMPO · BPM</span><input id="bpm" type="number" inputmode="decimal" min="40" max="240" step="1" value="98" aria-label="Tempo in BPM"></label>
+      <label class="field"><span>TEMPO · BPM</span><input id="bpm" type="number" inputmode="decimal" min="40" max="240" step="1" value="98" aria-label="Tempo in BPM"></label>
       <label class="field"><span>COUNT-IN</span><select id="count-in" aria-label="Count-in bars"><option value="1">1 bar</option><option value="2">2 bars</option><option value="0">None</option></select></label>
       <label class="field section-field"><span>START AT</span><select id="start-section" aria-label="Start section"><option value="1">Instrumental A1</option></select></label>
-      <label class="field"><span data-advanced-transport>END AT BAR</span><input id="end-bar" type="text" inputmode="numeric" min="1" max="217" value="76" aria-label="End bar"></label>
+      <label class="field"><span>END AT BAR</span><input id="end-bar" type="text" inputmode="numeric" min="1" max="217" value="76" aria-label="End bar"></label>
 
     </div>
   </section>
@@ -117,8 +117,10 @@
     <p id="take-archive-status" role="status">Automatic saving is off.</p>
   </section>
   <div class="settings-options">
+    <div id="settings-transport-fields" class="settings-transport-fields"></div>
     <div class="transport-switches"><label class="switch"><input id="loop" type="checkbox"><span>Loop range</span></label><label class="switch"><input id="click" type="checkbox"><span>Song click</span></label></div>
   </div>
+  <details id="settings-voice-effects" class="settings-voice-effects" hidden><summary>Voice effects</summary><div></div></details>
   <div class="settings-body">
     <label class="field"><span>LIVE MONITORING</span><select id="monitor-relationship" aria-describedby="monitor-hint"><option value="unknown">Not confirmed · monitoring off</option><option value="different-devices">Input and output are different devices</option><option value="same-usb-interface">Same USB audio interface</option><option value="same-non-usb">Same non-USB device · monitoring off</option></select></label>
     <span id="sheet-status" role="status"></span>

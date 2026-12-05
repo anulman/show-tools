@@ -428,18 +428,19 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   tunerDialog.addEventListener('cancel', event => { event.preventDefault(); dismissTuner(); }, { signal: mountSignal });
 
   const settingsDialog = requiredElement('#settings-dialog', HTMLDialogElement);
-  const takeIndicator = requiredElement('#take-indicator', HTMLButtonElement);
+  const takeIndicator = requiredElement('#take-indicator', HTMLSpanElement);
   const takeIndicatorLabel = requiredElement('#take-indicator span:last-child', HTMLSpanElement);
   let takeArchiveReady = false;
   if (remote) {
     elements['practice-desk'].dataset.deskMode = 'hardware';
     takeIndicator.hidden = false;
-    takeIndicator.addEventListener('click', () => settingsDialog.showModal(), { signal: mountSignal });
     requiredElement('#take-manual-controls', HTMLElement).append(elements['record-demo'], elements['download-demo'], elements['recording-hint'], requiredElement('#take-archive-progress', HTMLElement));
+    elements.mushroom.hidden = true;
+    elements.mushroom.className = 'secondary preflight-mushroom';
+    elements.mushroom.textContent = 'Continue';
+    elements.mushroom.removeAttribute('aria-label');
     requiredElement('.transport-actions', HTMLElement).append(elements.mushroom);
-    for (const field of transport.querySelectorAll('label:has([data-advanced-transport])')) {
-      requiredElement('.settings-options', HTMLElement).append(field);
-    }
+    requiredElement('#settings-transport-fields', HTMLElement).append(...transport.querySelectorAll('.transport-options .field'));
     requiredElement('#take-archive', HTMLElement).hidden = false;
     enableTakeArchive({
       choose: requiredElement('#take-archive-choose', HTMLButtonElement),
@@ -773,14 +774,24 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       avatar.hidden = true; delete avatar.dataset.avatar;
     }
     elements['live-voices'].replaceChildren();
+    const effectsSettings = requiredElement('#settings-voice-effects', HTMLDetailsElement);
+    const effectGroups = requiredElement('div', HTMLDivElement, effectsSettings);
+    effectGroups.replaceChildren();
     auditionButtons.length = 0;
     for (const pad of pads.values()) pad.shell.querySelector('.voice-effects')?.remove();
     const parts = [...song?.compiled?.parts ?? [], ...song?.compiled?.sourceProfiles?.map(profile => ({ ...profile, role: { kind: 'sampled-source' as const } })) ?? []];
+    effectsSettings.hidden = !remote || !parts.length;
     for (const part of parts) {
+      const effectGroup = remote ? document.createElement('article') : undefined;
+      if (effectGroup) {
+        const title = document.createElement('h3'); title.textContent = part.name;
+        effectGroup.append(title);
+        effectGroups.append(effectGroup);
+      }
       if (part.role.kind === 'pad') {
         const pad = pads.get(part.role.buttonId);
         if (pad) {
-          const editor = voiceEffects.mount(part, pad.shell, remote ? undefined : () => voiceCatalog.openProfile(part.profile));
+          const editor = voiceEffects.mount(part, effectGroup ?? pad.shell, remote ? undefined : () => voiceCatalog.openProfile(part.profile));
           if (remote) addAuditionButton(editor, part.profile, part.name);
           voiceAvatars.set(part.profile, { root: requiredElement('.performance-avatar', HTMLElement, pad.button), name: part.name });
         }
@@ -797,7 +808,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
       const tools = document.createElement('div'); tools.className = 'voice-tools';
       const status = document.createElement('span'); status.className = 'voice-state'; status.textContent = 'STANDBY';
       liveVoiceStates.set(part.profile, status); tools.append(status);
-      if (remote) addAuditionButton(tools, part.profile, part.name);
+      if (effectGroup) addAuditionButton(effectGroup, part.profile, part.name);
       const chartKnob = part.role.kind === 'default-live' && Boolean(song?.compiled?.knobCues?.length);
       if (part.role.kind === 'rotation-live' || chartKnob) {
         const rotations = document.createElement('div'); rotations.className = 'rotation-controls';
@@ -814,7 +825,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
         }
         tools.append(rotations);
       }
-      main.append(identity, tools); shell.append(main); voiceEffects.mount(part, shell, remote ? undefined : () => voiceCatalog.openProfile(part.profile)); elements['live-voices'].append(shell);
+      main.append(identity, tools); shell.append(main); voiceEffects.mount(part, effectGroup ?? shell, remote ? undefined : () => voiceCatalog.openProfile(part.profile)); elements['live-voices'].append(shell);
     }
     elements['live-voices'].hidden = !liveVoiceStates.size;
     mountPhoneMotion();
@@ -1134,22 +1145,22 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     songLoadingStatus.textContent = loading ? 'Loading song' : '';
   }
 
-  function preflightLabel(stage: number) {
-    if (state.tunerAwaitingDismissal || stage === PF.PREFLIGHT_AWAITING_START) return 'PRESS MUSHROOM TO START';
-    if (stage === PF.PREFLIGHT_TUNING) return 'TUNE THE REQUIRED NOTES';
-    if (stage === 1) return 'PRESS MUSHROOM TO HEAR REFERENCE';
-    if (stage === 2) return 'PLAYING REFERENCE';
+  function preflightPresentation(stage: number) {
+    if (state.tunerAwaitingDismissal || stage === PF.PREFLIGHT_AWAITING_START) return { label: 'PRESS MUSHROOM TO START', canContinue: true };
+    if (stage === PF.PREFLIGHT_TUNING) return { label: 'TUNE THE REQUIRED NOTES', canContinue: false };
+    if (stage === 1) return { label: 'PRESS MUSHROOM TO HEAR REFERENCE', canContinue: true };
+    if (stage === 2) return { label: 'PLAYING REFERENCE', canContinue: false };
     const index = Math.floor((stage - 3) / 2);
     const compiled = song?.compiled;
     const cue = compiled?.preflight?.cues[index];
     const label = cue ? controlName(cue.buttonId).toUpperCase() : `TAKE ${index + 1}`;
     if (cue && compiled && parsePreflightCue(cue.source.text, compiled.meter.numerator)?.gesture) {
-      return stage % 2 ? `HOLD ${label} FOR COUNT-IN · RELEASE TO RECORD` : `RECORDING ${label} · PRESS TO SAVE`;
+      return { label: stage % 2 ? `HOLD ${label} FOR COUNT-IN · RELEASE TO RECORD` : `RECORDING ${label} · PRESS TO SAVE`, canContinue: false };
     }
-    if (stage % 2) return `PRESS MUSHROOM TO COUNT IN ${label}`;
-    return state.phase === 'count-in'
+    if (stage % 2) return { label: `PRESS MUSHROOM TO COUNT IN ${label}`, canContinue: true };
+    return { label: state.phase === 'count-in'
       ? `${label} · COUNT-IN · ${state.countInRemaining ?? '…'} TO GO`
-      : `${label} · RECORDING`;
+      : `${label} · RECORDING`, canContinue: false };
   }
 
   function renderTransport(current: PracticeState) {
@@ -1193,7 +1204,9 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     elements['practice-desk'].dataset.phase = state.phase;
     elements['practice-desk'].dataset.bar = state.bar === null ? '' : String(state.bar);
     elements['practice-desk'].dataset.beat = state.beat === null ? '' : String(state.beat);
-    elements['phase-label'].textContent = state.preflightStage ? preflightLabel(state.preflightStage) : inCountIn ? `COUNT-IN · ${state.countInRemaining ?? '…'} TO GO` : state.phase === 'playing' ? 'PLAYING' : state.phase === 'ended' ? 'RANGE COMPLETE' : song?.compiled?.executable === false ? 'CHART PREVIEW' : 'READY TO PLAY';
+    const preflight = state.preflightStage ? preflightPresentation(state.preflightStage) : undefined;
+    if (remote) elements.mushroom.hidden = !preflight?.canContinue || tunerDialog.open;
+    elements['phase-label'].textContent = preflight?.label ?? (inCountIn ? `COUNT-IN · ${state.countInRemaining ?? '…'} TO GO` : state.phase === 'playing' ? 'PLAYING' : state.phase === 'ended' ? 'RANGE COMPLETE' : song?.compiled?.executable === false ? 'CHART PREVIEW' : 'READY TO PLAY');
     elements['range-label'].textContent = `BARS ${chartBarLabel(chart, running ? state.startBar ?? 1 : Number(elements['start-section'].value))}–${running ? chartBarLabel(chart, state.endBar ?? chart.bars.length) : elements['end-bar'].value}`;
     elements['bar-number'].textContent = inCountIn ? 'IN' : state.preflightStage ? '··' : currentBar?.label ?? String(displayBar).padStart(2, '0');
     elements['bar-number'].classList.toggle('pickup', Boolean(currentBar?.label && !/^\d/.test(currentBar.label)));
@@ -1347,15 +1360,14 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   function renderTakeIndicator() {
-    const demo = remoteDesk?.connection.kind === 'connected' ? remoteDesk.demoState() : undefined;
-    const state = demo === 'recording' ? 'recording' : demo === 'armed' ? 'armed'
-      : demo === 'finishing' ? 'saving' : demo === 'failed' || demo === 'archive-full' ? 'error'
-      : takeArchiveReady ? 'ready' : 'off';
-    const labels = { recording: 'Recording take', armed: 'Take armed', saving: 'Saving take',
-      error: 'Take needs attention', ready: 'Take ready', off: 'Take not configured' };
+    const connected = remoteDesk?.connection.kind === 'connected';
+    const demo = connected ? remoteDesk?.demoState() : undefined;
+    const ready = demo === 'armed' || (connected && takeArchiveReady && demo !== 'failed' && demo !== 'archive-full');
+    const state = demo === 'recording' ? 'recording' : ready ? 'ready' : 'off';
+    const labels = { recording: 'Recording', ready: 'Ready', off: 'Not ready' };
     takeIndicator.dataset.state = state;
     if (takeIndicatorLabel.textContent !== labels[state]) takeIndicatorLabel.textContent = labels[state];
-    takeIndicator.title = state === 'off' ? 'Open Settings to set up automatic recording' : 'Open recording settings';
+    takeIndicator.title = state === 'off' ? 'Check Settings → Recording' : 'Take ' + labels[state].toLowerCase();
   }
 
   function renderRemoteDemo() {
@@ -1835,6 +1847,7 @@ export async function mountDesk(options: DeskMountOptions = {}) {
   }
 
   function renderHardwareUnavailable() {
+    elements.mushroom.hidden = true;
     elements['pending-bar'].hidden = true;
     renderInputLevel(undefined);
     renderHardwareAudio();

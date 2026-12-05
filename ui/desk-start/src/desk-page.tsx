@@ -154,8 +154,9 @@ function MountedDesk({ mode }: { mode: AudioMode }) {
           <div className="desk-header-tools" dangerouslySetInnerHTML={{ __html: header }} />
         </header>
         {error && <p role="alert">{error}</p>}
-        <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.cameras }} />
         <Outlet />
+        <div hidden={previewing} inert={previewing} style={{ display: previewing ? 'none' : 'contents' }} dangerouslySetInnerHTML={{ __html: template.transport }} />
+        <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.cameras }} />
         <div hidden={previewing} inert={previewing} style={{ display: previewing ? 'none' : 'contents' }} dangerouslySetInnerHTML={{ __html: template.song }} />
         <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: template.tail }} />
       </main>
