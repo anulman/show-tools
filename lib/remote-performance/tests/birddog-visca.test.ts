@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { createServer, type Socket as TcpSocket } from 'node:net';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { BirdDogMotion, BirdDogReadError } from '../birddog-motion.js';
 import { BirdDogVisca } from '../birddog-visca.js';
 
 const loopback = '127.0.0.1';
@@ -228,4 +229,47 @@ test('a raw TCP disconnect invalidates a mutation without replay', { timeout: 30
   await unresolved;
   await retired;
   assert.equal(sockets.size, 0);
+});
+
+test('raw TCP rechecks position after reset and EOF without replaying a completed recall', { timeout: 3500 }, async t => {
+  const { port, next } = await tcpFixture(t);
+  const axis = { minimum: -1000, maximum: 1000, step: 1 };
+  const motion = new BirdDogMotion({
+    port, presets: [{ id: 'stage', label: 'Stage', slot: 9 }],
+    trim: { pan: axis, tilt: axis, zoom: { ...axis, minimum: 0, maximum: 2000 } },
+  });
+  t.after(() => motion.close());
+  const position = async () => {
+    const panTilt = await next();
+    assert.equal(panTilt.payload, '81090612ff');
+    const zoomRequest = next();
+    panTilt.socket.write(Buffer.from('90500f0e0d0d00020304ff', 'hex'));
+    const zoom = await zoomRequest;
+    assert.equal(zoom.payload, '81090447ff');
+    zoom.socket.write(Buffer.from('905000040d02ff', 'hex'));
+  };
+
+  const recalled = motion.run({ kind: 'recall', preset: 'stage' }, t.signal);
+  await Promise.race([position(), recalled]);
+  const recall = await Promise.race([next(), recalled.then(() => assert.fail('Missing preset command'))]);
+  assert.equal(recall.payload, '8101043f0209ff');
+  recall.socket.write(Buffer.from('9041ff9051ff', 'hex'));
+  const reset = await Promise.race([next(), recalled.then(() => assert.fail('Missing position inquiry'))]);
+  assert.equal(reset.payload, '81090612ff');
+  reset.socket.resetAndDestroy();
+  const eof = await Promise.race([next(), recalled.then(() => assert.fail('Missing position inquiry after reset'))]);
+  assert.equal(eof.payload, '81090612ff');
+  eof.socket.end();
+  for (let sample = 0; sample < 3; sample++) await Promise.race([position(), recalled]);
+  await recalled;
+});
+
+test('raw TCP distinguishes a malformed inquiry reply from EOF without reply', { timeout: 3000 }, async t => {
+  const { port, next } = await tcpFixture(t);
+  const reading = assert.rejects(port.readPosition(t.signal),
+    error => error instanceof BirdDogReadError && error.reason === 'invalid-reply');
+  const { socket, payload } = await next();
+  assert.equal(payload, '81090612ff');
+  socket.end(Buffer.from('90500000000000000010ff', 'hex'));
+  await reading;
 });

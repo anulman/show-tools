@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BirdDogMotion, BirdDogMotionError, BirdDogReadTimeoutError, type BirdDogPort, type BirdDogPosition } from '../birddog-motion.js';
+import { BirdDogMotion, BirdDogMotionError, BirdDogReadError, type BirdDogPort, type BirdDogPosition } from '../birddog-motion.js';
 
 const framing = { pan: 98, tilt: -3, zoom: 11 };
 const presetFraming = { pan: -10, tilt: 5, zoom: 17 };
@@ -89,7 +89,7 @@ test('a missed position reply after save requires fresh settling samples without
   t.after(() => motion.close());
   const firstNewSample = gate();
   port.afterRead = () => {
-    if (port.reads === 5) throw new BirdDogReadTimeoutError('fixture position reply lost');
+    if (port.reads === 5) throw new BirdDogReadError('inquiry-timeout', 'fixture position reply lost');
     if (port.reads === 6) firstNewSample.open();
   };
   const saving = motion.run(saveWide, signal);
@@ -148,7 +148,7 @@ test('zoom beyond the tolerance fails the adjustment and the next action uses a 
   const motion = new BirdDogMotion({ port, presets, trim, zoomTolerance: 1 });
   t.after(() => motion.close());
 
-  await assert.rejects(motion.run({ kind: 'zoom', steps: 1 }, signal), BirdDogMotionError);
+  await assert.rejects(motion.run({ kind: 'zoom', steps: 1 }, signal), /Desk could not verify its position/);
   assert.deepEqual(port.position, { ...framing, zoom: 15 });
   assert.equal(port.moves.length, 1);
   assert.deepEqual(port.recalls, []);
@@ -172,16 +172,21 @@ test('a malformed post-save pose fails the save without replay and blocks writes
   const port = new SimulatedBirdDog();
   const motion = new BirdDogMotion({ port, presets, trim });
   t.after(() => motion.close());
+  const warnings = t.mock.method(console, 'warn', () => {});
   port.afterRead = () => {
-    if (port.saves.length) throw new Error('malformed position reply');
+    if (port.saves.length) throw new BirdDogReadError('invalid-reply', 'raw fixture data');
   };
 
-  await assert.rejects(motion.run(saveWide, signal), BirdDogMotionError);
+  await assert.rejects(motion.run(saveWide, signal), /Desk could not verify its position/);
+  assert.equal(port.reads, 4);
   const reads = port.reads;
-  await assert.rejects(motion.run(recallStage, signal), BirdDogMotionError);
+  await assert.rejects(motion.run(recallStage, signal), /Desk could not verify its position/);
   assert.equal(port.reads, reads + 1);
   assert.deepEqual(port.recalls, []);
   assert.deepEqual(port.saves, [4]);
+  assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [
+    ['BirdDog PTZ unconfirmed', { action: 'save', stage: 'readback', reason: 'invalid-reply' }],
+  ]);
 
   port.afterRead = () => {};
   await motion.run(recallStage, signal);
@@ -256,7 +261,7 @@ test('a timed out command latches the fence even if completion arrives late', { 
     port.position = presetFraming;
   };
 
-  const rejected = assert.rejects(motion.run(recallStage, signal), /could not confirm the last change/);
+  const rejected = assert.rejects(motion.run(recallStage, signal), /command completion is unknown/);
   await accepted.wait;
   await rejected;
   assert.equal(commandSignal?.aborted, true);
@@ -267,6 +272,27 @@ test('a timed out command latches the fence even if completion arrives late', { 
   assert.equal(port.reads, 1);
   assert.deepEqual(port.recalls, [9]);
   assert.deepEqual(port.saves, []);
+});
+
+test('a save without confirmed completion blocks repeat saves and recalls', async t => {
+  const port = new SimulatedBirdDog();
+  const motion = new BirdDogMotion({ port, presets, trim });
+  t.after(() => motion.close());
+  const warnings = t.mock.method(console, 'warn', () => {});
+  port.save = async slot => {
+    port.saves.push(slot);
+    throw new Error('raw fixture data');
+  };
+
+  await assert.rejects(motion.run(saveWide, signal), /command completion is unknown/);
+  await assert.rejects(motion.run(saveWide, signal), /command completion is unknown/);
+  await assert.rejects(motion.run(recallStage, signal), /command completion is unknown/);
+  assert.equal(port.reads, 3);
+  assert.deepEqual(port.saves, [4]);
+  assert.deepEqual(port.recalls, []);
+  assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [
+    ['BirdDog PTZ unconfirmed', { action: 'save', stage: 'command', reason: 'exchange-failed' }],
+  ]);
 });
 
 test('closing an active read aborts its request and prevents further traffic', async () => {
