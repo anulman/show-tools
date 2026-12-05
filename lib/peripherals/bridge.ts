@@ -5,8 +5,8 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Readable } from 'node:stream';
 import { Schema } from 'effect';
-import { decodeNativeOutcome, decodeInputAttachOutcome, decodeInputIntentStatus, type InputLeaseReceipt, type InputIntentStatus, type NativePerformance, type NativeTarget } from '../remote-performance/session-schema.js';
-import { decodePeripheralBootstrap, decodePeripheralPublication, decodePeripheralView } from './desk-protocol.js';
+import { decodeInputIntentStatus, type InputLeaseReceipt, type InputIntentStatus, type NativeTarget } from '../remote-performance/session-schema.js';
+import { decodePeripheralAttachOutcome, decodePeripheralBootstrap, decodePeripheralCommandOutcome, decodePeripheralPublication, decodePeripheralView, type PeripheralPerformance } from './desk-protocol.js';
 import { PHYSICAL_SWITCH_IDS } from '../performance/model.js';
 import { decodeBrowserInput, physicalReadyMasks, type HelperInput, type HelperReady } from './browser-protocol.js';
 import { DESK_HEARTBEAT_MS, DESK_STREAM_IDLE_MS } from '../remote-performance/event-liveness.js';
@@ -331,7 +331,7 @@ async function attachNativeSession(config: PeripheralBridgeConfig, signal: Abort
 	const done = new Promise<void>(resolve => { finish = resolve; });
 	const fail = (error: unknown) => { if (signal.aborted) { finish(); return; } if (!stopped && !finishing) { finishing = true; failure = error; finish(); } };
 	const send = async (event: PhysicalInputEvent) => {
-		const result = decodeNativeOutcome(await link.json('/api/command', {
+		const result = decodePeripheralCommandOutcome(await link.json('/api/command', {
 			sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'inputEvent', args: { kind: 'physical', bindingGeneration, ...event },
 		}));
 		if (result.outcome !== 'applied') {
@@ -366,13 +366,13 @@ async function attachNativeSession(config: PeripheralBridgeConfig, signal: Abort
 		const cleanup = await connection(config, AbortSignal.timeout(3000));
 		let revokeError: unknown;
 		try {
-			const result = decodeNativeOutcome(await cleanup.json('/api/command', { sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'inputRevoke', args: { kind: 'physical' } }));
+			const result = decodePeripheralCommandOutcome(await cleanup.json('/api/command', { sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'inputRevoke', args: { kind: 'physical' } }));
 			if (result.outcome !== 'applied') throw new Error('Native source revocation was not acknowledged');
 		} catch (error) { revokeError = error; }
 		if (!await readRetirement()) throw revokeError ?? new Error('Native source retirement remains unconfirmed');
 		releaseRequired = false;
 	})();
-	const light = (performance: NativePerformance) => {
+	const light = (performance: PeripheralPerformance) => {
 		if (performance.state.inputRouting?.bindingGeneration !== bindingGeneration) throw new PeripheralRetry('Song input bindings changed; reconnect the physical source');
 		if (!stopped) device.write(`light ${tuple} ${performance.lights.join(' ')}`);
 	};
@@ -380,12 +380,12 @@ async function attachNativeSession(config: PeripheralBridgeConfig, signal: Abort
 	const stream = (async () => {
 		if (stopped || finishing) return;
 		if (config.jiggle !== null) {
-			const configured = decodeNativeOutcome(await link.json('/api/command', { sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'configureJiggle', args: config.jiggle }));
+			const configured = decodePeripheralCommandOutcome(await link.json('/api/command', { sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'configureJiggle', args: config.jiggle }));
 			if (configured.outcome === 'rejected' && configured.error === 'Invalid jiggle thresholds') throw new Error(configured.error);
 			if (configured.outcome !== 'applied' || configured.hostEpoch !== target.hostEpoch) throw new PeripheralRetry('Jiggle setup was not acknowledged by the current engine');
 		}
 		releaseRequired = true;
-		const admission = decodeInputAttachOutcome(await link.json('/api/command', { sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'inputAttach', args: { kind: 'physical', bindingGeneration, ...physicalReadyMasks(initial), intentId } }));
+		const admission = decodePeripheralAttachOutcome(await link.json('/api/command', { sessionId: bootstrap.sessionId, sequence: ++commandSequence, target, command: 'inputAttach', args: { kind: 'physical', bindingGeneration, ...physicalReadyMasks(initial), intentId } }));
 		if (admission.outcome !== 'applied' || admission.hostEpoch !== target.hostEpoch) throw new PeripheralRetry('Physical input admission was not acknowledged');
 		const admitted = admission.receipt;
 		if (admitted.target.attempt !== target.attempt || admitted.target.hostEpoch !== target.hostEpoch || admitted.kind !== 'physical' || admitted.bindingGeneration !== bindingGeneration || admitted.admissionRevision !== admission.revision || admission.state.inputRouting?.bindingGeneration !== bindingGeneration || !admission.state.inputRouting.producers.some(value => value.producer === admitted.producer && value.session === admitted.session && value.kind === 'physical')) throw new Error('Physical input admission receipt does not match this attachment');

@@ -352,6 +352,8 @@ The peripheral artifact builder uses Zig to cross-compile a static Linux x86-64 
 
 The release builder requires committed source and an output basename of `show-tools-session-release-<HEAD7>`. It verifies native and peripheral hashes and source equivalence, the reviewed standalone Linux Node executable, and song package integrity. The catalog spec names each canonical MusicXML input. Omit the song’s `effects` field to use the standard stacks for voices named Vocals and Backup Vocals and dry profiles elsewhere. Supply an `effects` file for a song with explicit overrides, including an intentional dry stack.
 
+The peripheral ELF provenance covers the C++ helper. The independent Node bridge has its own [Desk wire preflight](implementation/elitedesk-install.md#check-the-effective-peripheral-bridge). Change `DESK_PERIPHERAL_WIRE_VERSION` when making an incompatible change to the bridge's gateway contract, including readiness, session identity, input admission or retirement, and light images. Browser-only chart or effect fields can change without a wire version change.
+
 The version-two release contains `catalog/catalog.json` and all three song packages, including their canonical `source.musicxml`. It rebuilds the shared WASM and browser UI, bundles server/CLI/preparation tools and the three foreground commissioning readers, includes full lifecycle/native review sources, licenses and build provenance, refuses an existing output directory, and writes full file/archive checksums. Optional `--reviewed-revision FULL_SHA` requires the reviewed commit and packaged source to have identical Git trees. Private profiles, tokens and TLS files are installed separately and never enter the archive. The installed `bin/show-tools-session` accepts session subcommands directly. `bin/show-tools-peripheral` supplies peripheral commands without checkout dependencies. Explicit `profile migrate` writes a new V2 profile with the selected release paths; it does not activate that profile or alter services.
 
 Use the [EliteDesk catalog preflight](implementation/elitedesk-install.md#compare-the-candidate-catalog-with-the-desk) before packaging a candidate that must preserve or promote installed charts. Run `node --import tsx --test scripts/tests/preflight-session-release.test.ts` for the authenticated readback, Drunk Girls substitution, and override fixtures.
@@ -421,7 +423,8 @@ entry point. Run `node --import tsx --test lib/peripherals/tests/managed-runtime
 lib/peripherals/tests/bridge-integration.test.ts` after building the native fake
 host. Owned sockets and synthetic child processes cover audio-off/device waits,
 late interface/access metadata, fresh-session reconnect, cleanup before child
-replacement, cancellation and SSE silence. These checks open no USB or audio
+replacement, cancellation, SSE silence, and physical input and light delivery
+during playback with newer Desk metadata. These checks open no USB or audio
 devices. Live attach during playback additionally requires native same-config
 jiggle acknowledgement without resetting its gesture state. The source user-unit
 renderer has no installation side effects; installed persistence and actual LED,

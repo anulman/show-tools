@@ -93,7 +93,7 @@ An operator can publish a complete MusicXML export for the selected song from De
 
 The numbered Desk routes use the same Song selector for performance and rehearsal. For unfinished songs the Desk shows the bundled arrangement and runs a separate cue-free program with the chart’s tempo, meter, and bar range. The generated Hardware catalog carries these validated empty programs beside the existing executable charts. Authored draft marks stay in the source MusicXML. A pad press is acknowledged by the engine and has no chart action until an executable chart is published.
 
-The hardware gateway includes runtime song data in Desk status, bootstrap, and event responses for the browser. Canonical MusicXML and installed song packages retain typed authoring commands. The peripheral bridge decodes only the gateway identity and audio state it needs to attach physical controls and relay engine lights. Chart cue changes therefore require no corresponding change to the peripheral decoder.
+The hardware gateway includes runtime song data in Desk status, bootstrap, and event responses for the browser. Canonical MusicXML and installed song packages retain typed authoring commands. The peripheral bridge reads gateway and engine identity, audio readiness, input routing and lease proofs, and engine-authored lights. Its view, publication, and command decoders ignore chart, effects, tuner, and other browser state. Changes to those fields can ship independently of the bridge.
 
 The [bound Sheets exporter](implementation/sheets-musicxml.md) reads the configured chart through a thin Apps Script adapter and downloads the complete canonical song. Selected rows choose optional musician handouts rather than remove other semantic parts. The rebuilt installer still needs operator installation and Google authorization verification.
 
@@ -293,8 +293,10 @@ leaving musical transport alone.
 
 The Linux release includes the verified helper at `native/peripheral/peripheral-host`
 and a standalone `bin/show-tools-peripheral` launcher using the packaged Node runtime.
-The release builder and data-only stager check the component's ELF architecture,
-checksums, committed source inputs, and provenance. Starting the web service does
+The release builder and data-only stager check the helper's ELF architecture,
+checksums, committed source inputs, and provenance. For independently installed
+bridges, the [peripheral preflight](implementation/elitedesk-install.md#check-the-effective-peripheral-bridge)
+checks the exact Node bundles and their Desk wire version. Starting the web service does
 not start this bridge; `connect --config FILE` attaches it to an enabled, stopped
 native engine.
 
