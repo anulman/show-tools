@@ -34,7 +34,7 @@ function fixture(turn = (axes: Axes) => axes) {
     for (let frame = 0; frame < frames; frame++) send([[0]]);
   }
   rest();
-  return { slots, send, rest, skip: (milliseconds: number) => { time += milliseconds; } };
+  return { slots, send, rest, reset: detect.reset, skip: (milliseconds: number) => { time += milliseconds; } };
 }
 
 test('stillness, wrist-only movement, and linear handling stay silent', () => {
@@ -85,14 +85,24 @@ test('a strike times out without playing an unpaired return', () => {
 });
 
 test('a gap drops an unfinished strike', () => {
-  const { slots, send, skip, rest } = fixture();
+  const { slots, send, skip } = fixture();
   send(accent.slice(0, -1));
   skip(500);
   send(accent.slice(-1));
   assert.deepEqual(slots, []);
-  rest();
   send(accent);
-  assert.deepEqual(slots, [1]);
+  assert.deepEqual(slots, [1], 'a gap discards the stroke and preserves readiness');
+});
+
+test('transport reset drops a pending return without requiring another quiet grip', () => {
+  const { slots, send, reset } = fixture();
+  send(accent);
+  reset();
+  send(quietReturn);
+  assert.deepEqual(slots, [1], 'the old return cannot become a hit in the new run');
+  send(light);
+  send(quietReturn);
+  assert.deepEqual(slots, [1, 0, 2]);
 });
 
 test('the same wrist phrase plays the same samples in a rotated grip', () => {

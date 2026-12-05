@@ -95,7 +95,6 @@ export function createShakeMotion({ changed, surface }: {
       if (recalibrate && target.runId === log?.id) log?.note('Recalibration requested');
       const { instrument } = target;
       const settings = readTambourineSettings();
-      const sleighBells = () => target?.instrument.id === 'sleigh-bells';
       const direction = settings.mode === 'gravity' ? 'gravity' : settings.mode === 'wrist' ? settings.axis : undefined;
       const accent = readSavedWristAccent() ?? DEFAULT_WRIST_ACCENT;
       const attempt: NonNullable<typeof active> = {
@@ -105,21 +104,20 @@ export function createShakeMotion({ changed, surface }: {
       active = attempt;
       const { signal } = attempt.cancel;
       const current = () => active === attempt && !signal.aborted;
-      const calibration = attempt.calibration ? undefined : calibratePhoneShake(settings.tuning, sleighBells() ? undefined : direction, signal,
+      const calibration = attempt.calibration ? undefined : calibratePhoneShake(settings.tuning, direction, signal,
         prompt => publish({ kind: 'enabling', message: prompt }), settings.savedTuning);
       let sessionId: string | undefined;
       let sequence = 0;
       let heardDownstroke = false;
-      const readTuning = () => attempt.calibration?.tuning ?? settings.tuning;
       publish({ kind: 'enabling', message: 'Waiting for motion permission…' });
       try {
         const motion = await enablePhoneMotion({
           surface,
           sensor: 'tambourine', signal, current,
-          tambourineTuning: readTuning,
-          sleighBells,
-          tambourineDirection: () => sleighBells() ? undefined : attempt.calibration ? attempt.calibration.direction : direction,
+          tambourineTuning: () => attempt.calibration?.tuning ?? settings.tuning,
+          tambourineDirection: () => attempt.calibration ? attempt.calibration.direction : direction,
           wristAccentThreshold: () => attempt.calibration?.wristAccent ?? accent,
+          wristCalibrated: () => attempt.calibration?.wristAccent !== undefined,
           tambourineCalibration: calibration?.read,
           tambourineTrace(entry) {
             calibration?.observe(entry);
@@ -134,7 +132,7 @@ export function createShakeMotion({ changed, surface }: {
               trace?.note(`Stroke ${stroke} skipped: ${slot === undefined ? 'no slot' : 'count-in'}`);
               return;
             }
-            if (!sleighBells() && attempt.calibration?.wristAccent !== undefined) {
+            if (attempt.calibration?.wristAccent !== undefined) {
               if (stroke < 2) heardDownstroke = true;
               else if (!heardDownstroke) {
                 trace?.note(`Stroke ${stroke} skipped: awaiting first downstroke`);
