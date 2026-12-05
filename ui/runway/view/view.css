@@ -44,11 +44,11 @@
 .stage .rs-tape {position:absolute;top:0;bottom:0;left:0;width:max-content;display:flex;will-change:transform;}
 .stage .rs-bar {
   position:relative;height:100%;flex:none;
-  border-left:1px solid #527177;
-  background:repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--counts) - 1px),#4b686957 calc(100% / var(--counts) - 1px) calc(100% / var(--counts)));
+  box-shadow:inset 1px 0 #527177;
+  background:repeating-linear-gradient(90deg,#4b686957 0 1px,transparent 1px calc(100% / var(--counts)));
 }
-.stage .rs-bar.rs-section-start {border-left:3px solid var(--section-color)}
-.stage .rs-ruler .rs-bar {border:0;background:none}
+.stage .rs-bar.rs-section-start {box-shadow:inset 3px 0 var(--section-color)}
+.stage .rs-ruler .rs-bar {box-shadow:none;background:none}
 .stage .rs-section-hat,.stage .rs-bar-hat,.stage .rs-tick {position:absolute;overflow:hidden;white-space:nowrap}
 .stage .rs-section-hat {
   top:1px;height:25px;border-radius:4px 4px 0 0;
@@ -90,7 +90,7 @@
 .stage .rs-voice-band.accent {background:color-mix(in srgb,var(--lane-color) 77%,#122426)}
 .stage .rs-voice-band.strong {background:var(--lane-color)}
 .stage[data-pitch=relative] .rs-voice-band[style*="--pitch-step"] {top:calc(50% - var(--pitch-step) * 1.85%);bottom:auto;height:5px;align-items:flex-end;line-height:1.1}
-.stage .rs-voice-hit {position:absolute;top:50%;width:17px;height:17px;border-radius:50%;background:var(--lane-color);translate:1px -50%;border:2px solid #122426}
+.stage .rs-voice-hit {position:absolute;top:50%;width:17px;height:17px;border-radius:50%;background:var(--lane-color);translate:-50% -50%;z-index:2;border:2px solid #122426}
 .stage .rs-voice-hit.accent {width:20px;height:20px;outline:2px solid var(--lane-color)}
 .stage .rs-voice-hit.strong {width:23px;height:23px;outline:3px solid #f6f8ee}
 .stage .rs-lyric {
@@ -113,11 +113,11 @@
 }
 .stage .rs-window.rs-unplaced {display:block;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#324344;color:#f3f7f0;outline:1px dashed var(--lane-color)}
 .stage .rs-button-hit {
-  position:absolute;top:50%;translate:0 -50%;padding:0 4px;
+  position:absolute;top:50%;translate:-50% -50%;z-index:2;padding:0 4px;
   min-width:15px;height:22px;border:1px solid #122426;border-radius:3px;background:var(--lane-color);
   color:#071420;font-size:12px;line-height:20px;font-weight:950;white-space:nowrap
 }
-.stage .rs-execution {position:absolute;top:50%;translate:0 -50%;transform:rotate(45deg);width:13px;height:13px;border:3px solid var(--lane-color);background:#13292c}
+.stage .rs-execution {position:absolute;top:50%;translate:-50% -50%;z-index:2;transform:rotate(45deg);width:13px;height:13px;border:3px solid var(--lane-color);background:#13292c}
 .stage .rs-window ~ .rs-execution {border-color:#071420;background:var(--lane-color)}
 .stage .rs-playhead {position:absolute;pointer-events:none;z-index:3;top:var(--playhead-top);bottom:0;left:var(--playhead-left);width:3px;background:var(--line);box-shadow:0 0 4px #ffe68b65}
 .stage .rs-playhead::before {content:"";position:absolute;top:0;left:-5px;border-inline:6px solid transparent;border-top:9px solid var(--line)}
@@ -132,3 +132,20 @@
  .stage .rs-button-hit {font-size:10px;min-width:12px;padding:0 2px}
  .stage .rs-voice-hit {width:14px;height:14px}
 }
+
+.stage .rs-name-text {min-width:0}
+.stage .rs-activity {display:block;margin-top:4px;font-size:11px;font-weight:850;letter-spacing:.07em;text-transform:uppercase}
+.stage .rs-activity[hidden] {display:none}
+.stage .rs-voice[data-activity=live] .rs-name {box-shadow:inset 3px 0 var(--lane-color)}
+.stage .rs-voice[data-activity=live] .rs-activity {color:var(--lane-color)}
+.stage .rs-voice[data-activity=capture] .rs-name {box-shadow:inset 4px 0 #ff737a;background:#3b272d}
+.stage .rs-voice[data-activity=capture] .rs-activity {color:#ffa0a6}
+.stage .rs-voice[data-activity=capture] .rs-voice-band {background:var(--lane-color);box-shadow:inset 0 0 0 2px #ff737a}
+.stage .rs-voice[data-activity=capture] :is(.rs-voice-hit,.rs-lyric) {box-shadow:inset 0 0 0 2px #ff737a}
+.stage .rs-voice[data-activity=sample] .rs-activity {color:var(--muted)}
+.stage .rs-voice[data-activity=sample] .rs-voice-band {
+  background:repeating-linear-gradient(135deg,transparent 0 6px,#12242655 6px 10px),color-mix(in srgb,var(--lane-color) 43%,#122426);
+}
+.stage .rs-voice[data-activity=sample] .rs-voice-hit {background:color-mix(in srgb,var(--lane-color) 58%,#122426);border-style:dashed}
+.stage .rs-lyric.rs-timed-lyric {bottom:17px}
+.stage .rs-lyric-hit {top:auto;bottom:1px;translate:-50% 0;width:13px;height:13px}

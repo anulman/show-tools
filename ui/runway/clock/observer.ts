@@ -6,7 +6,13 @@ type CountIn = {
 };
 
 type Position = { sheetId: number; column: number; beat: number; countIn?: CountIn };
+type VoiceActivity = {
+  profiles: { profile: number; activity: 'live' | 'capture' }[];
+  takes: number[];
+  recording: string | null;
+};
 export type RunwayUpdate =
+  | { sheetId: number; activity: VoiceActivity | null }
   | { sheetId: number; playing: false; select: true; column: number; beat?: never; countIn?: never; beatDurationMs?: never; bpm?: never }
   | { sheetId: number; playing: false; select?: never; column?: never; beat?: never; countIn?: never; beatDurationMs?: never; bpm?: never }
   | Position & { playing: true; select?: never; bpm?: number; beatDurationMs?: number };
@@ -71,6 +77,20 @@ function viewFrom(value: unknown) {
   };
 }
 
+function activityFrom(state: RecordValue): VoiceActivity | null {
+  const profiles = (Array.isArray(state.voiceEffects) ? state.voiceEffects : []).flatMap(value => {
+    const { profile, activity } = record(value);
+    return activity === 'live' || activity === 'capture' ? [{ profile: integer(profile), activity }] : [];
+  });
+  const takes = (Array.isArray(state.compiledTakes) ? state.compiledTakes : []).flatMap(value => {
+    const { index, playback } = record(value);
+    return playback === 'playing' || playback === 'releasing' ? [integer(index)] : [];
+  });
+  const recording = state.recording == null ? undefined : record(state.recording);
+  const button = recording?.status === 'recording' || recording?.status === 'stopping' ? id(recording.id) : null;
+  return profiles.length || takes.length || button ? { profiles, takes, recording: button } : null;
+}
+
 function sameSheet(left: { sheetId: unknown; spreadsheetId: unknown }, right: DeskSong) {
   return left.sheetId === right.sheetId && left.spreadsheetId === right.spreadsheetId;
 }
@@ -125,9 +145,20 @@ export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches:
   let last: Position | undefined;
   let cursor: RunCursor | undefined;
   let canFollow = false;
-  function reset() {
+  let activityKey = 'null';
+  function emitActivity(sheetId: number, activity: VoiceActivity | null) {
+    const key = JSON.stringify(activity);
+    if (key === activityKey) return;
+    activityKey = key;
+    emit({ sheetId, activity });
+  }
+  function freeze() {
     if (last) emit({ sheetId: last.sheetId, playing: false });
     last = undefined;
+  }
+  function reset() {
+    if (view) emitActivity(view.song.sheetId, null);
+    freeze();
   }
   function observe(state: RecordValue, anchor?: BeatAnchor) {
     if (!view?.ready || !canFollow) return;
@@ -138,14 +169,20 @@ export function deskObserver(emit: (update: RunwayUpdate) => void, chartMatches:
     if (anchor && !timelyBeat(seq, anchor, previous?.beat)) return;
     const position = positionFrom(state, view.song);
     // Native can publish a snapshot before the beat and its later cue events. A late beat may anchor only the snapshot's position.
-    if (previous && seq <= previous.state.seq && (!anchor || !samePosition(position, previous.state.position))) return;
+    if (previous && seq <= previous.state.seq && (!anchor || !samePosition(position, previous.state.position))) {
+      // A fresh native snapshot can observe a playback release with no new sequencer event.
+      if (!anchor && seq === previous.state.seq && samePosition(position, previous.state.position))
+        emitActivity(view.song.sheetId, activityFrom(state));
+      return;
+    }
     if (!previous) reset();
     cursor = {
       run,
       state: previous && seq <= previous.state.seq ? previous.state : { seq, position },
       beat: anchor ? { ...anchor, timing: anchor.timing ?? previous?.beat?.timing, seq } : previous?.beat,
     };
-    if (!position) { reset(); return; }
+    if (!previous || seq > previous.state.seq) emitActivity(view.song.sheetId, activityFrom(state));
+    if (!position) { freeze(); return; }
     if (!anchor && samePosition(last, position)) return;
     const bpm = anchor && typeof state.bpm === 'number' && Number.isFinite(state.bpm) && state.bpm > 0 ? state.bpm : undefined;
     last = position;

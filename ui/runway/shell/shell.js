@@ -35,6 +35,30 @@ function mountRunway({ songs }) {
 
   let song, displayed, stage, anchor, animation, leadIn;
   let livePlaying = false;
+  const voiceActivity = new Map();
+  function applyActivity(activity, next) {
+    const lanes = new Map();
+    const { profiles, takes } = next.live ?? {};
+    if (activity && profiles && takes) {
+      for (const index of activity.takes) {
+        const lane = takes[index]?.lane;
+        if (lane) lanes.set(lane, 'sample');
+      }
+      for (const {profile, activity: state} of activity.profiles) {
+        const mapped = new Set(profiles.filter(route => route.profile === profile).map(route => route.lane));
+        if (mapped.size === 1) {
+          const [lane] = mapped;
+          if (state === 'capture' || !lanes.has(lane)) lanes.set(lane, state);
+        }
+      }
+      if (activity.recording) {
+        const mapped = new Set(takes.filter(take => take.button === activity.recording && take.lane).map(take => take.lane));
+        if (mapped.size === 1) lanes.set([...mapped][0], 'capture');
+      }
+    }
+    voiceActivity.set(next.id, lanes);
+    if (next === song) stage.setActivity(lanes);
+  }
 
   function stopFrames() {
     if (animation !== undefined) cancelAnimationFrame(animation);
@@ -50,6 +74,7 @@ function mountRunway({ songs }) {
     selector.value = String(song.id);
     document.title = song.title + ' · Rhythm Runway';
     stage = window.runwayStage.mount(root, displayed, options);
+    stage.setActivity(voiceActivity.get(song.id) ?? new Map());
     stage.setPosition(index, 0);
     stage.snap();
   }
@@ -101,6 +126,11 @@ function mountRunway({ songs }) {
   window.runwayUpdate = position => {
     if (!position || typeof position !== 'object') return false;
     const next = songs.find(entry => String(entry.id) === String(position.sheetId));
+    if ('activity' in position) {
+      if (!next) return false;
+      applyActivity(position.activity, next);
+      return true;
+    }
     if (position.select === true) {
       if (!next) return false;
       const index = chartIndex(next, position);
