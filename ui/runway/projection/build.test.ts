@@ -32,6 +32,13 @@ test('hosted score preserves the browsing set and maps all registered Desk chart
   assert.equal(someoneGreat?.title, 'Someone Great');
   assert.equal(someoneGreat?.live?.columns.length, 179);
   assert.equal(someoneGreat?.live?.songId, 'someone-great');
+  const glockenspiel = someoneGreat?.lanes.find(lane => lane.label === 'Glockenspiel');
+  assert.ok(glockenspiel);
+  assert.deepEqual(glockenspiel.controlIds, ['Phone']);
+  const phoneHits = someoneGreat?.bars.flatMap(bar => bar.controls[glockenspiel.id] ?? [])
+    .flatMap(control => control.marks.filter(mark => mark.kind === 'hit'));
+  assert.equal(phoneHits?.length, 437);
+  assert.equal(phoneHits?.[0].at, 3.5);
   for (const id of [111, 112]) {
     assert.equal(score.songs.find(song => song.id === id)?.meter, '6/8');
   }

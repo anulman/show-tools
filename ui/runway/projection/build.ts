@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { columnName } from '../../../lib/performance/columns.js';
 import { decodeSongMapping } from '../../../lib/performance/compiled-song.js';
+import { PITCHED_MOTION_SLOT } from '../../../lib/performance/motion-instruments.js';
 import { readMusicXmlSong } from '../../../lib/performance/musicxml-song.js';
 import type { SongSource } from '../../../lib/performance/song-source.js';
 import { SET_SONGS } from '../../../songs/routes.js';
@@ -91,7 +92,18 @@ async function canonicalChart(id: string, xml: string) {
       || source.spreadsheetId !== song.chart.spreadsheetId || mapping.spreadsheetId !== source.spreadsheetId) {
     throw new Error(`Worksheet archive and chart identity disagree for ${id}`);
   }
-  const tab: SourceTab = { id: source.sheetId, title: source.sheetName, rows: source.values };
+  const binding = bindingsFor(source, mapping, song);
+  const phone = binding.defaults.Phone;
+  const pitchedGlockenspiel = phone && source.values[phone.arrangementRow - 1]?.[0]?.trim() === 'AF - Glockenspiel'
+    && song.externalSamples?.some(sample => sample.voiceId === 'glockenspiel' && sample.slot === PITCHED_MOTION_SLOT && !sample.asset);
+  const rows = [...source.values];
+  if (pitchedGlockenspiel) {
+    const authored = rows[phone.cueRow - 1];
+    const glockenspiel = rows[phone.arrangementRow - 1];
+    rows[phone.cueRow - 1] = Array.from({ length: Math.max(authored.length, glockenspiel.length) }, (_, column) =>
+      authored[column]?.trim() ? authored[column] : glockenspiel[column]?.replace(/\([A-G]#?[0-8]\)/g, '').trim() ?? '');
+  }
+  const tab: SourceTab = { id: source.sheetId, title: source.sheetName, rows };
   const view = scoreSource(tab);
   const bars = new Map(view.bars.map(bar => [bar.column, bar]));
   const { chart } = song;
@@ -121,7 +133,7 @@ async function canonicalChart(id: string, xml: string) {
     songId: song.id, spreadsheetId: source.spreadsheetId, leadInColumn: chart.leadInColumn, columns,
     chartVersion: createHash('sha256').update(xml).digest('hex'), profiles, takes,
   };
-  return { tab, view: { ...view, live }, binding: bindingsFor(source, mapping, song) };
+  return { tab, view: { ...view, live }, binding };
 }
 
 function repositorySong(id: string) {
