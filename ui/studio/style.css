@@ -8,7 +8,10 @@
 }
 
 .studio {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
   gap: 8px;
   max-width: 680px;
   margin-inline: auto;
@@ -47,11 +50,14 @@
   border-radius: 9px;
   background: var(--paper);
 }
+.studio .crt-cameras:not([hidden]) { display: flex; flex: 1; flex-direction: column; }
 .studio .crt-cameras-heading { margin-bottom: 6px; }
 .studio .crt-cameras-heading [role="status"] { font-size: 11px; }
-.studio .crt-camera-pads { gap: 5px; }
-.studio .crt-camera-pad { padding: 5px; gap: 4px; font-size: clamp(12px, 3.5vw, 14px); }
+.studio .crt-camera-pads:not(:empty) { display: flex; flex: 1; gap: 5px; }
+.studio .crt-camera-pad { flex: 1; padding: 5px; gap: 4px; font-size: clamp(12px, 3.5vw, 14px); }
 .studio .crt-camera-pad-label { flex-wrap: wrap; gap: 2px 4px; }
+.studio .crt-camera-preview { flex: 1; aspect-ratio: auto; min-block-size: 70px; }
+.studio .crt-camera-preview video { position: absolute; inset: 0; }
 .studio .crt-camera-preview-status { overflow-wrap: anywhere; }
 .studio .crt-camera-framing:not(:empty) { margin-top: 6px; padding-top: 6px; }
 .studio .birddog-feedback-error { color: #ffc2b2; }
@@ -74,6 +80,13 @@
 .studio-confirmation p { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
 .studio-confirmation #studio-confirm { background: #efc990; border-color: #efc990; color: #2a2113; font-weight: 700; }
 .studio-confirmation #studio-confirm:hover:enabled { background: #f9daac; }
+
+@media (max-width: 600px) and (min-height: 630px) {
+  .studio .crt-camera-pads { flex-direction: column; }
+  .studio .crt-camera-pad-preview { flex-direction: row; justify-content: flex-start; align-items: stretch; }
+  .studio .crt-camera-pad-label { flex: 0 0 84px; align-content: center; }
+  .studio .crt-camera-preview { min-inline-size: 0; width: auto; }
+}
 
 @media (max-width: 400px) {
   .studio .birddog-presets {
