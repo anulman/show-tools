@@ -1,4 +1,4 @@
-import type { BirdDogAction } from '../../lib/remote-performance/birddog-schema.js';
+import type { BirdDogAction, BirdDogRename } from '../../lib/remote-performance/birddog-schema.js';
 import type { CrtCamera } from '../../lib/remote-performance/crt-camera-schema.js';
 import { mountBirdDogGestures, type BirdDogNudge } from './birddog-gestures.js';
 
@@ -10,8 +10,9 @@ export function mountBirdDogPanel(options: {
   video: HTMLVideoElement;
   signal: AbortSignal;
   control: (action: BirdDogAction) => Promise<void>;
+  rename: (command: Omit<BirdDogRename, 'cameraId'>) => Promise<void>;
 }) {
-  const { video, signal, control } = options;
+  const { video, signal, control, rename } = options;
   const controls = document.createElement('div');
   controls.className = 'birddog-controls';
 
@@ -19,6 +20,11 @@ export function mountBirdDogPanel(options: {
   presetRow.className = 'birddog-presets';
   presetRow.setAttribute('role', 'group');
   presetRow.setAttribute('aria-label', 'Recall framing preset');
+
+  const nameStatus = document.createElement('p');
+  nameStatus.className = 'birddog-status';
+  nameStatus.setAttribute('role', 'status');
+  nameStatus.hidden = true;
 
   const confirmation = document.createElement('div');
   confirmation.className = 'birddog-confirmation';
@@ -73,10 +79,12 @@ export function mountBirdDogPanel(options: {
     select.focus();
   });
   saveRow.append(dirty);
-  controls.append(presetRow, trim, saveRow, confirmation, status);
+  controls.append(presetRow, nameStatus, trim, saveRow, confirmation, status);
 
   let presets: readonly Preset[] = [];
-  let recallButtons: HTMLButtonElement[] = [];
+  const rows = new Map<string, { recall: HTMLButtonElement; editor: HTMLSpanElement }>();
+  let editing: { id: string; expected: string } | undefined;
+  let naming = false;
   let adjusted = false;
   let choosingDestination = false;
   let pending: BirdDogAction['kind'] | undefined;
@@ -168,7 +176,7 @@ export function mountBirdDogPanel(options: {
     save.setAttribute('aria-expanded', String(choosingDestination));
     save.setAttribute('aria-disabled', String(!enabled || !adjusted || choosingDestination));
     confirm.setAttribute('aria-disabled', String(!enabled || !selected));
-    for (const element of recallButtons) element.setAttribute('aria-disabled', String(!enabled));
+    for (const { recall } of rows.values()) recall.setAttribute('aria-disabled', String(!enabled));
     for (const element of nudgeButtons) element.setAttribute('aria-disabled', String(!enabled));
     dirty.hidden = !adjusted;
     status.classList.toggle('birddog-status-error', failed);
@@ -182,6 +190,106 @@ export function mountBirdDogPanel(options: {
     if (status.textContent !== message) status.textContent = message;
   }
 
+  function reportName(message: string, error = false) {
+    nameStatus.textContent = message;
+    nameStatus.hidden = message.length === 0;
+    nameStatus.classList.toggle('birddog-status-error', error);
+  }
+
+  function setPresets(configured: readonly Preset[]) {
+    if (configured.length === presets.length && configured.every((option, index) =>
+      option.id === presets[index].id && option.label === presets[index].label)) return;
+    presets = configured;
+    const previous = select.value;
+    select.replaceChildren(new Option('Choose preset', ''), ...presets.map(option => new Option(option.label, option.id)));
+    select.value = presets.some(option => option.id === previous) ? previous : '';
+    for (const [id, row] of rows) {
+      if (presets.some(option => option.id === id)) continue;
+      if (editing?.id === id) editing = undefined;
+      row.recall.remove();
+      row.editor.remove();
+      rows.delete(id);
+    }
+    for (const { id, label } of presets) {
+      const row = rows.get(id) ?? addPreset(id);
+      row.recall.textContent = label;
+      row.recall.setAttribute('aria-label', `Recall ${label}`);
+    }
+  }
+
+  function addPreset(id: string) {
+    const recall = button(presetRow, '', () => void run({ kind: 'recall', preset: id }));
+    recall.title = 'Right-click or press F2 to rename';
+    recall.setAttribute('aria-keyshortcuts', 'F2');
+    const editor = document.createElement('span');
+    editor.className = 'birddog-name-editor';
+    editor.setAttribute('role', 'textbox');
+    editor.setAttribute('aria-label', 'Preset name');
+    editor.setAttribute('tabindex', '-1');
+    editor.hidden = true;
+    recall.after(editor);
+    const row = { recall, editor };
+    rows.set(id, row);
+
+    function startEditing() {
+      const option = presets.find(preset => preset.id === id);
+      if (!option || editing || naming || signal.aborted) return;
+      editing = { id, expected: option.label };
+      reportName('');
+      editor.contentEditable = 'plaintext-only';
+      editor.textContent = option.label;
+      recall.hidden = true;
+      editor.hidden = false;
+      editor.focus();
+      window.getSelection()?.selectAllChildren(editor);
+    }
+
+    recall.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      startEditing();
+    }, { signal });
+    recall.addEventListener('keydown', event => {
+      if (event.key !== 'F2') return;
+      event.preventDefault();
+      startEditing();
+    }, { signal });
+    editor.addEventListener('keydown', event => {
+      if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') editing = undefined;
+      editor.blur();
+      recall.focus();
+    }, { signal });
+    editor.addEventListener('blur', async () => {
+      const draft = editing;
+      const label = editor.innerText.trim();
+      editing = undefined;
+      editor.contentEditable = 'false';
+      editor.hidden = true;
+      recall.hidden = false;
+      if (draft?.id !== id || draft.expected === label || signal.aborted) return;
+      if (!label || label.length > 64 || /[\x00-\x1f\x7f]/.test(label)) {
+        reportName('Use a single-line preset name of 1–64 characters.', true);
+        return;
+      }
+      naming = true;
+      reportName('Saving preset name…');
+      try {
+        await rename({ presetId: id, expected: draft.expected, label });
+        if (signal.aborted) return;
+        setPresets(presets.map(option => option.id === id ? { id, label } : option));
+        render();
+        reportName(`Renamed preset to ${label}.`);
+      } catch (error) {
+        if (!signal.aborted) reportName(error instanceof Error ? error.message : 'Preset name was not confirmed.', true);
+      } finally {
+        naming = false;
+      }
+    }, { signal });
+    return row;
+  }
+
   select.addEventListener('change', render, { signal });
   document.addEventListener('visibilitychange', render, { signal });
   mountBirdDogGestures(video, { enabled: canAim, move: frame, signal });
@@ -190,20 +298,7 @@ export function mountBirdDogPanel(options: {
     controls,
     update(configured: readonly Preset[], connected: boolean) {
       available = connected;
-      if (configured.length !== presets.length || configured.some((option, index) =>
-        option.id !== presets[index].id || option.label !== presets[index].label)) {
-        presets = configured;
-        const previous = select.value;
-        const placeholder = new Option('Choose preset', '');
-        select.replaceChildren(placeholder, ...presets.map(option => new Option(option.label, option.id)));
-        select.value = presets.some(option => option.id === previous) ? previous : '';
-        presetRow.replaceChildren();
-        recallButtons = presets.map(option => {
-          const element = button(presetRow, option.label, () => void run({ kind: 'recall', preset: option.id }));
-          element.setAttribute('aria-label', `Recall ${option.label}`);
-          return element;
-        });
-      }
+      setPresets(configured);
       render();
     },
     setPlaying(value: boolean) {

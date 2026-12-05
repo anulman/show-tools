@@ -5,7 +5,8 @@ const label = Schema.NonEmptyString.check(Schema.isMaxLength(64), Schema.isPatte
   Schema.makeFilter(value => value.trim() === value));
 const sceneUuid = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i));
 const presetFields = { id, label };
-const preset = Schema.Struct({ ...presetFields, slot: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 63 })) });
+const slot = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 63 }));
+const preset = Schema.Struct({ ...presetFields, slot });
 const presetCount = Schema.isMinLength(1);
 const presetLimit = Schema.isMaxLength(16);
 const browserPreset = Schema.Struct(presetFields);
@@ -71,3 +72,8 @@ export const decodeBirdDogCommand = Schema.decodeUnknownSync(Schema.Struct({ cam
 export const decodeBirdDogFailure = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.NonEmptyString.check(Schema.isMaxLength(256)) }));
 export type BirdDogAction = typeof action.Type;
 export type BirdDogPreset = typeof preset.Type;
+
+const rename = Schema.Struct({ cameraId: id, presetId: id, expected: label, label });
+export const decodeBirdDogRename = Schema.decodeUnknownSync(rename, { onExcessProperty: 'error' });
+export type BirdDogRename = typeof rename.Type;
+export const decodeBirdDogStoredNames = Schema.decodeUnknownSync(Schema.Array(preset));

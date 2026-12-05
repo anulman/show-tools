@@ -10,7 +10,7 @@ import type { DeskView, NativePerformance, NativeTarget, InputIntentStatus, Inpu
 import type { ChannelId, ChannelSettings, ChartMetadata, Control, PracticeEvent, PracticeState, StartOptions, LiveEffectDefinition, VoiceEffectConfiguration } from '../../lib/performance/model.js';
 import type { InputAttachArgs, InputEventArgs, InputRevokeArgs } from './musical-input-policy.js';
 import { decodeCrtCameraSnapshot, type CrtCameraId } from '../../lib/remote-performance/crt-camera-schema.js';
-import { decodeBirdDogFailure, type BirdDogAction } from '../../lib/remote-performance/birddog-schema.js';
+import { decodeBirdDogFailure, type BirdDogAction, type BirdDogRename } from '../../lib/remote-performance/birddog-schema.js';
 
 async function readJson(response: Response): Promise<unknown> {
   const text = await response.text();
@@ -145,16 +145,26 @@ export class RemoteDesk {
     return snapshot;
   }
   async controlBirdDog(cameraId: CrtCameraId, action: BirdDogAction, signal: AbortSignal) {
+    return this.birdDogRequest('/api/crt-cameras/ptz', { cameraId, action }, signal,
+      'BirdDog action was not confirmed. Check framing before trying again.');
+  }
+
+  renameBirdDogPreset(command: BirdDogRename, signal: AbortSignal) {
+    return this.birdDogRequest('/api/crt-cameras/ptz/preset-name', command, signal, 'Preset name was not confirmed.');
+  }
+
+  private async birdDogRequest(path: string, command: BirdDogRename | { cameraId: CrtCameraId; action: BirdDogAction },
+    signal: AbortSignal, fallback: string) {
     if (this.connectionState.kind !== 'connected') throw new Error('Connect to the hardware desk first.');
-    const response = await fetch('/api/crt-cameras/ptz', {
+    const response = await fetch(path, {
       method: 'POST', cache: 'no-store', mode: 'same-origin', redirect: 'error',
       headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cameraId, action }),
+      body: JSON.stringify(command),
       signal: AbortSignal.any([signal, this.abort.signal]),
     });
     if (response.status === 204) return;
     const failure = await readJson(response).then(decodeBirdDogFailure).catch(() => undefined);
-    throw new Error(failure?.error ?? 'BirdDog action was not confirmed. Check framing before trying again.');
+    throw new Error(failure?.error ?? fallback);
   }
   async openCameraPreview(cameraId: CrtCameraId, offer: string, signal: AbortSignal) {
     if (this.connectionState.kind !== 'connected') throw new Error('Connect to the hardware desk first.');

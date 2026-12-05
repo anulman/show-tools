@@ -4,6 +4,7 @@ import { createGateway } from './gateway.js';
 import { CrtCameras } from './crt-cameras.js';
 import { CrtCameraPreviews } from './crt-camera-previews.js';
 import { BirdDogMotion } from './birddog-motion.js';
+import { BirdDogPresetNames } from './birddog-preset-names.js';
 import { BirdDogVisca } from './birddog-visca.js';
 import { PersistentDesk } from './controller.js';
 import { SongBindingAuthority, prepareSongBindings } from './song-bindings.js';
@@ -49,6 +50,8 @@ export async function serveProfile(input: SessionProfile) {
   const charts = new ChartOverrides(chartDirectory);
   const bindings = SongBindingAuthority.open(database);
   const chartPreviews = new Map<string, SongPreview>();
+  const ptz = profile.crtCameras?.birdDog;
+  let presetNames: BirdDogPresetNames | undefined;
   let initial;
   try {
     const authored = bindings.read();
@@ -62,14 +65,14 @@ export async function serveProfile(input: SessionProfile) {
       });
     }
     if (!initial) throw new Error('Initial chart preparation did not produce a song');
+    if (ptz) presetNames = BirdDogPresetNames.open(database + '.ptz-presets.sqlite');
   } catch (error) { bindings.close(); throw error; }
   const controller = new PersistentDesk(profile, initial.installed, { catalog, bindings, charts, chartPreviews, initialChart: initial.chart });
   const previews = profile.crtCameras?.preview && previewPassword ? new CrtCameraPreviews(profile.crtCameras, previewPassword) : undefined;
-  const ptz = profile.crtCameras?.birdDog;
   const birdDog = ptz && previews && new BirdDogMotion({
     ...ptz, port: new BirdDogVisca(ptz.host, { protocol: ptz.protocol, speed: ptz.speed }),
   });
-  const crtCameras = profile.crtCameras && new CrtCameras(profile.crtCameras, obsPassword, previews, birdDog);
+  const crtCameras = profile.crtCameras && new CrtCameras(profile.crtCameras, obsPassword, previews, birdDog, presetNames);
   const server = createGateway({ host: profile.host, port: profile.port, origin: profile.origin,
     token: Buffer.from(tokenFile.toString('utf8').trim()), staticRoot: root, tls, peripheralProfile: profile.peripheralProfile, crtCameras }, controller, {
       choices: () => controller.songChoices(), preview: id => controller.songPreview(id),

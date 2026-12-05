@@ -8,6 +8,7 @@ import { NodeWS } from '@effect/platform-node/NodeSocket';
 import { Schema } from 'effect';
 import { CrtCameraProfileSchema, decodeCrtCameraSnapshot } from '../crt-camera-schema.js';
 import { CrtCameras } from '../crt-cameras.js';
+import { BirdDogPresetNames } from '../birddog-preset-names.js';
 import { BirdDogMotion, type BirdDogPosition } from '../birddog-motion.js';
 import { CrtCameraPreviews, MAX_CAMERA_SDP_BYTES } from '../crt-camera-previews.js';
 import { createGateway } from '../gateway.js';
@@ -611,7 +612,15 @@ test('BirdDog framing works on air and OBS cuts continue during camera motion', 
       },
     },
   });
-  const api = await desk(t, new CrtCameras(profile, password, new CrtCameraPreviews(profile, password), motion));
+  const root = await mkdtemp(join(tmpdir(), 'ptz-names-'));
+  const namePath = join(root, 'presets.sqlite');
+  const api = await desk(t, new CrtCameras(profile, password, new CrtCameraPreviews(profile, password), motion,
+    BirdDogPresetNames.open(namePath)));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const rename = (label: string, options: { expected?: string; auth?: typeof headers; id?: string } = {}) =>
+    api.send(cameraPath + '/ptz/preset-name', { method: 'POST', headers: options.auth ?? headers,
+      body: JSON.stringify({ cameraId: 'close', presetId: options.id ?? 'keys', expected: options.expected ?? 'Keys', label }) });
+
   const ptz = (action: object, auth = headers, cameraId = 'close') => api.send(cameraPath + '/ptz',
     { method: 'POST', headers: auth, body: JSON.stringify({ cameraId, action }) });
   const nudge = { kind: 'nudge', pan: 1, tilt: 0, zoom: 0 };
@@ -642,6 +651,17 @@ test('BirdDog framing works on air and OBS cuts continue during camera motion', 
     await Promise.race([entered, recall.then(response => { assert.fail('Recall ended before the camera acknowledged it: ' + response.status); })]);
     assert.equal((await api.select('close')).status, 200);
     assert.equal((await ptz(nudge)).status, 409);
+    assert.equal((await rename('Piano', { auth: { ...headers, authorization: 'Bearer wrong' } })).status, 401);
+    assert.equal((await rename('Piano', { auth: { ...headers, origin: 'https://other.invalid' } })).status, 403);
+    assert.equal((await rename('Piano', { id: 'unknown' })).status, 404);
+    assert.equal((await rename('Two\nlines')).status, 400);
+    assert.equal((await rename('wide')).status, 409);
+    assert.equal((await rename('Piano')).status, 204);
+    assert.equal((await rename('Piano')).status, 204);
+    assert.equal((await rename('Stale edit')).status, 409);
+    const renamed = await api.read();
+    assert.equal(renamed.kind, 'ready');
+    assert.equal(renamed.cameras[1].ptz?.presets[1].label, 'Piano');
     assert.equal(obs.program, birdDogScene);
     assert.deepEqual(obs.programWrites, [birdDogScene.sceneUuid]);
   } finally { finishRecall(); }
@@ -650,6 +670,14 @@ test('BirdDog framing works on air and OBS cuts continue during camera motion', 
   assert.equal((await api.select('close')).status, 200);
   assert.equal(obs.program, birdDogScene);
   assert.deepEqual(mutations, ['nudge', 'save 1', 'recall 0', 'recall 1']);
+
+  const reopened = BirdDogPresetNames.open(namePath);
+  try {
+    assert.deepEqual(reopened.read('close', profile.birdDog.presets), [
+      { id: 'wide', slot: 0, label: 'Wide' }, { id: 'keys', slot: 1, label: 'Piano' },
+    ]);
+    assert.equal(reopened.read('close', [{ id: 'keys', slot: 2, label: 'Keys' }])[0].label, 'Keys');
+  } finally { reopened.close(); }
 });
 
 test('refuses Program cuts outside the active collection or with ambiguous main canvas scene identities', async t => {
