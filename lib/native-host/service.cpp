@@ -211,6 +211,7 @@ bool parse(Request& request,const Bytes& data) {
     double values[4]; for(int i=0;i<4;++i) { values[i]=f64(p+8+i*8); if(!std::isfinite(values[i]))return false; }
     if(effect.type==PF_EFFECT_SLAPBACK) effect.parameters.slapback={values[0],values[1],values[2]};
     else if(effect.type==PF_EFFECT_CHORUS) effect.parameters.chorus={values[0],values[1],values[2],values[3]};
+    else if(effect.type==PF_EFFECT_HALL_REVERB) effect.parameters.hall_reverb_wet=values[0];
     else return false;
     p+=40; left-=40;
   }
@@ -437,6 +438,8 @@ void owner(Shared& shared,InstrumentConfig config,uint32_t block,float input_lev
                 requested[0]=effect.type; requested[1]=effect.version;
                 if(effect.type==PF_EFFECT_SLAPBACK) {
                   const auto& p=effect.parameters.slapback; requested[2]=p.delay_ms; requested[3]=p.feedback; requested[4]=p.wet;
+                } else if(effect.type==PF_EFFECT_HALL_REVERB) {
+                  requested[2]=effect.parameters.hall_reverb_wet;
                 } else {
                   const auto& p=effect.parameters.chorus; requested[2]=p.rate_hz; requested[3]=p.depth_ms; requested[4]=p.base_delay_ms; requested[5]=p.wet;
                 }

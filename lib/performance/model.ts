@@ -64,7 +64,8 @@ export const DEFAULT_LIVE_PROFILE = 4;
 export const ROTATION_LIVE_PROFILE = 5;
 export type LiveEffectDefinition =
   | { readonly kind: 'slapback'; readonly delayMs: number; readonly feedback: number; readonly wet: number }
-  | { readonly kind: 'chorus'; readonly rateHz: number; readonly depthMs: number; readonly baseDelayMs: number; readonly wet: number };
+  | { readonly kind: 'chorus'; readonly rateHz: number; readonly depthMs: number; readonly baseDelayMs: number; readonly wet: number }
+  | { readonly kind: 'hall-reverb'; readonly wet: number };
 export interface VoiceEffectConfiguration { readonly profile: number; readonly effects: readonly LiveEffectDefinition[] }
 export interface VoiceEffectsState extends VoiceEffectConfiguration {
   readonly prepared: boolean;

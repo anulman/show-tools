@@ -1,3 +1,5 @@
+import { effectNames } from './voice-effects.js';
+import { chorus, hallReverb, slapback } from '../../lib/performance/vocal-effects.js';
 import type { CatalogDocument, SheetBinding, Voice, CueRow } from '../../lib/voice-catalog/model.js';
 import type { SheetCueRow, SheetVoiceRow } from '../../lib/voice-catalog/sheet-voices.js';
 import type { LiveEffectDefinition, PracticeState } from '../../lib/performance/model.js';
@@ -286,7 +288,7 @@ export function installVoiceLibrary(root: HTMLElement, options: VoiceLibraryOpti
     container.replaceChildren(el('h4', '', 'Ordered effects')); if (!draft) return;
     if (!draft.effects.length) container.append(el('p', 'vl-dry', 'Dry · no effects'));
     for (const [index, effect] of draft.effects.entries()) {
-      const stage = el('fieldset', 'vl-stage'); stage.append(el('legend', '', `${index + 1}. ${effect.kind === 'slapback' ? 'Slapback' : 'Chorus'}`));
+      const stage = el('fieldset', 'vl-stage'); stage.append(el('legend', '', `${index + 1}. ${effectNames[effect.kind]}`));
       function number(label: string, value: number, min: number, max: number, step: number, update: (value: number) => LiveEffectDefinition) {
         const input = el('input'); input.type = 'number'; input.value = String(value); input.min = String(min); input.max = String(max); input.step = String(step); input.required = true;
         input.dataset.fx = 'true'; input.inputMode = 'decimal'; input.setAttribute('aria-label', `${index + 1}. ${effect.kind}, ${label}`);
@@ -297,12 +299,13 @@ export function installVoiceLibrary(root: HTMLElement, options: VoiceLibraryOpti
         number('Delay · ms', effect.delayMs, 40, 250, 1, value => ({ ...(draft?.effects[index]?.kind === 'slapback' ? draft.effects[index] : effect), delayMs: value }));
         number('Feedback', effect.feedback, 0, .7, .01, value => ({ ...(draft?.effects[index]?.kind === 'slapback' ? draft.effects[index] : effect), feedback: value }));
         number('Wet', effect.wet, 0, 1, .01, value => ({ ...(draft?.effects[index]?.kind === 'slapback' ? draft.effects[index] : effect), wet: value }));
-      } else {
+      } else if (effect.kind === 'chorus') {
         number('Rate · Hz', effect.rateHz, .05, 5, .05, value => ({ ...(draft?.effects[index]?.kind === 'chorus' ? draft.effects[index] : effect), rateHz: value }));
         number('Depth · ms', effect.depthMs, 0, 9, .1, value => ({ ...(draft?.effects[index]?.kind === 'chorus' ? draft.effects[index] : effect), depthMs: value }));
         number('Delay · ms', effect.baseDelayMs, 10, 40, .1, value => ({ ...(draft?.effects[index]?.kind === 'chorus' ? draft.effects[index] : effect), baseDelayMs: value }));
         number('Wet', effect.wet, 0, 1, .01, value => ({ ...(draft?.effects[index]?.kind === 'chorus' ? draft.effects[index] : effect), wet: value }));
       }
+      if (effect.kind === 'hall-reverb') number('Wet', effect.wet, 0, 1, .01, wet => ({ ...effect, wet }));
       const actions = el('div', 'vl-stage-actions');
       function order(delta: number) {
         if (!draft) return; const effects = [...draft.effects]; const other = effects[index + delta]; const selected = effects[index];
@@ -315,11 +318,10 @@ export function installVoiceLibrary(root: HTMLElement, options: VoiceLibraryOpti
       actions.append(up, down, remove); stage.append(actions); container.append(stage);
     }
     const add = el('div', 'vl-stage-actions');
-    for (const kind of ['slapback', 'chorus'] satisfies readonly LiveEffectDefinition['kind'][]) {
-      const action = button(`+ ${kind === 'slapback' ? 'Slapback' : 'Chorus'}`, () => {
+    for (const factory of [slapback, chorus, hallReverb]) {
+      const action = button(`+ ${effectNames[factory().kind]}`, () => {
         if (!draft) return;
-        const effect: LiveEffectDefinition = kind === 'slapback' ? { kind, delayMs: 100, feedback: 0, wet: .25 } : { kind, rateHz: .8, depthMs: 5, baseDelayMs: 20, wet: .35 };
-        effectsChanged([...draft.effects, effect]); renderEffects(container); refreshStatus();
+        effectsChanged([...draft.effects, factory()]); renderEffects(container); refreshStatus();
       }); action.dataset.fx = 'true'; action.dataset.unavailable = String(draft.effects.length >= 64); add.append(action);
     }
     container.append(add, el('p', 'vl-note', 'Retained takes keep their recorded effects.')); refreshStatus();

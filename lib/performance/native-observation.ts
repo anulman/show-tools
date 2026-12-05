@@ -76,6 +76,7 @@ export function decodeNativeVoices(voiceInfo: readonly ArrayLike<number>[], effe
         const effect = effectInfo[profile][stage];
         if (effect[PF.VOICE_EFFECT_TYPE] === PF.EFFECT_SLAPBACK) return { kind: 'slapback', delayMs: effect[PF.VOICE_EFFECT_PARAMETER_0], feedback: effect[PF.VOICE_EFFECT_PARAMETER_1], wet: effect[PF.VOICE_EFFECT_PARAMETER_2] };
         if (effect[PF.VOICE_EFFECT_TYPE] === PF.EFFECT_CHORUS) return { kind: 'chorus', rateHz: effect[PF.VOICE_EFFECT_PARAMETER_0], depthMs: effect[PF.VOICE_EFFECT_PARAMETER_1], baseDelayMs: effect[PF.VOICE_EFFECT_PARAMETER_2], wet: effect[PF.VOICE_EFFECT_PARAMETER_3] };
+        if (effect[PF.VOICE_EFFECT_TYPE] === PF.EFFECT_HALL_REVERB) return { kind: 'hall-reverb', wet: effect[PF.VOICE_EFFECT_PARAMETER_0] };
         throw new Error('Unknown native voice effect');
       });
       return { profile, effects, prepared: data[PF.VOICE_PREPARED] === 1, revision: data[PF.VOICE_REVISION], activity: activity[data[PF.VOICE_ACTIVITY]] ?? 'standby',

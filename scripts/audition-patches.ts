@@ -14,7 +14,7 @@ export class AuditionError extends Error {
   constructor(readonly code: string, cause: string, readonly nextStep: string, readonly status: 'blocked' | 'needs-chief' = 'blocked') { super(cause); }
 }
 function fail(code: string, cause: string, nextStep: string, status: 'blocked' | 'needs-chief' = 'blocked'): never { throw new AuditionError(code, cause, nextStep, status); }
-const patchNames = ['tribulations-guitar', 'drunk-girls-rock-phrase', 'drunk-girls-rock-hold', 'slapback', 'chorus'] as const;
+const patchNames = ['tribulations-guitar', 'drunk-girls-rock-phrase', 'drunk-girls-rock-hold', 'slapback', 'chorus', 'hall-reverb'] as const;
 const decodePatchName = Schema.decodeUnknownOption(Schema.Literals(patchNames));
 type Patch = typeof patchNames[number];
 type Rate = 44100 | 48000;
@@ -91,7 +91,7 @@ export function readRegularFile(path: string, limit: number, kind: 'input' | 're
     return reject(`Cannot read the selected file: ${error instanceof Error ? error.message : String(error)}`);
   } finally { if (descriptor !== undefined) closeSync(descriptor); }
 }
-const descriptorSchema = Schema.Struct({ type: Schema.Literals(['tribulations_guitar', 'drunk_girls_rock_phrase', 'drunk_girls_rock_hold', 'slapback', 'chorus']),
+const descriptorSchema = Schema.Struct({ type: Schema.Literals(['tribulations_guitar', 'drunk_girls_rock_phrase', 'drunk_girls_rock_hold', 'slapback', 'chorus', 'hall_reverb']),
   version: Schema.Literal(1), maximumTailFrames: Schema.Int });
 const decodeDescriptor = Schema.decodeUnknownSync(descriptorSchema);
 export function decodeWave(bytes: Buffer) {

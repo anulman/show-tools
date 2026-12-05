@@ -4,7 +4,14 @@ import { VOICE_PROFILE_COUNT, type LiveEffectDefinition, type VoiceEffectConfigu
 export const slapback = (): LiveEffectDefinition => ({ kind: 'slapback', delayMs: 100, feedback: 0, wet: .25 });
 export const chorus = (): LiveEffectDefinition => ({ kind: 'chorus', rateHz: .8, depthMs: 5, baseDelayMs: 20, wet: .35 });
 
+export const hallReverb = (): LiveEffectDefinition => ({ kind: 'hall-reverb', wet: .51 });
+
 type VocalParts = Pick<CompiledSong, 'parts' | 'sourceProfiles'>;
+type EffectParts = VocalParts & Partial<Pick<CompiledSong, 'id'>>;
+
+export function sweepReverbProfile(song?: Pick<EffectParts, 'id' | 'parts'>): number | undefined {
+  return song?.id === 'someone-great' ? song.parts.find(part => part.id === 'sweep-synth')?.profile : undefined;
+}
 const vocalName = /^(backup )?(?:vocals|vox)(?: [1-9]\d*)?(?: \([^()]+\))?$/;
 
 function vocalNames(song?: VocalParts) {
@@ -27,12 +34,13 @@ export function applyBackupVocalWetMix(configurations: readonly VoiceEffectConfi
   });
 }
 
-export function initialVoiceEffects(song?: VocalParts): VoiceEffectConfiguration[] {
+export function initialVoiceEffects(song?: EffectParts): VoiceEffectConfiguration[] {
   const names = vocalNames(song);
+  const sweep = sweepReverbProfile(song);
   return Array.from({ length: VOICE_PROFILE_COUNT }, (_, profile) => {
     const name = names.get(profile) ?? '';
     const label = vocalName.exec(name);
-    const effects = label?.[1] ? fullyWetEffects([slapback(), chorus()]) : label ? [slapback()] : [];
+    const effects = profile === sweep ? [hallReverb()] : label?.[1] ? fullyWetEffects([slapback(), chorus()]) : label ? [slapback()] : [];
     return { profile, effects };
   });
 }

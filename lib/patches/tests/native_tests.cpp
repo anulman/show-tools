@@ -995,7 +995,37 @@ void rock_guitar_phrase_cuts_at_source_release() {
   require(pickup_energy > note_energy * .03, "the next softer attack opens the amp");
 }
 
+void hall_reverb_preserves_dry_and_snapshot() {
+  constexpr int rate = 8000;
+  auto reverb = make_hall_reverb(rate);
+  auto bypass = make_hall_reverb(rate, 0);
+  require(reverb && bypass && !make_hall_reverb(rate, 1.01), "valid hall settings only");
+  auto first = reverb->process({1, 1});
+  require(first.left == 1 && first.right == 1, "hall preserves the original attack");
+  for (int frame = 1; frame < 520; ++frame) reverb->process({});
+  auto restored = reverb->snapshot();
+  require(bool(restored), "hall reverb snapshot");
+  auto input = bypass->process({.25f, -.1f});
+  require(input.left == .25f && input.right == -.1f, "zero wet is exact bypass");
+  double energy = 0, stereo_energy = 0, late_energy = 0;
+  {
+    NoHeap guard;
+    for (uint64_t frame = 520; frame <= reverb->descriptor().maximum_tail_frames + 1; ++frame) {
+      const auto live = reverb->process({});
+      const auto replay = restored->process({});
+      require(live.left == replay.left && live.right == replay.right, "hall state replays sample exactly");
+      energy += double(live.left) * live.left + double(live.right) * live.right;
+      stereo_energy += std::pow(double(live.left - live.right), 2);
+      if (frame >= rate) late_energy += double(live.left) * live.left;
+      if (frame > reverb->descriptor().maximum_tail_frames)
+        require(live.left == 0 && live.right == 0, "hall stays silent after its declared tail");
+    }
+  }
+  require(energy > .001 && stereo_energy > 1.e-4 && late_energy > 1.e-7, "hall has a stereo tail beyond one second");
+}
+
 int main(int argc, char** argv) {
+  hall_reverb_preserves_dry_and_snapshot();
   rock_guitar_rack_preserves_state();
   rock_guitar_phrase_cuts_at_source_release();
   sustain_loop_blends_the_seam_and_attacks_once();

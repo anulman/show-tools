@@ -4,6 +4,7 @@ import { RequiredTuningBankSchema, TunerCommandSchema } from '../tuner/schema.js
 import { tunerCommandValues } from '../tuner/observation.js';
 import { backupVocalProfiles, fullyWetEffects } from '../performance/vocal-effects.js';
 import { CONTROL_IDS, type PracticeState, type VoiceEffectsState } from '../performance/model.js';
+import { writeVoiceEffect } from '../performance/voice-effect-wire.js';
 import { PF } from '../performance/wasm-abi.js';
 import { VoiceEffectDefinitionSchema } from './native-schema.js';
 import { InputAttachSchema, InputEventSchema, InputProducerKindSchema, InputRevokeSchema } from '../performance/input-bindings.js';
@@ -104,6 +105,7 @@ function profiles(configurations: readonly { readonly profile: number; readonly 
 	});
 	const count = ordered.reduce((sum, effects) => sum + effects.length, 0);
 	const bytes = Buffer.alloc(2 + 4 + 6 * 4 + 6 * 4 + count * PF.EFFECT_BYTES);
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	bytes.writeUInt16LE(10);
 	bytes.writeUInt32LE(count, 2);
 	let offset = 54;
@@ -117,11 +119,7 @@ function profiles(configurations: readonly { readonly profile: number; readonly 
 		if (!Number.isSafeInteger(revision) || revision < 1 || revision > 0xffffffff) throw new Error('Invalid voice revision');
 		bytes.writeUInt32LE(revision, 30 + i * 4);
 		for (const effect of effects) {
-			const values = effect.kind === 'slapback' ? [effect.delayMs, effect.feedback, effect.wet, 0] : [effect.rateHz, effect.depthMs, effect.baseDelayMs, effect.wet];
-			if (effect.wet < 0 || effect.wet > 1 || (effect.kind === 'slapback' && (effect.delayMs < 40 || effect.delayMs > 250 || effect.feedback < 0 || effect.feedback > .7)) || (effect.kind === 'chorus' && (effect.rateHz < .05 || effect.rateHz > 5 || effect.depthMs < 0 || effect.depthMs > 9 || effect.baseDelayMs < 10 || effect.baseDelayMs > 40))) throw new Error('Invalid voice effect');
-			bytes.writeUInt32LE(effect.kind === 'slapback' ? PF.EFFECT_SLAPBACK : PF.EFFECT_CHORUS, offset);
-			bytes.writeUInt32LE(1, offset + 4);
-			values.forEach((value, index) => bytes.writeDoubleLE(value, offset + 8 + index * 8));
+			writeVoiceEffect(view, offset, effect);
 			offset += PF.EFFECT_BYTES;
 		}
 	}

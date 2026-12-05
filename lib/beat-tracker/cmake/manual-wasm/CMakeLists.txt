@@ -20,6 +20,7 @@ add_executable(manual-clock
   "${repo_dir}/lib/performance/src/compiled_program.cpp"
   "${repo_dir}/lib/peripherals/src/peripheral_controls.cpp"
   "${repo_dir}/lib/patches/src/patch_engine.cpp"
+  "${repo_dir}/lib/patches/src/hall_reverb.cpp"
   "${repo_dir}/lib/patches/src/drunk_girls_rock_guitar.cpp"
   "${repo_dir}/lib/patches/src/tribulations_guitar.cpp"
   "${repo_dir}/lib/patches/src/tribulations_amp.cpp"
