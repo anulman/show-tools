@@ -36,6 +36,7 @@ class Program {
   void start(int start_bar, int count_in_beats, double frame, double bpm, int end_bar = 0, int preflight_step = -1) noexcept;
   int first_missing_preflight_step() const noexcept;
   int preflight_reference_midi() const noexcept { return preflight_reference_midi_; }
+  bool reference_only() const noexcept { return preflight_count_ == 0 && preflight_reference_midi_ >= 0; }
   int preflight_bars(int step) const noexcept;
   bool preflight_ready(int step) const noexcept;
   int gesture_preflight_button(int step) const noexcept;

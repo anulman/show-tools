@@ -30,6 +30,8 @@ export function musicXmlSourceView(document: Pick<Awaited<ReturnType<typeof read
     put(`A${row}`, cue.buttonId, song.chart.controlNames[cue.buttonId]);
     put(cue.source.a1, cue.source.text, cue.source.note);
   }
+  const reference = song.preflight?.referenceSource;
+  if (reference) put(reference.a1, reference.text, reference.note);
   for (const window of song.rotation?.windows ?? []) {
     for (const source of [...window.sources, window.source, window.endSource]) {
       const row = source.a1.replace(/^[A-Z]+/, '');

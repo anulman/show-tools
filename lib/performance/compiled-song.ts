@@ -2,7 +2,7 @@ import { readArrangementRhythm } from './arrangement-rhythm.js';
 import { Schema } from 'effect';
 import { CONTROL_IDS, type Chart, type ChartBar, type ChartSection } from './model.js';
 import { PF } from './wasm-abi.js';
-import { parsePreflightCue, parseSheetCues, type SheetCue } from './sheet-cues.js';
+import { parseStandaloneReference, parsePreflightCue, parseSheetCues, type SheetCue } from './sheet-cues.js';
 import { compileSheetFollow } from './sheet-follow.js';
 import { columnName } from './columns.js';
 import { ExternalSampleAssetSchema, decodeExternalSampleWav } from './external-assets.js';
@@ -139,6 +139,7 @@ const TakeSchema = Schema.Struct({
 });
 const PreflightSchema = Schema.Struct({
   referenceMidi: Schema.NullOr(Schema.Int),
+  referenceSource: Schema.optionalKey(SourceRefSchema),
   cues: list(Schema.Struct({ buttonId: ButtonSchema, takeId: Schema.String, source: SourceRefSchema })),
 });
 type Preflight = typeof PreflightSchema.Type;
@@ -506,7 +507,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
     }
     for (const bar of [{ bar: 0, cues: song.chart.leadInCues }, ...song.chart.bars]) for (const button of ['L1', 'L2', 'R1', 'R2'] satisfies (keyof typeof bar.cues)[]) {
       const key = `${bar.bar}/${button}`, text = bar.cues[button];
-      if (bar.bar === 0 && (preparation.some(entry => entry.buttonId === button) || song.followTracks?.some(track => track.buttonId === button)
+      if (bar.bar === 0 && (preparation.some(entry => entry.buttonId === button) || text === song.preflight?.referenceSource?.text.trim() || song.followTracks?.some(track => track.buttonId === button)
         || text === 'follow' && [...song.loopFollowTracks ?? [], ...song.rhythmFollowTracks ?? []].some(track => track.buttonId === button))) continue;
       const parsed = parseSheetCues(text, song.meter.numerator);
       const beats = noteCells.get(key);
@@ -551,7 +552,11 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
   unique(song.parts.map(part => part.id), 'part'); unique(song.parts.map(part => String(part.profile)), 'effect profile');
   const sourceValid = (source: typeof SourceRefSchema.Type) => source.sheetId === song.source.sheetId && /^[A-Z]+[1-9]\d*$/.test(source.a1);
   if (song.preflight) {
-    if (song.notationVersion !== 'terse-v2' || !preparation.length || preparation.length > 4
+    const { referenceSource, referenceMidi } = song.preflight;
+    if (referenceSource && (!sourceValid(referenceSource) || coordinate(referenceSource.a1).column > song.chart.leadInColumn
+      || referenceMidi === null || parseStandaloneReference(referenceSource.text) !== referenceMidi))
+      throw new Error('Reference note disagrees with its authored lead-in.');
+    if ((preparation.length > 0 && song.notationVersion !== 'terse-v2') || (!preparation.length && !referenceSource) || preparation.length > 4
       || preparedTakeIds.size !== preparation.length || new Set(preparation.map(entry => entry.buttonId)).size !== preparation.length
       || song.noteBanks?.some(bank => bank.capture?.requiredBeforeStart)) throw new Error('Invalid pre-song capture sequence.');
     let previousRow = 0;
@@ -562,7 +567,7 @@ export function decodeCompiledSong(input: unknown): CompiledSong {
       const commit = song.cues.find(cue => cue.id === take?.commitCueId);
       const { column, row } = coordinate(entry.source.a1);
       if (!parsed || !sourceValid(entry.source) || column !== song.chart.leadInColumn || row <= previousRow
-        || (index === 0 ? parsed.referenceMidi !== song.preflight.referenceMidi : parsed.referenceMidi !== null)
+        || (parsed.referenceMidi !== (index === 0 && !referenceSource ? referenceMidi : null))
         || entry.source.text.trim() !== song.chart.leadInCues[entry.buttonId]
         || !take || take.sourceName !== parsed.sourceName || take.retention !== 'variant' || take.phraseAnchorTakeId !== take.id
         || !samePoint(take.begin, { bar: parsed.beat === 0 ? 1 : 0, beat: parsed.beat }) || !take.captureEnd || !samePoint(take.captureEnd, { bar: parsed.bars + 1, beat: 0 })
@@ -1200,6 +1205,21 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   const repeatBarsByCue = new Map<string, NonNullable<SheetCue['repeatBars']>>();
   const playbackPhrasesByCue = new Map<string, NonNullable<SheetCue['playbackPhrases']>>();
   const authoredCues: (typeof AuthoredCueSchema.Type)[] = [];
+  const referenceColumns = sectionRow.slice(0, mapping.leadInColumn - 1).flatMap((label, index) =>
+    label.trim() === 'Tuner' ? [index + 1] : []);
+  referenceColumns.push(mapping.leadInColumn);
+  const standaloneReferences = referenceColumns.flatMap(column => source.values.flatMap((_row, index) => {
+    const cell = ref(index + 1, column);
+    const midi = parseStandaloneReference(cell.text);
+    if (midi !== null) return [{ cell, midi }];
+    if (cell.text.trim().startsWith('ref(') && !parsePreflightCue(cell.text, mapping.meter.numerator))
+      issue('preflight-reference', 'Write a reference note such as ref(b3).', cell);
+    return [];
+  }));
+  const [standaloneReference, duplicateReference] = standaloneReferences;
+  if (duplicateReference) issue('preflight-reference', 'Write one reference note in the Tuner or Lead-in column.', duplicateReference.cell);
+  if (standaloneReference && mapping.tunedNotes?.capture.requiredBeforeStart)
+    issue('preflight-tuning', 'The required tuning bank already supplies reference tones.', standaloneReference.cell);
   const stagedPreparation: Array<{ buttonId: CompiledCue['buttonId']; voiceId: string; source: CompiledCue['source']; spec: NonNullable<ReturnType<typeof parsePreflightCue>> }> = [];
   const usedOverrides = new Set<string>();
   const tunedNotes = mapping.tunedNotes;
@@ -1260,6 +1280,7 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     for (const [bar, column] of [[0, mapping.leadInColumn], ...chronological]) {
       const location = ref(cueRow, column), text = location.text.trim();
       if (!text || (bar === 0 && ((track && !combinedArm) || (text === 'follow' && stagedLoopFollow.has(buttonId))))) continue;
+      if (bar === 0 && parseStandaloneReference(text) !== null) continue;
       if (bar === 0 && mapping.notationVersion === 'terse-v2') {
         const spec = parsePreflightCue(text, mapping.meter.numerator);
         if (spec) { stagedPreparation.push({ buttonId, voiceId, source: location, spec }); continue; }
@@ -1399,7 +1420,8 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     const deferred = unboundPad ? undefined : mapping.deferredRows.find(d => d.row === row);
     for (const column of candidates) {
       const cell = ref(row, column);
-      if (!cell.text.trim() || boundKnobCells.has(cell.a1) || cell.a1 === tail?.source.a1) continue;
+      if (!cell.text.trim() || boundKnobCells.has(cell.a1) || cell.a1 === tail?.source.a1
+        || cell.a1 === standaloneReference?.cell.a1) continue;
       issue(deferred ? 'deferred-control' : 'unbound-control',
         deferred?.reason ?? (unboundPad ? 'This pad cue needs an explicit executable binding.' : 'This control row needs an explicit executable binding or operator-approved deferral.'),
         cell, deferred ? 'info' : 'error', row === 17 ? 'Filters / Video / Performance Engine' : 'Performance Engine');
@@ -1462,7 +1484,8 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
   for (const [index, entry] of stagedPreparation.entries()) {
     const { spec, source, buttonId, voiceId } = entry;
     const { sourceName } = spec;
-    if (index > 0 && spec.referenceMidi !== null) issue('preflight-reference', 'Put the reference before the first pre-song capture.', source);
+    if ((index > 0 || standaloneReference) && spec.referenceMidi !== null)
+      issue('preflight-reference', 'Write one reference note, either alone or before the first pre-song capture.', source);
     if (spec.bars + 1 > finalBar) issue('preflight-length', 'The count-in take is longer than the compiled session supports.', source);
     if (tunedNotes?.capture.requiredBeforeStart) issue('preflight-tuning', 'Use either counted pre-song takes or a required tuning bank in a chart.', source);
     if (takes.some(take => take.voiceId === voiceId && take.sourceName === sourceName)) issue('preflight-source', 'Use distinct names for lead-in and in-song captures on a pad.', source);
@@ -1910,7 +1933,11 @@ export async function compileSheetsSong(sourceInput: unknown, mappingInput: unkn
     ...(terminalStops.length ? { terminalStops } : {}),
     ...(tail === undefined ? {} : { tail }),
     ...(knobCues.length ? { knobCues } : {}),
-    ...(preparation.length ? { preflight: { referenceMidi: stagedPreparation[0].spec.referenceMidi, cues: preparation } } : {}),
+    ...(preparation.length || standaloneReference ? { preflight: {
+      referenceMidi: standaloneReference?.midi ?? stagedPreparation[0].spec.referenceMidi,
+      ...(standaloneReference ? { referenceSource: standaloneReference.cell } : {}),
+      cues: preparation,
+    } } : {}),
     ...(followTracks.length ? { followTracks } : {}),
     ...(loopFollowTracks.length ? { loopFollowTracks } : {}),
     ...(rhythmFollowTracks.length ? { rhythmFollowTracks } : {}),
@@ -1930,6 +1957,10 @@ export function inspectCompiledSong(input: unknown): string {
   const song = decodeCompiledSong(input);
   const lines = [`${song.title} (${song.id})`, `Schema ${song.schemaVersion} · ${song.notationVersion} · ${song.executable ? 'executable' : 'BLOCKED'}`,
     `Source ${song.source.sheetName} / gid ${song.source.sheetId} / ${song.source.digest}`, `Range ${song.chart.bars[0]?.bar ?? '?'}..${song.chart.bars.at(-1)?.bar ?? '?'} · ${song.meter.numerator}/${song.meter.denominator}`];
+  if (song.preflight?.referenceSource) {
+    const { a1, text } = song.preflight.referenceSource;
+    lines.push(`PRE-SONG REFERENCE	${a1}	${text}`);
+  }
   for (const cue of song.preflight?.cues ?? []) lines.push(`PRE-SONG CAPTURE\t${cue.source.a1}\t${cue.source.text}\t${cue.takeId}`);
   for (const cue of song.knobCues ?? []) lines.push(`KNOB CUE\t${cue.source.a1}\t${cue.direction}\t${cue.action} ${cue.voiceIds.join(', ')}\t${cue.execution}`);
   for (const stop of song.terminalStops ?? []) lines.push(`TERMINAL STOP\t${stop.a1}\t${stop.text}\ttransport end; no extra measure`);

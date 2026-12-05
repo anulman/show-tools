@@ -222,7 +222,8 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       cursor += 2 + uint64_t(follow_count) * follow_fields;
     } else if (data[cursor] == PF_COMPILED_PREFLIGHT_MAGIC) {
       if (preflight_offset || data[1] != PF_COMPILED_VERSION || fields - cursor < 3
-        || !whole(data[cursor + 1], data[8]) || data[cursor + 1] < 1 || !whole(data[cursor + 2] + 1, 116)) return nullptr;
+        || !whole(data[cursor + 1], data[8]) || !whole(data[cursor + 2] + 1, 116)
+        || (data[cursor + 1] == 0 && data[cursor + 2] < 0)) return nullptr;
       preflight_offset = cursor; preflight_count = int(data[cursor + 1]); preflight_midi = int(data[cursor + 2]);
       cursor += 3 + uint64_t(preflight_count);
     } else if (data[cursor] == PF_COMPILED_TUNING_MAGIC || data[cursor] == PF_COMPILED_TUNING_GAIN_MAGIC) {
@@ -329,7 +330,7 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
     } else return nullptr;
     if (cursor > fields) return nullptr;
   }
-  if (tuning_setup.count && (preflight_count || !note_count)) return nullptr;
+  if (tuning_setup.count && (preflight_offset || !note_count)) return nullptr;
   for (int button = 0; button < PF_CHANNELS; ++button) {
     if (!index(data[12 + button], PF_CHANNELS)) return nullptr;
     for (int previous = 0; previous < button; ++previous) if (data[12 + previous] == data[12 + button]) return nullptr;

@@ -15,7 +15,8 @@ import type { LiveEffectDefinition, VoiceEffectConfiguration } from '../../perfo
 import { decodeSessionProfile } from '../session-profile.js';
 import { serveProfile } from '../server.js';
 import { decodeDeskBootstrap, decodeDeskPublication, decodeSongPreview } from '../session-schema.js';
-import { installedPackage, sessionProfile, until } from './session-fixture.js';
+import { finishChartReference, installedPackage, sessionProfile, until } from './session-fixture.js';
+import dyc from '../../../songs/dance-yrself-clean.js';
 import { buildSessionBundles } from '../../../scripts/session-bundles.js';
 
 async function fixture() {
@@ -25,7 +26,7 @@ async function fixture() {
   await new Promise<void>(resolve => reservation.close(() => resolve()));
   const port = address.port;
   const profile = { ...sessionProfile(directory), port, origin: `http://127.0.0.1:${port}` };
-  const files = installedPackage();
+  const files = installedPackage(dyc.compiled);
   await mkdir(profile.staticRoot);
   await writeFile(join(profile.staticRoot, 'index.html'), '<title>Desk</title>');
   await writeFile(profile.tokenFile, '0123456789abcdef0123456789abcdef', { mode: 0o600 });
@@ -507,6 +508,7 @@ test('installed catalog switches all three songs while stopped without replacing
       return until(() => producer()?.lastSequence === observationSequence ? true : undefined, 'native did not acknowledge the physical observation');
     };
     assert.equal((await command('start', { bpm: 240, startBar: 1, endBar: 4, countInBars: 1 })).outcome, 'applied');
+    await finishChartReference(app.controller, target);
     await until(() => performance().recording ? true : undefined, 'DYC opening recording did not start');
     assert.equal((await command('stop', {})).outcome, 'applied');
     await button(true);

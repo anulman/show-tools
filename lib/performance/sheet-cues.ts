@@ -88,6 +88,17 @@ export function parseSheetCues(text: string, beatsPerBar = 4): CueParse {
   return { kind: 'parsed', actions };
 }
 
+function referenceMidi(letter: string, accidental: string, octave: string): number | null {
+  const natural = [0, 2, 4, 5, 7, 9, 11]['CDEFGAB'.indexOf(letter.toUpperCase())];
+  const midi = (Number(octave) + 1) * 12 + natural + (accidental === '#' ? 1 : accidental === 'b' ? -1 : 0);
+  return midi >= 0 && midi <= 115 ? midi : null;
+}
+
+export function parseStandaloneReference(text: string): number | null {
+  const match = /^ref\(([A-Ga-g])([#b]?)(-?[0-9])\)$/.exec(text.trim());
+  return match ? referenceMidi(match[1], match[2], match[3]) : null;
+}
+
 /** One counted take, with an optional reference placed before it in the same lead-in cell. */
 export function parsePreflightCue(text: string, beatsPerBar = 4) {
   const match = /^(?:ref\(([A-Ga-g])([#b]?)(-?[0-9])\)\s+)?pre\(([A-Za-z][A-Za-z0-9_-]*)\)(u|[1-9]\d*[e&a]?)(?:~([1-4])b)?$/.exec(text.trim());
@@ -95,11 +106,7 @@ export function parsePreflightCue(text: string, beatsPerBar = 4) {
   const gesture = match[5] === 'u';
   const beat = gesture ? 0 : position(match[5], 0, beatsPerBar);
   if (beat === null || (beat !== 0 && beat < beatsPerBar - 1) || (gesture && !match[6])) return null;
-  let referenceMidi: number | null = null;
-  if (match[1]) {
-    const natural = [0, 2, 4, 5, 7, 9, 11]['CDEFGAB'.indexOf(match[1].toUpperCase())];
-    referenceMidi = (Number(match[3]) + 1) * 12 + natural + (match[2] === '#' ? 1 : match[2] === 'b' ? -1 : 0);
-    if (referenceMidi < 0 || referenceMidi > 115) return null;
-  }
-  return { referenceMidi, sourceName: match[4], gesture, beat, bars: Number(match[6] ?? 2) };
+  const midi = match[1] ? referenceMidi(match[1], match[2], match[3]) : null;
+  if (match[1] && midi === null) return null;
+  return { referenceMidi: midi, sourceName: match[4], gesture, beat, bars: Number(match[6] ?? 2) };
 }
