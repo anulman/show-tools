@@ -231,18 +231,12 @@
 .birddog-controls button{min-height:44px;padding:6px 9px}
 .birddog-controls button[aria-disabled=true]{cursor:default;opacity:.45}
 .birddog-controls button[aria-disabled=true]:hover{background:#f6f8f0}
-.birddog-presets,.birddog-save{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.birddog-presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .birddog-presets :is(button,.birddog-name-editor){min-width:64px;max-width:100%;overflow-wrap:anywhere}
 .birddog-name-editor{min-height:44px;padding:12px 9px;border:1px solid var(--line);border-radius:4px;background:var(--paper);cursor:text}
 .birddog-name-editor:focus{outline:2px solid currentColor;outline-offset:-2px}
-.birddog-confirmation{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px;border:1px solid #d8b88a;border-radius:4px}
-.birddog-confirmation :is(select,span){flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
-.birddog-confirmation select{min-height:44px;padding:6px;background:var(--paper)}
-.birddog-trim summary{display:list-item;cursor:pointer;padding:11px 0;min-height:44px}
-.birddog-nudges{display:flex;flex-wrap:wrap;gap:4px}
-.birddog-nudges button{width:44px;font-size:16px;line-height:1}
-.birddog-status,.birddog-dirty{margin:0;color:var(--muted);overflow-wrap:anywhere}
-.birddog-dirty,.birddog-status-error{color:#854b3c}
+.birddog-status{margin:0;color:var(--muted);overflow-wrap:anywhere}
+.birddog-status-error{color:#854b3c}
 @media(max-width:700px){
   .crt-cameras{margin-bottom:12px;padding:12px}
   .crt-camera-pad{min-height:64px;padding-inline:6px;font-size:clamp(12px,3.6vw,16px)}
@@ -306,7 +300,8 @@
 [data-desk-mode=hardware] .pad-take-plan,
 [data-desk-mode=hardware] .pad-cue code,
 [data-desk-mode=hardware] #recording-controls{display:none}
-[data-desk-mode=hardware] .topline :is(#song-select,#desk-song-select){flex:1;max-width:20rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-desk-mode=hardware] .topline{flex-wrap:nowrap}
+[data-desk-mode=hardware] .topline :is(#song-select,#desk-song-select){order:0;flex:1;min-width:0;max-width:20rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 [data-desk-mode=hardware] .transport{align-items:center;padding-bottom:16px}
 [data-desk-mode=hardware] .transport-actions{grid-template-columns:1fr auto;min-width:0}
 [data-desk-mode=hardware] #phone-motion-recovery{grid-column:1/-1}

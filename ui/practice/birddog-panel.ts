@@ -1,9 +1,10 @@
 import type { BirdDogAction, BirdDogRename } from '../../lib/remote-performance/birddog-schema.js';
 import type { CrtCamera } from '../../lib/remote-performance/crt-camera-schema.js';
-import { mountBirdDogGestures, type BirdDogNudge } from './birddog-gestures.js';
+import { mountBirdDogGestures } from './birddog-gestures.js';
 
 type Preset = NonNullable<CrtCamera['ptz']>['presets'][number];
 type GestureAction = Extract<BirdDogAction, { kind: 'aim' | 'zoom' }>;
+type PanelAction = GestureAction | Extract<BirdDogAction, { kind: 'recall' }>;
 const limit = (value: number, maximum: number) => Math.max(-maximum, Math.min(value, maximum));
 
 export function mountBirdDogPanel(options: {
@@ -26,68 +27,17 @@ export function mountBirdDogPanel(options: {
   nameStatus.setAttribute('role', 'status');
   nameStatus.hidden = true;
 
-  const confirmation = document.createElement('div');
-  confirmation.className = 'birddog-confirmation';
-  const confirmLabel = document.createElement('span');
-  const select = document.createElement('select');
-  select.setAttribute('aria-label', 'Preset to overwrite');
-  confirmation.append(select, confirmLabel);
-  const confirm = button(confirmation, 'Overwrite preset', () => {
-    if (!choosingDestination || !preset() || !canMove()) return;
-    save.focus();
-    void run({ kind: 'save', preset: select.value });
-  });
-  button(confirmation, 'Cancel', () => {
-    choosingDestination = false;
-    render();
-    save.focus();
-  });
-
-  const trim = document.createElement('details');
-  trim.className = 'birddog-trim';
-  const summary = document.createElement('summary');
-  summary.textContent = 'Trim controls';
-  const nudges = document.createElement('div');
-  nudges.className = 'birddog-nudges';
-  trim.append(summary, nudges);
-  const directions: readonly { label: string; text: string; delta: BirdDogNudge }[] = [
-    { label: 'Pan left', text: '←', delta: { pan: -1, tilt: 0, zoom: 0 } },
-    { label: 'Tilt up', text: '↑', delta: { pan: 0, tilt: 1, zoom: 0 } },
-    { label: 'Tilt down', text: '↓', delta: { pan: 0, tilt: -1, zoom: 0 } },
-    { label: 'Pan right', text: '→', delta: { pan: 1, tilt: 0, zoom: 0 } },
-    { label: 'Zoom out', text: '−', delta: { pan: 0, tilt: 0, zoom: -1 } },
-    { label: 'Zoom in', text: '+', delta: { pan: 0, tilt: 0, zoom: 1 } },
-  ];
-  const nudgeButtons = directions.map(({ label, text, delta }) => {
-    const element = button(nudges, text, () => move(delta));
-    element.setAttribute('aria-label', label);
-    return element;
-  });
   const status = document.createElement('p');
   status.className = 'birddog-status';
   status.setAttribute('role', 'status');
-  const saveRow = document.createElement('div');
-  saveRow.className = 'birddog-save';
-  const dirty = document.createElement('span');
-  dirty.className = 'birddog-dirty';
-  dirty.textContent = 'Unsaved framing';
-  const save = button(saveRow, 'Save…', () => {
-    if (!canMove() || !adjusted || choosingDestination) return;
-    select.value = '';
-    choosingDestination = true;
-    render();
-    select.focus();
-  });
-  saveRow.append(dirty);
-  controls.append(presetRow, nameStatus, trim, saveRow, confirmation, status);
+  status.hidden = true;
+  controls.append(presetRow, nameStatus, status);
 
   let presets: readonly Preset[] = [];
   const rows = new Map<string, { recall: HTMLButtonElement; editor: HTMLSpanElement }>();
   let editing: { id: string; expected: string } | undefined;
   let naming = false;
-  let adjusted = false;
-  let choosingDestination = false;
-  let pending: BirdDogAction['kind'] | undefined;
+  let pending: PanelAction['kind'] | undefined;
   let result = '';
   let failed = false;
   let available = false;
@@ -103,10 +53,6 @@ export function mountBirdDogPanel(options: {
     return element;
   }
 
-  function preset() {
-    return presets.find(option => option.id === select.value);
-  }
-
   function canAim() {
     return !signal.aborted && !document.hidden && available && playing
       && !video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
@@ -114,10 +60,6 @@ export function mountBirdDogPanel(options: {
 
   function canMove() {
     return canAim() && !pending;
-  }
-
-  function move(delta: BirdDogNudge) {
-    void run({ kind: 'nudge', ...delta });
   }
 
   function frame(action: GestureAction) {
@@ -136,26 +78,22 @@ export function mountBirdDogPanel(options: {
       queuedGestures.pop();
   }
 
-  async function run(action: BirdDogAction) {
+  async function run(action: PanelAction) {
     if (!canMove()) return;
     pending = action.kind;
-    choosingDestination = false;
     result = '';
     failed = false;
     render();
     try {
       await control(action);
       if (signal.aborted) return;
-      adjusted = action.kind !== 'recall' && action.kind !== 'save';
-      const label = (action.kind === 'recall' || action.kind === 'save') &&
-        presets.find(option => option.id === action.preset)?.label;
-      if (label) result = action.kind === 'save' ? `Saved ${label}.` : `Recalled ${label}.`;
+      const label = action.kind === 'recall' && presets.find(option => option.id === action.preset)?.label;
+      if (label) result = `Recalled ${label}.`;
     } catch (error) {
       if (signal.aborted) return;
       failed = true;
       queuedGestures.length = 0;
-      result = action.kind === 'save' ? 'Preset save unconfirmed.'
-        : action.kind === 'recall' ? 'Preset recall unconfirmed.' : 'Camera adjustment unconfirmed.';
+      result = action.kind === 'recall' ? 'Preset recall unconfirmed.' : 'Camera adjustment unconfirmed.';
       if (error instanceof Error && error.message) result += ` ${error.message}`;
     } finally {
       pending = undefined;
@@ -168,26 +106,15 @@ export function mountBirdDogPanel(options: {
 
   function render() {
     const enabled = canMove();
-    const selected = preset();
-    if (!enabled) choosingDestination = false;
-    confirmation.hidden = !choosingDestination;
-    confirmLabel.hidden = !selected;
-    confirmLabel.textContent = selected ? `Replace the framing saved in ${selected.label}?` : '';
-    save.setAttribute('aria-expanded', String(choosingDestination));
-    save.setAttribute('aria-disabled', String(!enabled || !adjusted || choosingDestination));
-    confirm.setAttribute('aria-disabled', String(!enabled || !selected));
     for (const { recall } of rows.values()) recall.setAttribute('aria-disabled', String(!enabled));
-    for (const element of nudgeButtons) element.setAttribute('aria-disabled', String(!enabled));
-    dirty.hidden = !adjusted;
     status.classList.toggle('birddog-status-error', failed);
-    const message = pending === 'save' ? 'Saving preset…'
-      : pending === 'recall' ? 'Recalling preset…'
-      : pending ? 'Adjusting framing…'
+    const message = pending === 'recall' ? 'Recalling preset…'
       : failed ? result
       : !playing ? 'Waiting for camera preview.'
-        : !available ? 'Camera controls unavailable.'
-        : result || 'Drag to aim. Scroll or pinch to zoom.';
+      : !available ? 'Camera controls unavailable.'
+      : result;
     if (status.textContent !== message) status.textContent = message;
+    status.hidden = message.length === 0;
   }
 
   function reportName(message: string, error = false) {
@@ -200,9 +127,6 @@ export function mountBirdDogPanel(options: {
     if (configured.length === presets.length && configured.every((option, index) =>
       option.id === presets[index].id && option.label === presets[index].label)) return;
     presets = configured;
-    const previous = select.value;
-    select.replaceChildren(new Option('Choose preset', ''), ...presets.map(option => new Option(option.label, option.id)));
-    select.value = presets.some(option => option.id === previous) ? previous : '';
     for (const [id, row] of rows) {
       if (presets.some(option => option.id === id)) continue;
       if (editing?.id === id) editing = undefined;
@@ -290,7 +214,6 @@ export function mountBirdDogPanel(options: {
     return row;
   }
 
-  select.addEventListener('change', render, { signal });
   document.addEventListener('visibilitychange', render, { signal });
   mountBirdDogGestures(video, { enabled: canAim, move: frame, signal });
 

@@ -162,7 +162,6 @@ export async function mountDesk(options: DeskMountOptions = {}) {
     panel: requiredElement('#crt-cameras', HTMLElement),
     pads: requiredElement('#crt-camera-pads', HTMLElement),
     status: requiredElement('#crt-cameras-status', HTMLElement),
-    header: requiredElement('.topline', HTMLElement, elements['practice-desk']),
   }, mountSignal) : undefined;
   let remoteDemoChanging = false;
   let remoteDemoDownloading = false;
