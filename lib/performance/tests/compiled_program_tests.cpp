@@ -551,9 +551,20 @@ void guaranteed_stop_uses_one_authored_boundary() {
   }
   auto invalid = song;
   const size_t stop = PF_COMPILED_HEADER_FIELDS + PF_COMPILED_TAKE_FIELDS + 2 * PF_COMPILED_CUE_FIELDS;
-  invalid[stop + 3] = -1;
+  for (bool pressed : {false, true}) {
+    auto next_bar = song;
+    next_bar[stop + 3] = -1;
+    Engine engine; prepare(engine, next_bar);
+    ok(engine, pf_start(engine, 120, 1, 1, 4, 0, 0));
+    until(engine, 3, 4);
+    if (pressed) ok(engine, press(engine, 0));
+    require(channel(engine, 0)[PF_CHANNEL_LOOPING], "guaranteed next-bar stop leaves the final source beat playing");
+    until(engine, 4);
+    require(!channel(engine, 0)[PF_CHANNEL_LOOPING], "guaranteed next-bar stop runs on the downbeat with or without a press");
+  }
+  invalid[stop + 3] = -2;
   Engine rejected;
-  require(pf_configure_compiled(rejected, invalid.data(), invalid.size()) < 0, "guaranteed stop without a written beat is invalid");
+  require(pf_configure_compiled(rejected, invalid.data(), invalid.size()) < 0, "guaranteed stop rejects an invalid press timestamp");
   invalid = song;
   invalid[stop + 4] = PF_PLAY;
   require(pf_configure_compiled(rejected, invalid.data(), invalid.size()) < 0, "guaranteed stop timing on a play is invalid");

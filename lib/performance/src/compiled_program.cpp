@@ -522,9 +522,9 @@ std::unique_ptr<Program> Program::create(const double* data, uint32_t fields, do
       if (cue.launch == PF_STORE_ONLY && cue.kind != PF_COMMIT && cue.kind != PF_COMMIT_ARM) return nullptr;
     }
     if (cue.timing == PF_COMPILED_GUARANTEED_STOP_TIMING) {
-      if (cue_fields == PF_COMPILED_LEGACY_CUE_FIELDS || cue.kind != PF_STOP || cue.bar < 1 || cue.cue < 0
-        || cue.execute != 0 || cue.bar_offset || cue.group >= 0) return nullptr;
-      cue.timing = 0;
+      if (cue_fields == PF_COMPILED_LEGACY_CUE_FIELDS || cue.kind != PF_STOP || cue.bar < 1
+        || cue.execute != 0 || cue.bar_offset || (cue.cue >= 0 && cue.group >= 0)) return nullptr;
+      cue.timing = cue.cue < 0 ? 1 : 0;
       cue.guaranteed_stop = true;
     }
     if (cue.mode == PF_QUANTIZED_ONESHOT_MODE
@@ -2393,9 +2393,13 @@ void Program::apply_pending(double frame, double bpm, bool live) noexcept {
       if (can_arm && takes_[arm.take].end <= run_end_ * beats_)
         pending_[button] = {button, arm.take, boundary, 0, true};
     }
-    if (arm.guaranteed_stop && !arm.used && pending_[button].cue < 0 && phase_ == PF_PLAYING && cue_on_current_bar(arm)) {
+    if (arm.guaranteed_stop && !arm.used && pending_[button].cue < 0) {
       const double boundary = playback_target(arm);
-      if (frame >= boundary_frame(frame_at(boundary))) pending_[button] = {button, -1, boundary, 0, true};
+      const bool cue_bar = phase_ == PF_PLAYING && cue_on_current_bar(arm);
+      const bool next_bar = arm.timing == 1 && (phase_ == PF_PLAYING || phase_ == PF_ENDED)
+        && bar_ == arm.bar + 1 && bar_ >= cue_floor_ && cue_in_pass(arm);
+      if (next_bar || (cue_bar && (arm.timing == 1 || frame >= boundary_frame(frame_at(boundary)))))
+        pending_[button] = {button, -1, boundary, 0, true};
     }
     if (pending_[button].cue < 0 || frame < boundary_frame(frame_at(pending_[button].position))) continue;
     const Cue& pending_cue = cues_[pending_[button].cue];
