@@ -90,6 +90,7 @@ export function mountCrtCameras(elements: {
               control: action => controlFraming(current, camera, action, signal),
             });
           }
+          preview.frame.append(live);
           button.append(preview.frame);
           button.classList.add('crt-camera-pad-preview');
           button.setAttribute('aria-describedby', preview.description);

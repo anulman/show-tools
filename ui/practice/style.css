@@ -222,6 +222,7 @@
 .crt-camera-pad[aria-disabled=true][aria-pressed=true]{background:#8d3e29;opacity:1}
 .crt-camera-key{flex:none;min-width:1.5em;padding:.1em .25em;border:1px solid currentColor;border-radius:4px;font:inherit;font-size:.8em}
 .crt-camera-live{flex:none;font-size:.73em;letter-spacing:.04em}
+.crt-camera-preview .crt-camera-live{position:absolute;top:4px;right:4px;padding:2px 4px;border-radius:3px;background:#8d3e29;color:#fff;pointer-events:none}
 .crt-camera-framing:not(:empty){margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .birddog-gesture-surface{position:absolute;pointer-events:auto;touch-action:none;user-select:none;cursor:grab}
 .birddog-gesture-surface:active{cursor:grabbing}
@@ -242,7 +243,8 @@
 .birddog-dirty,.birddog-status-error{color:#854b3c}
 @media(max-width:700px){
   .crt-cameras{margin-bottom:12px;padding:12px}
-  .crt-camera-pad{min-height:64px;font-size:16px}
+  .crt-camera-pad{min-height:64px;padding-inline:6px;font-size:clamp(12px,3.6vw,16px)}
+  .crt-camera-pad-label{flex-wrap:nowrap;gap:5px}
 }
 .chart-preview-scroll{overflow:auto;margin-top:16px}
 .chart-preview-table{border-collapse:collapse;font-size:13px}
