@@ -40,7 +40,9 @@ export function initialVoiceEffects(song?: EffectParts): VoiceEffectConfiguratio
   return Array.from({ length: VOICE_PROFILE_COUNT }, (_, profile) => {
     const name = names.get(profile) ?? '';
     const label = vocalName.exec(name);
-    const effects = profile === sweep ? [hallReverb()] : label?.[1] ? fullyWetEffects([slapback(), chorus()]) : label ? [slapback()] : [];
+    const effects = profile === sweep ? [hallReverb()]
+      : label?.[1] ? fullyWetEffects(song?.id === 'all-i-want' ? [slapback()] : [slapback(), chorus()])
+      : label ? [slapback()] : [];
     return { profile, effects };
   });
 }
